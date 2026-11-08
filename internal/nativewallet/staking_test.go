@@ -453,3 +453,22 @@ func TestNearStakingDialogDoesNotMislabelOrdinaryOrUnknownContractCalls(t *testi
 		}
 	}
 }
+
+func TestNearStakingExplainsOneYoctoRemainder(t *testing.T) {
+	a, _, _ := fixture(t)
+	account := nearAccount(t, a)
+	state := stakingObservation(account, a.stakingPool(account))
+	state.Unstaked = "1"
+	a.staking = map[string]near.StakingState{account.ID: state}
+	text := viewText(a.stakingNodes(account))
+	for _, want := range []string{"Unstaked / waiting: 0.000000000000000000000001 NEAR", "Ready to withdraw: Available", "Pool share rounding"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("missing staking explanation: %s", want)
+		}
+	}
+	state.Unstaked = "0"
+	a.staking[account.ID] = state
+	if strings.Contains(viewText(a.stakingNodes(account)), "Pool share rounding") {
+		t.Fatal("dust explanation shown for zero balance")
+	}
+}

@@ -162,3 +162,7 @@
 .exchange-steps .exchange-step-button:hover{background:var(--hover)}
 .exchange-steps .step-number{display:inline-flex;align-items:center;justify-content:center;border:1px solid var(--border);border-radius:50%;width:1.8em;height:1.8em;flex-shrink:0}
 .exchange-steps li.current .step-number,.exchange-steps li.complete .step-number{background:var(--accent);color:var(--accent-text);border-color:var(--accent)}
+
+.transaction-table .transaction-address-copy{background:transparent;border:0;padding:0;color:inherit;cursor:pointer;font:inherit}
+.transaction-table .transaction-address-copy:disabled{cursor:default}
+.transaction-copy-feedback{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}

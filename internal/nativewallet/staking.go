@@ -226,6 +226,9 @@ func (a *App) stakingNodes(account model.Account) []webui.Node {
 		}
 	}
 	nodes = append(nodes, row(a.button("stakingState/"+account.ID, "Refresh staking state", pool == "")), label("Staked: "+staked), label("Unstaked / waiting: "+unstaked), label("Ready to withdraw: "+ready), label("Rewards: unavailable separately from get_account. Accrued rewards are included in the staked balance."))
+	if observed && state.Unstaked == "1" {
+		nodes = append(nodes, label("The unstaked balance is 1 yoctoNEAR (the smallest NEAR unit). Pool share rounding can leave this tiny remainder. It is separate from staking rewards and does not grow with staking time."))
+	}
 	if a.stakingReading == account.ID {
 		nodes = append(nodes, label("Reading the pool account state… No new pool balance has been verified yet."))
 	} else if a.stakingErrors[account.ID] {

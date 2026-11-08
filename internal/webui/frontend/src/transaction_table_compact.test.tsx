@@ -89,7 +89,7 @@ describe('compact transaction details', () => {
   });
   it('shows first/last six address characters while retaining exact full hover and accessible values', async () => {
     const addresses = ['0x73410EA1FcbE1b8bCA883762dC56beF46403A469', 'UQAomnBshnaKi0Uu645Qg-hXScddgZwXa2U__ba7kf8UvZ05', '6066e22782257c3edaca6220990bfeda37eb2926ceb034b4d75c2bc1e3f8958d', 'validator.pool.near', 'unknown.pool.near', 'pending.pool.near', 'unavailable-public-address-not-observed'];
-    const expected = ['0x7341 . . . 03A469', 'UQAomn . . . 8UvZ05', '6066e2 . . . f8958d', 'valida . . . l.near', 'unknow . . . l.near', 'pendin . . . l.near', 'unavai . . . served'];
+    const expected = ['0x7341...03A469', 'UQAomn...8UvZ05', '6066e2...f8958d', 'valida...l.near', 'unknow...l.near', 'pendin...l.near', 'unavai...served'];
     for (let i = 0; i < addresses.length; i++) {
       const table = transaction(addresses[i], addresses[i]), original = JSON.stringify(table); await render(table);
       for (const [index, context] of [[1, 'Source'], [2, 'Destination']] as const) {
@@ -100,6 +100,25 @@ describe('compact transaction details', () => {
       }
       expect(JSON.stringify(table)).toBe(original);
     }
+  });
+  it('copies full source and destination values using the native clipboard', async () => {
+    const clipboard = vi.fn(async () => true);
+    window.runtime!.ClipboardSetText = clipboard;
+    const source = '0x' + '1'.repeat(40), destination = 'recipient.pool.near';
+    await render(transaction(source, destination));
+    const buttons = host.querySelectorAll<HTMLButtonElement>('.transaction-address-copy');
+    for (const [index, value] of [source, destination].entries()) {
+      expect(buttons[index].title).toBe(value);
+      await act(async () => { buttons[index].click(); });
+      expect(clipboard).toHaveBeenLastCalledWith(value);
+      expect(buttons[index].parentElement!.querySelector('[role="status"]')!.textContent).toBe('Address copied.');
+    }
+  });
+  it('reports a failed clipboard write', async () => {
+    window.runtime!.ClipboardSetText = vi.fn(async () => false);
+    await render(transaction());
+    await act(async () => { host.querySelector<HTMLButtonElement>('.transaction-address-copy')!.click(); });
+    expect(host.querySelector('[role="status"]')!.textContent).toBe('Could not copy address. Try again.');
   });
   it('leaves short addresses and unknown provider states unchanged instead of inventing address fragments', async () => {
     for (const value of ['', '—', 'Unknown', 'alice.near', 'Unknown source address from this provider']) {

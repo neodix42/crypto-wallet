@@ -34,7 +34,7 @@ describe('transaction table and expanded main pages', () => {
       if (!root) await mount(<PublicNode node={table} emit={emit}/>); else await rerender(<PublicNode node={table} emit={emit}/>);
       expect(host.querySelectorAll('tbody td')).toHaveLength(7);
       expect(host.querySelector('tbody td:last-child')!.textContent).toBe(state);
-      expect(host.querySelector('button:not(.explorer-link),input,select,[data-action]')).toBeNull();
+      expect(host.querySelector('button:not(.explorer-link):not(.transaction-address-copy),input,select,[data-action]')).toBeNull();
       await click(host.querySelector('tbody td:last-child')!);
       expect(emit).not.toHaveBeenCalled();
     }
@@ -90,13 +90,13 @@ describe('transaction table and expanded main pages', () => {
       expect(host.querySelectorAll('[role="alert"]')).toHaveLength(1); expect(input.value).toBe('bad');
     }
   });
-  it('renders inert compact addresses with complete original values in hover and accessible context', async () => {
+  it('renders copyable compact addresses with complete original values in hover and accessible context', async () => {
     const table = history(), emit = vi.fn();
     await mount(<PublicNode node={table} emit={emit}/>);
     expect(host.querySelector('caption')!.textContent).toBe('Transaction history');
     expect([...host.querySelectorAll('th')].map(cell => cell.textContent)).toEqual(['Date and time', 'Source', 'Destination', 'Amount', 'Explorer', 'Comment', 'Status']);
     const cells = [...host.querySelectorAll('tbody td')];
-    expect(cells.map(cell => cell.textContent)).toEqual(['2026-10-30 10:01:02 UTC', '0x1111 . . . 111111', 'recipi . . . xxxxxx', '123456789.000000000000000001 ETH', '', '<img src=x onerror=alert(1)>\nsecond line', 'OBSERVED']);
+    expect(cells.map(cell => cell.textContent)).toEqual(['2026-10-30 10:01:02 UTC', '0x1111...111111', 'recipi...xxxxxx', '123456789.000000000000000001 ETH', '', '<img src=x onerror=alert(1)>\nsecond line', 'OBSERVED']);
     expect(cells[1].getAttribute('title')).toBe(table.Children![0].Children![1].Value);
     expect(cells[2].getAttribute('title')).toBe(table.Children![0].Children![2].Value);
     expect(cells[2].getAttribute('aria-label')).toBe('Destination address: ' + table.Children![0].Children![2].Value);
@@ -104,7 +104,7 @@ describe('transaction table and expanded main pages', () => {
     expect(window.runtime!.BrowserOpenURL).not.toHaveBeenCalled();
     const code = cells[2].querySelector('code')!, range = document.createRange(), selection = window.getSelection()!;
     range.selectNodeContents(code); selection.addRange(range);
-    expect(selection.toString()).toBe('recipi . . . xxxxxx');
+    expect(selection.toString()).toBe('recipi...xxxxxx');
     for (const key of [new KeyboardEvent('keydown', { key: 'c', ctrlKey: true, bubbles: true, cancelable: true }), new Event('copy', { bubbles: true, cancelable: true })]) {
       await act(async () => { code.dispatchEvent(key); }); expect(key.defaultPrevented).toBe(false);
     }
