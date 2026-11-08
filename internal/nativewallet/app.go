@@ -1925,7 +1925,7 @@ func (a *App) walletPage(account model.Account) webui.Page {
 	if account.Family == "decred" {
 		page.Nodes = append(page.Nodes, label("Decred requires an authenticated TLS dcrd connection and bounded recovery scan."), row(a.entry("birthday", "Birthday height"), a.entry("gap", "Gap"), a.entry("limit", "Address limit"), a.entry("blockBudget", "Block budget")), a.button("discovery/"+account.ID, "Configure Decred discovery", false))
 	}
-	if a.result != "" && a.resultOwner == account.ID {
+	if account.Family != "near" && a.result != "" && a.resultOwner == account.ID {
 		page.Nodes = append(page.Nodes, label(a.result))
 	}
 	page.Nodes = append(page.Nodes, a.walletHistoryNodes(account)...)

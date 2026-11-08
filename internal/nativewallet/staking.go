@@ -267,8 +267,5 @@ func (a *App) stakingNodes(account model.Account) []webui.Node {
 		}
 		nodes = append(nodes, a.button("cancelPrepared/"+pending.ID, "Cancel prepared staking operation", false))
 	}
-	if a.result != "" && a.resultOwner == account.ID {
-		nodes = append(nodes, label(a.result))
-	}
 	return nodes
 }
