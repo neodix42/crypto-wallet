@@ -500,11 +500,14 @@ func (c *core) exchangeAt(message ipc.Message, epoch uint64) (any, error) {
 		var in struct {
 			Provider strictjson.Text `json:"provider"`
 		}
-		if strictjson.Decode(message.Body, &in) != nil || in.Provider == "" || c.child.Environment != "mainnet" {
-			return nil, errExchange
+		if strictjson.Decode(message.Body, &in) != nil || in.Provider == "" {
+			return nil, ipc.NewRequestError("INVALID_ARGUMENT")
 		}
 		if _, ok := exchange.ProviderByID(string(in.Provider)); !ok {
-			return nil, errExchange
+			return nil, ipc.NewRequestError("INVALID_ARGUMENT")
+		}
+		if c.child.Environment != "mainnet" {
+			return nil, ipc.NewRequestError("EXCHANGE_MAINNET_REQUIRED")
 		}
 		if err := c.childCallAt(epoch, "exchangeSelect", in, nil); err != nil {
 			return nil, err

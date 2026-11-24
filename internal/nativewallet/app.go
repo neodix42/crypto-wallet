@@ -1853,9 +1853,7 @@ func (a *App) groupPage(index uint32) webui.Page {
 				break
 			}
 		}
-		value, observation := a.balance(account, native)
-		balance := label(value + " " + native.Symbol)
-		balance.Tooltip = observation
+		balance := a.overviewBalanceNode(account, native)
 		address := node("address", "", "", account.Address)
 		r := row(a.button("open/"+account.ID, network.Name, false), balance, address, a.addressCopyButton(account, "⧉"))
 		r.ID = "open/" + account.ID

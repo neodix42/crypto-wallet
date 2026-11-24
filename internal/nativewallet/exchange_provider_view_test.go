@@ -119,6 +119,37 @@ func TestLostOrMismatchedExchangeSelectionLeavesNoUsableCachedConnection(t *test
 	}
 }
 
+func TestUnverifiedSavedProviderStillSelectsItsOwnOfficialCredentialEndpoint(t *testing.T) {
+	for _, provider := range []struct{ id, endpoint string }{{"binance", "https://api.binance.com"}, {"kucoin", "https://api.kucoin.com"}} {
+		for _, previous := range []string{"https://api.bybit.com", "https://api.bybit.ae", "https://unsupported.invalid"} {
+			t.Run(provider.id+"/"+previous, func(t *testing.T) {
+				a, ui, core := fixture(t)
+				a.active, a.fields["settings"], a.fields["region"] = "settings", "Exchange", previous
+				a.exchange = json.RawMessage(`{"provider":"bybit","connected":false}`)
+				routeFixture(t, a, core, "exchangeSelect", map[string]string{"provider": provider.id}, map[string]any{
+					"provider": provider.id, "connected": false, "configured": true, "endpoint": provider.endpoint,
+					"message": "The service could not verify the configured API credentials.",
+				})
+				a.event(webui.Event{ID: "field/exchangeProvider", Value: provider.id})
+				ui.apply(t)
+				if a.selectedExchangeProvider().ID != provider.id || a.view().ErrorNotice != nil {
+					t.Fatal("failed remote credential verification prevented explicit selection")
+				}
+				region, ok := findNode(a.settingsPage(), "field/region")
+				if !ok || region.Value != provider.endpoint || len(region.Options) != 1 || region.Options[0].ID != provider.endpoint {
+					t.Fatal("credential endpoint retained another provider or unreviewed region", region)
+				}
+				routeFixture(t, a, core, "exchangeConnect", map[string]string{"provider": provider.id, "endpoint": provider.endpoint}, map[string]any{"provider": provider.id, "connected": false})
+				a.event(webui.Event{ID: "exchangeConnect"})
+				ui.apply(t)
+				if a.view().ErrorNotice != nil {
+					t.Fatal("new credentials were sent to the old service or region")
+				}
+			})
+		}
+	}
+}
+
 func TestTokenVerificationProgressDescribesMetadataWithoutRemovingPolicyApproval(t *testing.T) {
 	a, ui, core := fixture(t)
 	account := ethAccount(t, a)

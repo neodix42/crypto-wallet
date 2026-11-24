@@ -78,7 +78,7 @@ func TestEthereumWalletShowsEveryConfiguredTokenAndNativeBalanceWithExactIdentit
 	}
 	a.selectWalletAsset(account.ID + "/" + usdc.ID)
 	overview, _ := findNode(a.groupPage(0).Nodes, "open/"+account.ID)
-	if overview.Children[1].Text != "3 ETH" {
+	if overview.Children[1].Text != "3.0000 ETH" {
 		t.Fatal("token selection changed native overview balance")
 	}
 }

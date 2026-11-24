@@ -17,6 +17,11 @@ without a tilde; the underlying value remains the observed USDT subtotal with
 pricing/missing-asset scope on hover, not a new fiat conversion or firm quote.
 Unknown and partial observations keep their explicit states.
 
+Each verified native balance in the account overview uses four decimal places,
+rounded with exact integer arithmetic. Its hover hint retains the full amount
+and provider observation. Network wallet headings and token tables retain full
+precision. Unavailable observations stay unavailable.
+
 Send, Receive, tracking/discovery/status and Hide controls share one nonwrapping
 wallet action row. Narrow screens scroll that row. Existing confirmation,
 recovery and busy guards stay intact. NEAR Staking retains its separate staking

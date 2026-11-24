@@ -12,6 +12,7 @@ import (
 	"localwallet/internal/amount"
 	"localwallet/internal/exchange"
 	"localwallet/internal/exchange/bybit"
+	"localwallet/internal/ipc"
 	"localwallet/internal/model"
 	"localwallet/internal/strictjson"
 	"localwallet/internal/uiprompt"
@@ -152,17 +153,32 @@ func (e *Engine) ConnectExchange(endpoint string) error {
 }
 
 func (e *Engine) SelectExchange(provider string) error {
-	x, err := e.exchangeData()
+	if e.persistFailed {
+		return ipc.NewRequestError("STORAGE_UNAVAILABLE")
+	}
+	if e.data == nil {
+		return ipc.NewRequestError("WALLET_LOCKED")
+	}
+	if !e.data.RecoveryConfirmed {
+		return ipc.NewRequestError("EXCHANGE_RECOVERY_REQUIRED")
+	}
 	service, ok := exchange.ProviderByID(provider)
-	if err != nil || !ok || provider == "" || e.data.Environment != "mainnet" {
-		return ErrDenied
+	if !ok || provider == "" {
+		return ipc.NewRequestError("INVALID_ARGUMENT")
+	}
+	if e.data.Environment != "mainnet" {
+		return ipc.NewRequestError("EXCHANGE_MAINNET_REQUIRED")
+	}
+	x, err := e.exchangeData()
+	if err != nil {
+		return err
 	}
 	if x.Selected() == service.ID {
 		return nil
 	}
 	for _, operation := range x.Operations {
 		if exchangeUnresolved(operation.State) || operation.State == "AUTHORIZED" {
-			return ErrDenied
+			return ipc.NewRequestError("EXCHANGE_SELECTION_PENDING")
 		}
 	}
 	previous := x.SelectedProvider

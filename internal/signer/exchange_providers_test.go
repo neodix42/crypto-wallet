@@ -9,6 +9,7 @@ import (
 
 	"localwallet/internal/chains/evm"
 	"localwallet/internal/exchange/bybit"
+	"localwallet/internal/ipc"
 	"localwallet/internal/model"
 	"localwallet/internal/vault"
 )
@@ -96,8 +97,12 @@ func TestExchangeProviderSelectionCannotBypassUnresolvedOriginalOperation(t *tes
 		t.Fatal(err)
 	}
 	operation = authorizeExchange(t, e, u, operation)
-	if e.SelectExchange("binance") == nil {
+	beforeSelection, _ := e.Files.Read("vault.lwv")
+	if ipc.PublicErrorCode(e.SelectExchange("binance")) != "EXCHANGE_SELECTION_PENDING" {
 		t.Fatal("authorized operation allowed provider switch")
+	}
+	if after, _ := e.Files.Read("vault.lwv"); !bytes.Equal(beforeSelection, after) || e.data.Exchange.Selected() != "bybit" {
+		t.Fatal("refused selection changed the original encrypted connection")
 	}
 	if e.ConnectExchangeProvider("bybit", "https://api.bybit.com") == nil {
 		t.Fatal("credential reconnect bypassed outstanding authorization")
@@ -111,8 +116,12 @@ func TestExchangeProviderSelectionCannotBypassUnresolvedOriginalOperation(t *tes
 				t.Fatal(err)
 			}
 		}
-		if e.SelectExchange("kucoin") == nil {
+		beforeSelection, _ = e.Files.Read("vault.lwv")
+		if ipc.PublicErrorCode(e.SelectExchange("kucoin")) != "EXCHANGE_SELECTION_PENDING" {
 			t.Fatal("unresolved original identity bypassed by changing service")
+		}
+		if after, _ := e.Files.Read("vault.lwv"); !bytes.Equal(beforeSelection, after) || e.data.Exchange.Selected() != "bybit" {
+			t.Fatal("refused selection changed a pending original operation or connection")
 		}
 	}
 	if err = e.UpdateExchange(operation.ID, "CONFIRMED", "original_remote_id"); err != nil {

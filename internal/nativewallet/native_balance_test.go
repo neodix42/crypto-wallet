@@ -39,7 +39,7 @@ func TestOverviewDisplaysTheNativeBalanceOfEverySupportedNetwork(t *testing.T) {
 		}
 		found := false
 		for _, cell := range row.Children {
-			found = found || cell.Kind == "label" && cell.Text == "1 "+expected[account.Network]
+			found = found || cell.Kind == "label" && cell.Text == "1.0000 "+expected[account.Network]
 		}
 		if !found {
 			t.Fatalf("native balance missing or wrong asset selected on %s", account.Network)

@@ -71,6 +71,9 @@ func TestOperationalFailuresExposeTypedReasonsWithoutPrivateErrorText(t *testing
 	}{
 		{ipc.NewRequestError("ACCOUNT_RECOVERY_DERIVATION"), "ACCOUNT_RECOVERY_DERIVATION"},
 		{ipc.NewRequestError("ACCOUNT_RECOVERY_STORAGE"), "ACCOUNT_RECOVERY_STORAGE"},
+		{ipc.NewRequestError("EXCHANGE_MAINNET_REQUIRED"), "EXCHANGE_MAINNET_REQUIRED"},
+		{ipc.NewRequestError("EXCHANGE_RECOVERY_REQUIRED"), "EXCHANGE_RECOVERY_REQUIRED"},
+		{ipc.NewRequestError("EXCHANGE_SELECTION_PENDING"), "EXCHANGE_SELECTION_PENDING"},
 		{ipc.NewRequestError("PROVIDER_RATE_LIMITED"), "PROVIDER_RATE_LIMITED"},
 		{&os.PathError{Op: "write", Path: canary, Err: os.ErrPermission}, "STORAGE_PERMISSION_DENIED"},
 		{&url.Error{Op: "Post", URL: "https://" + canary, Err: &net.DNSError{Err: canary, IsTimeout: true}}, "NETWORK_TIMEOUT"},
