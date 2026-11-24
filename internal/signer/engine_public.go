@@ -73,6 +73,7 @@ func (e *Engine) SnapshotPage(cursor string) (SnapshotPage, error) {
 	if next, ok := e.nextAccountIndex(); ok {
 		page.NextAccountIndex = &next
 	}
+	page.NextAccountIndices = e.nextAccountIndices()
 	page.Accounts = []model.Account{}
 	page.Revision = strconv.FormatUint(e.data.Generation, 10)
 	accounts := e.activeAccounts()

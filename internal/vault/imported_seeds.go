@@ -7,10 +7,10 @@ import (
 	"unicode/utf8"
 )
 
-const MaxImportedSeeds = 20
+const MaxImportedSeeds = int(model.MaxImportedRoots)
 
 // ImportedSeed stays inside the encrypted vault and never enters public IPC.
-// Group identifies a separately imported root; its network accounts use index 0.
+// Group identifies a separately imported root independently of account index.
 type ImportedSeed struct {
 	Group      uint32 `json:"group"`
 	Entropy    []byte `json:"entropy"`
@@ -23,7 +23,7 @@ func (d *Data) validateImportedSeeds() error {
 	}
 	groups := map[uint32]bool{}
 	for _, root := range d.ImportedSeeds {
-		if root.Group < model.ImportedGroupStart || groups[root.Group] || len(root.Passphrase) > 4096 || !utf8.Valid(root.Passphrase) {
+		if root.Group == 0 || !model.ValidRootID(root.Group) || groups[root.Group] || len(root.Passphrase) > 4096 || !utf8.Valid(root.Passphrase) {
 			return ErrFormat
 		}
 		switch len(root.Entropy) {
@@ -41,7 +41,7 @@ func (d *Data) validateImportedSeeds() error {
 			}
 			continue
 		}
-		if !groups[account.ImportedGroup] || account.Index != 0 || !strings.HasPrefix(account.ID, model.WithImportedGroup(model.Account{}, account.ImportedGroup).ID) {
+		if !groups[account.ImportedGroup] || !model.ValidAccountSource(account) || !strings.HasPrefix(account.ID, model.WithImportedGroup(model.Account{}, account.ImportedGroup).ID) {
 			return ErrFormat
 		}
 		used[account.ImportedGroup] = true

@@ -27,6 +27,10 @@ var (
 // descriptors (including named associations and alternate TON profiles), local
 // labels, reservations and original signed operation bytes are never replaced.
 func (e *Engine) DiscoverAccounts(start, end uint32) error {
+	return e.DiscoverAccountsForRoot(0, start, end)
+}
+
+func (e *Engine) DiscoverAccountsForRoot(root, start, end uint32) error {
 	if start > end || end >= derivation.MaxIndex || end-start >= 20 {
 		return ErrAccountRecoveryInvalidRange
 	}
@@ -35,6 +39,9 @@ func (e *Engine) DiscoverAccounts(start, end uint32) error {
 	}
 	if e.data == nil {
 		return ErrAccountRecoveryLocked
+	}
+	if !e.rootExists(root) {
+		return ErrAccountRecoveryInvalidRange
 	}
 	data, generation := e.data, e.data.Generation
 	type slot struct {
@@ -49,17 +56,17 @@ func (e *Engine) DiscoverAccounts(start, end uint32) error {
 	ids := make(map[string]bool, len(data.Accounts))
 	changed := false
 	for _, account := range data.Accounts {
-		if account.ImportedGroup != 0 {
+		ids[account.ID] = true
+		if account.ImportedGroup != root {
 			continue
 		}
 		stored[slot{account.Network, account.Index}] = true
-		ids[account.ID] = true
 		if account.Index >= start && account.Index <= end && account.Hidden && !chains.IsRetiredNetwork(account.Network) {
 			changed = true
 		}
 	}
 	for index := start; index <= end; index++ {
-		if data.AccountPresentation.DeletedGroups[model.AccountGroupKey(index)] {
+		if data.AccountPresentation.DeletedGroups[model.AccountGroupKey(model.AccountGroupIndex(root, index))] {
 			changed = true
 		}
 	}
@@ -86,7 +93,7 @@ func (e *Engine) DiscoverAccounts(start, end uint32) error {
 	if len(data.Accounts)+len(missing) > 10000 {
 		return ErrAccountRecoveryLimit
 	}
-	if !e.UI.Confirm("Recover bounded account index range", fmt.Sprintf("Canonical account indices %d through %d (inclusive). Existing stored wallets in this range will be shown again; only missing network/index identities are derived. Existing keys, profiles, names and original pending operations are preserved. This is local recovery, not a blockchain balance or history scan. Named NEAR and rotated Aptos associations on another installation require separate verified recovery metadata. No payment or deployment is performed.", start, end)) {
+	if !e.UI.Confirm("Recover bounded account index range", fmt.Sprintf("Wallet: %s\nCanonical account indices %d through %d (inclusive). Existing stored wallets in this range will be shown again; only missing network/index identities are derived. Existing keys, profiles, names and original pending operations are preserved. This is local recovery, not a blockchain balance or history scan. Named NEAR and rotated Aptos associations on another installation require separate verified recovery metadata. No payment or deployment is performed.", walletRootDescription(root), start, end)) {
 		return ErrAccountRecoveryCancelled
 	}
 	if e.data != data || e.persistFailed || data.Generation != generation {
@@ -97,14 +104,18 @@ func (e *Engine) DiscoverAccounts(start, end uint32) error {
 	}
 	var additions []model.Account
 	if len(missing) != 0 {
-		seed, err := derivation.Seed(data.Entropy, data.Passphrase)
+		seed, err := data.SeedForAccount(model.Account{ImportedGroup: root})
 		if err != nil {
 			return ErrAccountRecoveryDerivation
 		}
 		defer clear(seed)
 		for _, item := range missing {
 			account, err := item.adapter.Derive(seed, item.index, item.network)
-			if err != nil || account.ID == "" || ids[account.ID] || account.Network != item.network || account.Index != item.index || account.Profile == "" || account.Address == "" || account.PublicKey == "" {
+			if err != nil || account.ID == "" || account.Network != item.network || account.Index != item.index || account.Profile == "" || account.Address == "" || account.PublicKey == "" {
+				return ErrAccountRecoveryDerivation
+			}
+			account = model.WithImportedGroup(account, root)
+			if ids[account.ID] {
 				return ErrAccountRecoveryDerivation
 			}
 			ids[account.ID] = true
@@ -116,12 +127,12 @@ func (e *Engine) DiscoverAccounts(start, end uint32) error {
 	}
 	for index := range data.Accounts {
 		account := &data.Accounts[index]
-		if account.ImportedGroup == 0 && account.Index >= start && account.Index <= end && !chains.IsRetiredNetwork(account.Network) {
+		if account.ImportedGroup == root && account.Index >= start && account.Index <= end && !chains.IsRetiredNetwork(account.Network) {
 			account.Hidden = false
 		}
 	}
 	for index := start; index <= end; index++ {
-		delete(data.AccountPresentation.DeletedGroups, model.AccountGroupKey(index))
+		delete(data.AccountPresentation.DeletedGroups, model.AccountGroupKey(model.AccountGroupIndex(root, index)))
 	}
 	data.Accounts = append(data.Accounts, additions...)
 	if err := e.persist(); err != nil {

@@ -60,7 +60,7 @@ func TestImportedSeedRejectsMalformedRootReferences(t *testing.T) {
 		func(d *Data) { d.ImportedSeeds = append(d.ImportedSeeds, d.ImportedSeeds[0]) },
 		func(d *Data) { d.ImportedSeeds = nil },
 		func(d *Data) { d.Accounts = d.Accounts[:1] },
-		func(d *Data) { d.Accounts[1].Index = 1 },
+		func(d *Data) { d.Accounts[1].Index = model.AccountIndexLimit },
 		func(d *Data) { d.Accounts[1].ImportedGroup++ },
 		func(d *Data) { d.Accounts[1].ID = "foreign" },
 		func(d *Data) { d.Accounts[1].ImportedGroup = 0 },

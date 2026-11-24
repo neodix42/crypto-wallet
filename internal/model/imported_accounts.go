@@ -6,11 +6,45 @@ import "strconv"
 // Index always remains the original on-chain key derivation index.
 const ImportedGroupStart uint32 = 1 << 31
 
-func (a Account) GroupIndex() uint32 {
-	if a.ImportedGroup != 0 {
-		return a.ImportedGroup
+const MaxImportedRoots uint32 = 20
+const AccountIndexLimit uint32 = 1_000_000
+
+func ValidRootID(root uint32) bool {
+	return root == 0 || root >= ImportedGroupStart && root-ImportedGroupStart < MaxImportedRoots
+}
+
+func (a Account) RootID() uint32 { return a.ImportedGroup }
+
+// AccountGroupIndex keeps every existing index-zero group key unchanged while
+// reserving distinct public group keys for later accounts of each imported root.
+// Callers must validate the root and derivation index before storing descriptors.
+func AccountGroupIndex(root, index uint32) uint32 {
+	if root == 0 {
+		return index
 	}
-	return a.Index
+	if index == 0 {
+		return root
+	}
+	return ImportedGroupStart + MaxImportedRoots + (root-ImportedGroupStart)*(AccountIndexLimit-1) + index - 1
+}
+
+func ParseAccountGroup(group uint32) (root, index uint32, ok bool) {
+	if group < ImportedGroupStart {
+		return 0, group, group < AccountIndexLimit
+	}
+	if group-ImportedGroupStart < MaxImportedRoots {
+		return group, 0, true
+	}
+	offset := group - ImportedGroupStart - MaxImportedRoots
+	ordinal := offset / (AccountIndexLimit - 1)
+	if ordinal >= MaxImportedRoots {
+		return 0, 0, false
+	}
+	return ImportedGroupStart + ordinal, offset%(AccountIndexLimit-1) + 1, true
+}
+
+func (a Account) GroupIndex() uint32 {
+	return AccountGroupIndex(a.ImportedGroup, a.Index)
 }
 
 // WithImportedGroup namespaces a freshly derived descriptor without changing
@@ -26,6 +60,7 @@ func WithImportedGroup(a Account, group uint32) Account {
 
 // ValidAccountSource bounds the supported imported derivation policy. Root
 // ownership and membership in the encrypted vault are verified by the signer.
+// Main-root index bounds remain the responsibility of each chain adapter.
 func ValidAccountSource(a Account) bool {
-	return a.ImportedGroup == 0 || a.ImportedGroup >= ImportedGroupStart && a.Index == 0
+	return a.ImportedGroup == 0 || ValidRootID(a.ImportedGroup) && a.Index < AccountIndexLimit
 }

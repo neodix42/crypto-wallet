@@ -19,6 +19,11 @@ export function applyAppearance(value?: Appearance): void {
 function accountGroup(value: unknown): value is string {
   return typeof value === 'string' && /^group\/(?:0|[1-9][0-9]{0,9})$/.test(value) && Number(value.slice(6)) <= 4294967295;
 }
+function walletRoot(value: unknown): value is string {
+  if (typeof value !== 'string' || !/^root\/(?:0|[1-9][0-9]{0,9})$/.test(value)) return false;
+  const root = Number(value.slice(5));
+  return root === 0 || root >= 2147483648 && root < 2147483668;
+}
 export function validErrorNotice(value: unknown): value is ErrorNotice {
   return object(value) && Object.keys(value).length === 5 && boundedText(value.ID, 64, false) && boundedText(value.Title, 256, false) && boundedText(value.Operation, 256) && boundedText(value.Code, 80, false) && boundedText(value.Message, 8192, false);
 }
@@ -39,10 +44,19 @@ export function validView(value: unknown): value is View {
       return (n.Options || []).every(option => object(option) && boundedText(option.ID, 4096) && boundedText(option.Text, 4096)) && nodes(n.Children, depth + 1);
     });
   }
+  if (value.HeaderActions !== undefined) {
+    if (!list(value.HeaderActions, 16) || !nodes(value.HeaderActions, 0)) return false;
+    const headerIDs = new Set<string>();
+    for (const action of value.HeaderActions || []) {
+      if (!object(action) || action.Kind !== 'button' || !boundedText(action.ID, 256, false) || headerIDs.has(action.ID) || action.Value !== '' || (action.Children as unknown[] | null)?.length || (action.Options as unknown[] | null)?.length) return false;
+      headerIDs.add(action.ID);
+    }
+  }
   const seen = new Set<string>();
   const pagesValid = (value.Pages || []).every(page => {
     if (!object(page) || !boundedText(page.ID, 256, false) || seen.has(page.ID) || !boundedText(page.Title, 256) || !list(page.Nodes, 20000) || !nodes(page.Nodes, 0)) return false;
-    if (page.ParentID !== undefined && page.ParentID !== '' && (!String(page.ID).startsWith('wallet/') || !accountGroup(page.ParentID))) return false;
+    if (String(page.ID).startsWith('root/') && !walletRoot(page.ID)) return false;
+    if (page.ParentID !== undefined && page.ParentID !== '' && !(String(page.ID).startsWith('wallet/') && accountGroup(page.ParentID) || accountGroup(page.ID) && walletRoot(page.ParentID))) return false;
     seen.add(page.ID); return true;
   });
   return pagesValid && (value.AccountGroupID === undefined || value.AccountGroupID === '' || accountGroup(value.AccountGroupID) && seen.has(value.AccountGroupID));

@@ -39,19 +39,20 @@ import (
 )
 
 type snapshot struct {
-	Locked            bool                      `json:"locked"`
-	WalletExists      bool                      `json:"walletExists"`
-	VaultState        string                    `json:"vaultState"`
-	Environment       string                    `json:"environment"`
-	RecoveryConfirmed bool                      `json:"recoveryConfirmed"`
-	NextAccountIndex  *uint32                   `json:"nextAccountIndex,omitempty"`
-	Presentation      model.AccountPresentation `json:"presentation,omitempty,omitzero"`
-	Accounts          []model.Account           `json:"accounts"`
-	Operations        []journal.Operation       `json:"operations"`
-	AccountsCursor    string                    `json:"accountsCursor"`
-	TotalAccounts     int                       `json:"totalAccounts"`
-	TotalOperations   int                       `json:"totalOperations"`
-	Revision          string                    `json:"revision"`
+	Locked             bool                      `json:"locked"`
+	WalletExists       bool                      `json:"walletExists"`
+	VaultState         string                    `json:"vaultState"`
+	Environment        string                    `json:"environment"`
+	RecoveryConfirmed  bool                      `json:"recoveryConfirmed"`
+	NextAccountIndex   *uint32                   `json:"nextAccountIndex,omitempty"`
+	NextAccountIndices map[string]uint32         `json:"nextAccountIndices,omitempty"`
+	Presentation       model.AccountPresentation `json:"presentation,omitempty,omitzero"`
+	Accounts           []model.Account           `json:"accounts"`
+	Operations         []journal.Operation       `json:"operations"`
+	AccountsCursor     string                    `json:"accountsCursor"`
+	TotalAccounts      int                       `json:"totalAccounts"`
+	TotalOperations    int                       `json:"totalOperations"`
+	Revision           string                    `json:"revision"`
 }
 type core struct {
 	child           *supervisor.Child
@@ -185,7 +186,7 @@ func (c *core) childCallAt(epoch uint64, method string, body, out any) error {
 	}
 	interactive := false
 	switch method {
-	case "create", "import", "importWallet", "unlock", "confirmRecovery", "backupPhrase", "backupImportedPhrase", "password", "addNextAccount", "renameWallet", "renameGroup", "deleteWallet", "deleteGroup", "addTonAccount", "receive", "copyReceive", "saveQR", "scanQR", "configure", "discovery", "discoverAccounts", "associate", "sign", "signBybitDeposit", "importToken", "importNearToken", "exchangeConnect", "exchangeDisconnect", "exchangePrepare", "exchangePrepareCurrentFunds", "exchangeAuthorize", "exchangeWizardCancel":
+	case "create", "import", "importWallet", "unlock", "confirmRecovery", "backupPhrase", "backupImportedPhrase", "password", "addNextAccount", "addWalletAccount", "renameWallet", "renameGroup", "deleteWallet", "deleteGroup", "addTonAccount", "receive", "copyReceive", "saveQR", "scanQR", "configure", "discovery", "discoverAccounts", "discoverWalletAccounts", "associate", "sign", "signBybitDeposit", "importToken", "importNearToken", "exchangeConnect", "exchangeDisconnect", "exchangePrepare", "exchangePrepareCurrentFunds", "exchangeAuthorize", "exchangeWizardCancel":
 		interactive = true
 	}
 	if interactive {
@@ -522,7 +523,7 @@ func (c *core) handleAt(m ipc.Message, epoch uint64) (out any, err error) {
 			Version string `json:"version"`
 			snapshot
 		}{buildinfo.Version, s}, err
-	case "create", "import", "importWallet", "unlock", "confirmRecovery", "backupPhrase", "backupImportedPhrase", "password", "addAccount", "addNextAccount", "renameWallet", "renameGroup", "deleteWallet", "deleteGroup", "addTonAccount", "hideAccount", "discoverAccounts", "cancelPrepared", "receive", "copyReceive", "saveQR", "scanQR", "configure", "discovery":
+	case "create", "import", "importWallet", "unlock", "confirmRecovery", "backupPhrase", "backupImportedPhrase", "password", "addAccount", "addNextAccount", "addWalletAccount", "renameWallet", "renameGroup", "deleteWallet", "deleteGroup", "addTonAccount", "hideAccount", "discoverAccounts", "discoverWalletAccounts", "cancelPrepared", "receive", "copyReceive", "saveQR", "scanQR", "configure", "discovery":
 		var out json.RawMessage
 		if e := c.childCallAt(epoch, m.Method, json.RawMessage(m.Body), &out); e != nil {
 			return nil, e

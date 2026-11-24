@@ -62,13 +62,8 @@ func (a *App) nextAccountIndex() (uint32, bool) {
 	return latest + 1, true
 }
 func (a *App) accountMenuNodes(index uint32) []webui.Node {
-	_, available := a.nextAccountIndex()
-	add := a.button("addNextAccount", "Add deterministic account", !available || !a.state.RecoveryConfirmed)
-	if next, ok := a.nextAccountIndex(); ok {
-		add.Tooltip = "Create the next deterministic account (index " + strconv.FormatUint(uint64(next), 10) + "). Existing and archived indexes are never reused."
-	}
 	key := strconv.FormatUint(uint64(index), 10)
-	return []webui.Node{add, a.button("renameGroup/"+key, "Rename", !a.state.RecoveryConfirmed), a.button("deleteGroup/"+key, "Delete", a.groupDeleted(index) || !a.state.RecoveryConfirmed)}
+	return []webui.Node{a.button("renameGroup/"+key, "Rename", !a.state.RecoveryConfirmed), a.button("deleteGroup/"+key, "Delete", a.groupDeleted(index) || !a.state.RecoveryConfirmed)}
 }
 func (a *App) accountPresentationEvent(kind, id string) bool {
 	if kind != "renameWallet" && kind != "deleteWallet" && kind != "renameGroup" && kind != "deleteGroup" {

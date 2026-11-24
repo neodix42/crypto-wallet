@@ -5,7 +5,9 @@ addition list into code that rejected it. An existing-only range therefore
 failed, while stored hidden wallets stayed hidden. The response collapsed into
 generic status text and concealed the cause.
 
-Settings → Wallet now accepts a canonical starting index and a count of 1–20,
+Each wallet’s main tab (**Main wallet**, **Imported 1**, and later imports)
+accepts a canonical starting index and a count of 1–20 through
+**Recover deterministic accounts**. Recovery is scoped to that wallet’s seed,
 with every index below 1,000,000. The signer confirms the inclusive range,
 derives missing active-network slots, restores visibility and removes matching
 archived-group markers. Repeating an already visible range succeeds without
@@ -18,6 +20,16 @@ original signed transaction bytes and reservations are preserved. Recovery
 performs no blockchain scan or payment. A phrase alone cannot reconstruct
 installation-local names, associations, credentials or operation records.
 The existing legacy Add account duplicate-rejection policy remains separate.
+
+Wallet tabs identify separate recovery roots. Their deterministic accounts are
+subtabs, ordered by their original derivation indices with **Account 0** first.
+Open network wallet pages belong to one of those accounts. **Import** in the
+top-right menu opens the private 12/24-word import dialog; completion creates
+the next **Imported N** wallet and its index-zero account. There is no empty
+Imported account navigation tab. Adding or recovering an imported account never
+derives from Main wallet or changes another wallet’s accounts. Existing account
+IDs, network addresses, names, archived state and signed operation records are
+preserved.
 
 Every foreground operational failure uses a main-window error dialog with its
 operation, fixed error code and complete reviewed reason. It remains until

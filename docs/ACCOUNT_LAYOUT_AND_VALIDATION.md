@@ -1,13 +1,17 @@
 # Account navigation and Send validation
 
-Account tabs contain only deterministic account groups. Each open wallet has an
-explicit parent group and appears on that group's separate wallet subtab row.
+Top-level wallet tabs show **Main wallet**, **Imported 1**, **Imported 2**, and
+later imported seed roots. Each wallet has deterministic-account subtabs with
+**Account 0** first. Each open network wallet has an explicit parent account
+and appears on that account's separate wallet subtab row.
 Closing an active wallet returns to its own group; closing an inactive wallet
 keeps the current page. Utility pages retain the selected parent. Previous/Next
 accounts preserve access beyond eight visible groups without a group dropdown.
 
-The header shows the current group's distinct network count, Exchange, Address
-book, Lock wallet and Settings. Version/environment stay left. Refresh wallet
+The header shows the current account's distinct network count, **Import**,
+Exchange, Address book, Lock wallet and Settings. Import opens the private
+12/24-word dialog and creates the next **Imported N** wallet with **Account 0**.
+Version/environment stay left. Refresh wallet
 state is an icon in the table header. The portfolio displays `Balance: 25.00$`
 without a tilde; the underlying value remains the observed USDT subtotal with
 pricing/missing-asset scope on hover, not a new fiat conversion or firm quote.
@@ -36,14 +40,17 @@ including serialized empty strings. No secret or transaction authority is added.
 
 ## Additional account and Exchange controls
 
-The account-tab `+` creates the next index after the latest stored account,
-including hidden/archived and retired-network indices. The signer computes and
-confirms this index; the UI cannot reuse a deleted hole. Right-click and
+Each wallet's main tab contains **Add deterministic account** and **Recover
+deterministic accounts**, scoped to that wallet's seed. Adding creates the next
+index after its latest stored account, including hidden/archived and
+retired-network indices. The signer computes and confirms this index; the UI
+cannot reuse a deleted hole. Right-click and
 ContextMenu/Shift+F10 menus rename or delete exact parent/child tab targets.
 Names and deleted-group markers are encrypted metadata separate from immutable
 account descriptors. Delete confirms a local archive; keys, funds, original
 signed bytes and operation records remain. Show hidden wallets exposes archived
-entries for restoration; an empty Accounts shell preserves `+` and Settings.
+entries for restoration; wallet main tabs retain account management when
+accounts are archived.
 
 Rename/archive confirmations do not request another password. Funds-moving
 reauthentication is unchanged. Metadata exports remain page-scoped, bounded and

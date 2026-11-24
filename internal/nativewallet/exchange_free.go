@@ -401,7 +401,7 @@ func (a *App) freeExchangePage(step int, disabled bool) []webui.Node {
 	var accounts, assets []webui.Option
 	for _, owned := range a.state.Accounts {
 		if !owned.Hidden || owned.ID == account.ID {
-			accounts = append(accounts, webui.Option{ID: owned.ID, Text: a.network(owned.Network).Name + " · " + a.groupTitle(owned.GroupIndex())})
+			accounts = append(accounts, webui.Option{ID: owned.ID, Text: a.network(owned.Network).Name + " · " + a.accountScopeTitle(owned)})
 		}
 	}
 	for _, candidate := range a.network(account.Network).Assets {
@@ -524,7 +524,7 @@ func (a *App) freeExchangePage(step int, disabled bool) []webui.Node {
 			if !a.freeDestinationAllowed(d) {
 				continue
 			}
-			destinations = append(destinations, webui.Option{ID: d.AccountID + "|" + d.AssetID, Text: d.NetworkName + " · " + d.Coin + " · " + a.groupTitle(d.Index)})
+			destinations = append(destinations, webui.Option{ID: d.AccountID + "|" + d.AssetID, Text: d.NetworkName + " · " + d.Coin + " · " + a.groupScopeTitle(d.Index)})
 		}
 		nodes = append(nodes, a.combo("freeDestination", "Withdrawal network / wallet", destinations))
 		d, chosen := a.freeDestination()

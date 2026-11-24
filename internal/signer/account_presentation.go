@@ -5,6 +5,7 @@ import (
 	"localwallet/internal/derivation"
 	"localwallet/internal/model"
 	"localwallet/internal/uiprompt"
+	"strconv"
 )
 
 // Authorization for local presentation changes never authorizes a payment.
@@ -25,17 +26,21 @@ func (e *Engine) approvePresentation(title, summary string) error {
 	return nil
 }
 func (e *Engine) AddNextAccount() error {
-	if !e.canAuthorize() {
+	return e.AddNextAccountForRoot(0)
+}
+
+func (e *Engine) AddNextAccountForRoot(root uint32) error {
+	if !e.canAuthorize() || !e.rootExists(root) {
 		return ErrDenied
 	}
-	next, ok := e.nextAccountIndex()
+	next, ok := e.nextAccountIndexForRoot(root)
 	if !ok {
 		return ErrDenied
 	}
-	if err := e.approvePresentation("Add deterministic account", fmt.Sprintf("Create canonical account index %d (after the latest stored index). Existing hidden and archived indices are not reused. This derives wallets locally and sends no transaction.", next)); err != nil {
+	if err := e.approvePresentation("Add deterministic account", fmt.Sprintf("Wallet: %s\nCreate canonical account index %d (after the latest stored index). Existing hidden and archived indices are not reused. This derives wallets locally and sends no transaction.", walletRootDescription(root), next)); err != nil {
 		return err
 	}
-	return e.AddAccount(next)
+	return e.addAccountsForRoot(root, next, next)
 }
 func (e *Engine) RenameWallet(id, name string) error {
 	account, err := e.account(id)
@@ -64,13 +69,21 @@ func (e *Engine) groupExists(index uint32) bool {
 }
 
 func accountGroupDescription(index uint32) string {
-	if index < model.ImportedGroupStart {
+	root, derivationIndex, ok := model.ParseAccountGroup(index)
+	if !ok {
+		return "Unknown account"
+	}
+	if root == 0 {
 		return fmt.Sprintf("Account index: %d", index)
 	}
-	if index == model.ImportedGroupStart {
-		return "Account: Imported account"
+	return fmt.Sprintf("Wallet: %s\nAccount index: %d", walletRootDescription(root), derivationIndex)
+}
+
+func walletRootDescription(root uint32) string {
+	if root == 0 {
+		return "Main wallet"
 	}
-	return fmt.Sprintf("Account: Imported account %d", uint64(index-model.ImportedGroupStart)+1)
+	return fmt.Sprintf("Imported %d", uint64(root-model.ImportedGroupStart)+1)
 }
 
 func (e *Engine) RenameGroup(index uint32, name string) error {
@@ -116,12 +129,47 @@ func (e *Engine) DeleteGroup(index uint32) error {
 }
 
 func (e *Engine) nextAccountIndex() (uint32, bool) {
+	return e.nextAccountIndexForRoot(0)
+}
+
+func (e *Engine) rootExists(root uint32) bool {
+	if e.data == nil || !model.ValidRootID(root) {
+		return false
+	}
+	if root == 0 {
+		return true
+	}
+	for _, seed := range e.data.ImportedSeeds {
+		if seed.Group == root {
+			return true
+		}
+	}
+	return false
+}
+
+func (e *Engine) nextAccountIndices() map[string]uint32 {
 	if e.data == nil {
+		return nil
+	}
+	out := map[string]uint32{}
+	if next, ok := e.nextAccountIndexForRoot(0); ok {
+		out["0"] = next
+	}
+	for _, seed := range e.data.ImportedSeeds {
+		if next, ok := e.nextAccountIndexForRoot(seed.Group); ok {
+			out[strconv.FormatUint(uint64(seed.Group), 10)] = next
+		}
+	}
+	return out
+}
+
+func (e *Engine) nextAccountIndexForRoot(root uint32) (uint32, bool) {
+	if !e.rootExists(root) {
 		return 0, false
 	}
 	next := uint32(0)
 	for _, account := range e.data.Accounts {
-		if account.ImportedGroup != 0 {
+		if account.ImportedGroup != root {
 			continue
 		}
 		if account.Index >= derivation.MaxIndex-1 {

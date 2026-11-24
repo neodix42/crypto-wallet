@@ -10,8 +10,12 @@ entropy and passphrase buffers alongside the Main root.
 
 Imported account descriptors include optional `importedGroup`, in the uint32
 range starting at 2147483648, and a correspondingly namespaced account ID.
-Their actual derivation `index` remains zero; grouping never changes a chain
-path, public key, address or TON StateInit. Validation requires a unique stored
+Their actual derivation `index` identifies that imported root’s deterministic
+account, beginning at zero. Existing index-zero group IDs remain unchanged;
+later imported indices use separate bounded public group keys. The stored
+`importedGroup` continues to identify the original root, and account IDs retain
+the same root namespace. Grouping never changes a chain path, public key,
+address or TON StateInit. Validation requires a unique stored
 root for every imported group, supported entropy lengths and bounded
 passphrases. The signer rederives every descriptor from its exact root on unlock
 and selects that root again for signing. Public snapshots contain descriptors

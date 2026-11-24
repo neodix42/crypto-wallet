@@ -132,7 +132,7 @@ func handle(e *signer.Engine, m ipc.Message, environment string) (json.RawMessag
 	// otherwise accepts it into a struct without changing its zero values.
 	body := bytes.TrimSpace(m.Body)
 	if len(body) == 0 || body[0] != '{' {
-		if m.Method == "discoverAccounts" {
+		if m.Method == "discoverAccounts" || m.Method == "discoverWalletAccounts" {
 			return nil, signer.ErrAccountRecoveryInvalidRange
 		}
 		return nil, signer.ErrDenied
@@ -244,6 +244,20 @@ func handle(e *signer.Engine, m ipc.Message, environment string) (json.RawMessag
 		if err == nil {
 			out, err = e.SnapshotPage("")
 		}
+	case "addWalletAccount":
+		var b struct {
+			RootID *uint32 `json:"rootId"`
+		}
+		if err = signer.DecodeBody(m.Body, &b); err == nil {
+			if b.RootID == nil {
+				err = signer.ErrDenied
+			} else {
+				err = e.AddNextAccountForRoot(*b.RootID)
+			}
+		}
+		if err == nil {
+			out, err = e.SnapshotPage("")
+		}
 	case "renameWallet":
 		var b struct {
 			AccountID strictjson.Text `json:"accountId"`
@@ -313,6 +327,20 @@ func handle(e *signer.Engine, m ipc.Message, environment string) (json.RawMessag
 			err = signer.ErrAccountRecoveryInvalidRange
 		} else {
 			err = e.DiscoverAccounts(*b.Start, *b.End)
+		}
+		if err == nil {
+			out, err = e.SnapshotPage("")
+		}
+	case "discoverWalletAccounts":
+		var b struct {
+			RootID *uint32 `json:"rootId"`
+			Start  *uint32 `json:"start"`
+			End    *uint32 `json:"end"`
+		}
+		if signer.DecodeBody(m.Body, &b) != nil || b.RootID == nil || b.Start == nil || b.End == nil {
+			err = signer.ErrAccountRecoveryInvalidRange
+		} else {
+			err = e.DiscoverAccountsForRoot(*b.RootID, *b.Start, *b.End)
 		}
 		if err == nil {
 			out, err = e.SnapshotPage("")

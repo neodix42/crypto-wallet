@@ -112,7 +112,8 @@ func (a *App) recoverTONProfile(index uint32, profile string) {
 			id = 42
 		}
 		if index >= importedGroupBase {
-			a.notice("Opened TON wallet ID " + strconv.Itoa(id) + " in " + a.groupTitle(index) + ".")
+			root, _, _ := model.ParseAccountGroup(index)
+			a.notice("Opened TON wallet ID " + strconv.Itoa(id) + " in " + rootTitle(root) + " · " + a.groupTitle(index) + ".")
 		} else {
 			a.notice("Opened TON wallet ID " + strconv.Itoa(id) + ", account index " + strconv.FormatUint(uint64(index), 10) + ".")
 		}

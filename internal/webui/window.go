@@ -323,6 +323,11 @@ func validEvent(v View, e Event, modal bool) bool {
 		}
 		return false
 	}
+	for _, action := range v.HeaderActions {
+		if action.Kind == "button" && !action.Disabled && action.ID == e.ID {
+			return e.Value == ""
+		}
+	}
 	contextAction := e.ID == "addNextAccount"
 	for _, kind := range []string{"renameWallet/", "deleteWallet/", "renameGroup/", "deleteGroup/"} {
 		contextAction = contextAction || strings.HasPrefix(e.ID, kind)

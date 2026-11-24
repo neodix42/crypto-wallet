@@ -260,7 +260,7 @@ func (a *App) exchangeWizardPage() []webui.Node {
 		accounts := []webui.Option{}
 		for _, account := range a.state.Accounts {
 			if !account.Hidden || u.state != nil && u.state.DepositOperation != "" && u.state.SourceAccount == account.ID {
-				accounts = append(accounts, webui.Option{ID: account.ID, Text: a.network(account.Network).Name + " · " + a.groupTitle(account.GroupIndex())})
+				accounts = append(accounts, webui.Option{ID: account.ID, Text: a.network(account.Network).Name + " · " + a.accountScopeTitle(account)})
 			}
 		}
 		assets := []webui.Option{}
@@ -430,7 +430,7 @@ func (a *App) exchangeWizardPage() []webui.Node {
 		nodes = append(nodes, heading("4. Withdraw to your wallet"), label("Received after swap fees: "+w.OutputAmount+" "+w.OutputCoin), a.button("wizardRefreshWithdraw", "Refresh withdrawal networks and fees", disabled || w.WithdrawOperation != ""))
 		opts := []webui.Option{}
 		for _, d := range u.destinations {
-			opts = append(opts, webui.Option{ID: d.AccountID + "|" + d.AssetID, Text: d.NetworkName + " · " + a.groupTitle(d.Index)})
+			opts = append(opts, webui.Option{ID: d.AccountID + "|" + d.AssetID, Text: d.NetworkName + " · " + a.groupScopeTitle(d.Index)})
 		}
 		selector := a.combo("wizardDestination", "Network / destination account", opts)
 		selector.Disabled = selector.Disabled || w.WithdrawOperation != ""

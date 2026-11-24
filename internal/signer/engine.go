@@ -56,15 +56,16 @@ type Engine struct {
 	bybitDepositSigning      *bybitDepositAuthorization
 }
 type Snapshot struct {
-	Locked            bool                      `json:"locked"`
-	WalletExists      bool                      `json:"walletExists"`
-	VaultState        string                    `json:"vaultState"`
-	Environment       string                    `json:"environment"`
-	RecoveryConfirmed bool                      `json:"recoveryConfirmed"`
-	NextAccountIndex  *uint32                   `json:"nextAccountIndex,omitempty"`
-	Presentation      model.AccountPresentation `json:"presentation,omitempty,omitzero"`
-	Accounts          []model.Account           `json:"accounts"`
-	Operations        []journal.Operation       `json:"operations"`
+	Locked             bool                      `json:"locked"`
+	WalletExists       bool                      `json:"walletExists"`
+	VaultState         string                    `json:"vaultState"`
+	Environment        string                    `json:"environment"`
+	RecoveryConfirmed  bool                      `json:"recoveryConfirmed"`
+	NextAccountIndex   *uint32                   `json:"nextAccountIndex,omitempty"`
+	NextAccountIndices map[string]uint32         `json:"nextAccountIndices,omitempty"`
+	Presentation       model.AccountPresentation `json:"presentation,omitempty,omitzero"`
+	Accounts           []model.Account           `json:"accounts"`
+	Operations         []journal.Operation       `json:"operations"`
 }
 
 func New(f *vault.Files, ui UI, adapters []model.Adapter) *Engine {
@@ -123,6 +124,7 @@ func (e *Engine) Snapshot() Snapshot {
 	if next, ok := e.nextAccountIndex(); ok {
 		s.NextAccountIndex = &next
 	}
+	s.NextAccountIndices = e.nextAccountIndices()
 	for _, op := range e.data.Operations {
 		op.Signed = nil
 		s.Operations = append(s.Operations, op)
@@ -558,10 +560,14 @@ func (e *Engine) AddAccount(index uint32) error {
 }
 
 func (e *Engine) addAccounts(index, end uint32) error {
-	if e.data == nil || index >= derivation.MaxIndex {
+	return e.addAccountsForRoot(0, index, end)
+}
+
+func (e *Engine) addAccountsForRoot(root, index, end uint32) error {
+	if !e.rootExists(root) || index > end || end >= derivation.MaxIndex {
 		return ErrDenied
 	}
-	seed, err := derivation.Seed(e.data.Entropy, e.data.Passphrase)
+	seed, err := e.data.SeedForAccount(model.Account{ImportedGroup: root})
 	if err != nil {
 		return err
 	}
@@ -578,7 +584,7 @@ func (e *Engine) addAccounts(index, end uint32) error {
 				}
 				duplicate := false
 				for _, a := range e.data.Accounts {
-					if a.ImportedGroup == 0 && a.Network == n.ID && a.Index == index {
+					if a.ImportedGroup == root && a.Network == n.ID && a.Index == index {
 						duplicate = true
 						break
 					}
@@ -593,6 +599,7 @@ func (e *Engine) addAccounts(index, end uint32) error {
 				if a.ID == "" {
 					return ErrDenied
 				}
+				a = model.WithImportedGroup(a, root)
 				additions = append(additions, a)
 			}
 		}

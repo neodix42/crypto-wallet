@@ -72,6 +72,9 @@ func (e *Engine) ImportWallet() error {
 			group = root.Group + 1
 		}
 	}
+	if !model.ValidRootID(group) {
+		return ErrDenied
+	}
 	var accounts []model.Account
 	for _, adapter := range e.Adapters {
 		for _, network := range adapter.Networks() {
@@ -88,7 +91,7 @@ func (e *Engine) ImportWallet() error {
 	if len(accounts) == 0 || len(d.Accounts)+len(accounts) > 10000 {
 		return ErrDenied
 	}
-	approved := e.UI.Confirm("Import wallet into Imported account", fmt.Sprintf("Import account index 0 on %d supported networks. The seed phrase and original BIP39 passphrase will be encrypted locally with your existing app password. Keep both offline: your Main account recovery phrase does not restore imported wallets. Check the resulting receiving addresses. A different BIP39 passphrase produces a different valid wallet. Unknown NEAR names, rotated Aptos associations and historical TON profiles require separate recovery. No payment or deployment is performed.", len(accounts)))
+	approved := e.UI.Confirm("Import wallet as "+walletRootDescription(group), fmt.Sprintf("Import account index 0 on %d supported networks. The seed phrase and original BIP39 passphrase will be encrypted locally with your existing app password. Keep both offline: your Main wallet recovery phrase does not restore imported wallets. Check the resulting receiving addresses. A different BIP39 passphrase produces a different valid wallet. Unknown NEAR names, rotated Aptos associations and historical TON profiles require separate recovery. No payment or deployment is performed.", len(accounts)))
 	if !current() {
 		return ErrDenied
 	}

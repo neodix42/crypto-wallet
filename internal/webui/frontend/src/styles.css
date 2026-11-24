@@ -130,8 +130,10 @@
 @media(max-width:800px){.app-identity{gap:12px}.build-metadata{font-size:.889rem}}
 @media(max-width:500px){.app-header{padding:10px 14px;min-height:76px;height:auto;gap:10px}.app-identity{align-items:flex-start;flex-direction:column;gap:4px}.build-metadata{max-width:none;text-align:left;font-size:.778rem}.utility-navigation{gap:5px}.utility-navigation .icon-button{width:38px;min-width:38px;height:38px;min-height:38px;padding:8px}.receive-address .copy-button{width:42px;min-width:42px}}
 
-/* Account groups own the first tab row; their wallets are nested below it. */
+/* Wallet roots contain deterministic accounts, then open network wallets. */
 .account-tabs{min-height:46px}
+.root-tabs{min-height:46px}.deterministic-tabs{min-height:44px;padding-left:44px;background:var(--page)}.root-tabs~.wallet-subtabs{padding-left:60px}
+@media(max-width:800px){.deterministic-tabs{padding-left:28px}.root-tabs~.wallet-subtabs{padding-left:42px}}
 .wallet-subtabs{display:flex;align-items:stretch;gap:5px;flex:none;border-bottom:1px solid var(--border);overflow-x:auto;scrollbar-width:thin;min-height:45px;padding-top:5px;padding-left:44px;background:var(--page)}
 .wallet-subtabs .tab>button{min-height:39px;padding-top:8px;padding-bottom:8px}
 .wallet-actions{display:flex;align-items:center;gap:10px;flex-wrap:nowrap;overflow-x:auto;max-width:100%;margin:18px 0;padding:4px 3px 7px;scrollbar-width:thin}

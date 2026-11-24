@@ -25,10 +25,10 @@ func TestPresentationNamesDoNotChangeDescriptorsAndArchivedGroupsRecover(t *test
 	}
 	a.active = "group/0"
 	v := a.view()
-	if v.Pages[0].Title != "Accounts" {
+	if v.Pages[0].Title != "Main wallet" {
 		t.Fatal("last deleted group did not leave empty account shell", v.Pages[0].Title)
 	}
-	if _, ok := findNode(v.Pages[0].Nodes, "addNextAccount"); !ok {
+	if _, ok := findNode(v.Pages[0].Nodes, "addWalletAccount/0"); !ok {
 		t.Fatal("cannot add after archiving all groups")
 	}
 	if _, ok := findNode(v.Pages[0].Nodes, "deleteGroup/0"); ok {
@@ -36,7 +36,7 @@ func TestPresentationNamesDoNotChangeDescriptorsAndArchivedGroupsRecover(t *test
 	}
 	a.fields["showHidden"] = "true"
 	v = a.view()
-	if v.Pages[0].Title != "Household" {
+	if a.groupPage(0).Title != "Household" {
 		t.Fatal("show hidden cannot recover archived group")
 	}
 }
@@ -122,9 +122,9 @@ func TestPlusCreatesNextGroupAndDeleteClosesOnlyLocalTab(t *testing.T) {
 	core.handler = func(_ uint64, method string, body, out any) error {
 		methods = append(methods, method)
 		switch method {
-		case "addNextAccount":
+		case "addWalletAccount":
 			raw, _ := json.Marshal(body)
-			if string(raw) != "{}" {
+			if string(raw) != `{"rootId":0}` {
 				t.Error("UI supplied a manual derivation index", string(raw))
 			}
 			return answer(out, struct{}{})
@@ -142,16 +142,16 @@ func TestPlusCreatesNextGroupAndDeleteClosesOnlyLocalTab(t *testing.T) {
 		}
 		return errors.New("unexpected backend work")
 	}
-	a.event(webui.Event{ID: "addNextAccount"})
+	a.event(webui.Event{ID: "addWalletAccount/0"})
 	ui.apply(t)
 	if a.active != "group/1" || a.view().AccountGroupID != "group/1" {
 		t.Fatal("+ did not select the newly created group", a.active)
 	}
-	add, _ := findNode(a.groupPage(1).Nodes, "addNextAccount")
+	add, _ := findNode(a.rootPage(0).Nodes, "addWalletAccount/0")
 	if add.Disabled || !strings.Contains(add.Tooltip, "index 2") {
 		t.Fatal("new + did not use signer next index", add)
 	}
-	if !reflect.DeepEqual(methods, []string{"addNextAccount", "accounts", "networks"}) {
+	if !reflect.DeepEqual(methods, []string{"addWalletAccount", "accounts", "networks"}) {
 		t.Fatal("+ performed unexpected work", methods)
 	}
 	a.tabs = []string{first.ID, second.ID}

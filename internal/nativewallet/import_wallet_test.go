@@ -14,37 +14,31 @@ import (
 	"time"
 )
 
-func TestImportPageOffersPrivateImportAndKeepsMainAccounts(t *testing.T) {
+func TestHeaderOffersPrivateImportWithoutAnEmptyImportedTab(t *testing.T) {
 	a, _, _ := fixture(t)
 	original := append([]model.Account(nil), a.state.Accounts...)
-	a.active = "group/2147483648"
 	v := a.view()
-	if v.AccountGroupID != a.active {
-		t.Fatal("import page not a valid account tab", v.AccountGroupID)
+	button, ok := findNode(v.HeaderActions, "importWallet")
+	if !ok || button.Disabled || button.Text != "Import" {
+		t.Fatal("global Import action missing", button)
 	}
-	var page webui.Page
-	for _, candidate := range v.Pages {
-		if candidate.ID == a.active {
-			page = candidate
+	for _, page := range v.Pages {
+		if page.ID == "root/2147483648" || page.ID == "group/2147483648" {
+			t.Fatal("empty imported wallet tab remained")
+		}
+		if _, found := findNode(page.Nodes, "importWallet"); found {
+			t.Fatal("Import remained in a wallet/account page")
 		}
 	}
-	button, ok := findNode(page.Nodes, "importWallet")
-	if page.Title != "Imported account" || !ok || button.Disabled {
-		t.Fatal("import action missing", page)
-	}
-	if _, ok := findNode(page.Nodes, "deleteGroup/2147483648"); ok {
-		t.Fatal("empty import page can delete an account")
-	}
 	if !reflect.DeepEqual(a.state.Accounts, original) {
-		t.Fatal("opening import changed main accounts")
+		t.Fatal("rendering header changed account identities")
 	}
 	a.state.RecoveryConfirmed = false
-	button, _ = findNode(a.groupPage(importedGroupBase).Nodes, "importWallet")
+	button, _ = findNode(a.view().HeaderActions, "importWallet")
 	if !button.Disabled {
-		t.Fatal("import enabled before main recovery setup")
+		t.Fatal("import enabled before recovery setup")
 	}
 }
-
 func TestImportRefreshSelectsImportedGroupAndPreservesFullWalletControls(t *testing.T) {
 	a, ui, core := fixture(t)
 	main := ethAccount(t, a)
@@ -119,7 +113,7 @@ func TestImportedGroupPresentationAndValuationStaySeparate(t *testing.T) {
 		t.Fatal("imported balance did not use separate aggregate", got)
 	}
 	a.state.Presentation.GroupLabels = map[string]string{"2147483648": "Imported savings"}
-	if a.groupTitle(importedGroupBase) != "Imported savings" || a.groupTitle(0) != "Main account" {
+	if a.groupTitle(importedGroupBase) != "Imported savings" || a.groupTitle(0) != "Account 0" {
 		t.Fatal("imported presentation crossed main root")
 	}
 	if main.GroupIndex() == imported.GroupIndex() || imported.Index != main.Index {
@@ -134,7 +128,7 @@ func TestImportedPhraseBackupUsesPrivateActionWithoutRefreshingWalletState(t *te
 	a, ui, core := fixture(t)
 	imported := model.WithImportedGroup(a.state.Accounts[0], importedGroupBase)
 	a.state.Accounts = append(a.state.Accounts, imported)
-	button, ok := findNode(a.groupPage(importedGroupBase).Nodes, "backupImportedPhrase/2147483648")
+	button, ok := findNode(a.rootPage(importedGroupBase).Nodes, "backupImportedPhrase/2147483648")
 	if !ok || button.Disabled {
 		t.Fatal("imported phrase backup unavailable")
 	}
@@ -160,47 +154,51 @@ func TestImportedPhraseBackupUsesPrivateActionWithoutRefreshingWalletState(t *te
 }
 
 func TestImportedTONRecoveryOpensItsOwnProfileWithoutChangingMainWallet(t *testing.T) {
-	a, ui, core := fixture(t)
-	adapter := ton.New()
-	seed := bytes.Repeat([]byte{0x74}, 64)
-	current, _ := adapter.DeriveProfile(seed, 0, "ton-mainnet", ton.ProfileSubwallet42)
-	legacy, _ := adapter.DeriveProfile(seed, 0, "ton-mainnet", ton.Profile)
-	current = model.WithImportedGroup(current, importedGroupBase)
-	legacy = model.WithImportedGroup(legacy, importedGroupBase)
-	main := append([]model.Account(nil), a.state.Accounts...)
-	a.state.Accounts = append(a.state.Accounts, current)
-	a.state.Environment = "mainnet"
-	a.state.TotalAccounts = len(a.state.Accounts)
-	state := a.state
-	state.Accounts = append(append([]model.Account(nil), a.state.Accounts...), legacy)
-	state.TotalAccounts = len(state.Accounts)
-	core.handler = func(_ uint64, method string, body, out any) error {
-		switch method {
-		case "addTonAccount":
-			if !reflect.DeepEqual(body, map[string]any{"index": importedGroupBase, "profile": ton.Profile}) {
-				t.Error("imported TON recovery selected wrong root", body)
+	for _, index := range []uint32{0, 2} {
+		t.Run(rootKey(index), func(t *testing.T) {
+			a, ui, core := fixture(t)
+			adapter := ton.New()
+			seed := bytes.Repeat([]byte{0x74}, 64)
+			current, _ := adapter.DeriveProfile(seed, index, "ton-mainnet", ton.ProfileSubwallet42)
+			legacy, _ := adapter.DeriveProfile(seed, index, "ton-mainnet", ton.Profile)
+			current = model.WithImportedGroup(current, importedGroupBase)
+			legacy = model.WithImportedGroup(legacy, importedGroupBase)
+			main := append([]model.Account(nil), a.state.Accounts...)
+			a.state.Accounts = append(a.state.Accounts, current)
+			a.state.Environment = "mainnet"
+			a.state.TotalAccounts = len(a.state.Accounts)
+			state := a.state
+			state.Accounts = append(append([]model.Account(nil), a.state.Accounts...), legacy)
+			state.TotalAccounts = len(state.Accounts)
+			core.handler = func(_ uint64, method string, body, out any) error {
+				switch method {
+				case "addTonAccount":
+					if !reflect.DeepEqual(body, map[string]any{"index": current.GroupIndex(), "profile": ton.Profile}) {
+						t.Error("imported TON recovery selected wrong root", body)
+					}
+					return answer(out, struct{}{})
+				case "accounts":
+					return answer(out, state)
+				case "networks":
+					return answer(out, a.networks)
+				case "tonWalletState":
+					return answer(out, model.TONWalletState{AccountID: legacy.ID, Network: legacy.Network, Address: legacy.Address, Status: "uninit", Balance: "0"})
+				}
+				return errors.New("unexpected recovery work")
 			}
-			return answer(out, struct{}{})
-		case "accounts":
-			return answer(out, state)
-		case "networks":
-			return answer(out, a.networks)
-		case "tonWalletState":
-			return answer(out, model.TONWalletState{AccountID: legacy.ID, Network: legacy.Network, Address: legacy.Address, Status: "uninit", Balance: "0"})
-		}
-		return errors.New("unexpected recovery work")
-	}
-	button, ok := findNode(a.groupPage(importedGroupBase).Nodes, "recoverImportedTON/2147483648")
-	if !ok || button.Disabled || button.Text != "Recover TON wallet ID 0" {
-		t.Fatal("imported TON recovery missing", button)
-	}
-	a.event(webui.Event{ID: button.ID})
-	ui.apply(t)
-	if a.active != "wallet/"+legacy.ID || a.view().AccountGroupID != "group/2147483648" || !reflect.DeepEqual(main, a.state.Accounts[:len(main)]) {
-		t.Fatal("imported recovery changed main wallets or opened wrong group", a.active)
-	}
-	if !strings.Contains(a.status, "Imported account") || strings.Contains(a.status, "2147483648") {
-		t.Fatal("recovery feedback exposed internal group identity", a.status)
+			button, ok := findNode(a.groupPage(current.GroupIndex()).Nodes, "recoverImportedTON/"+rootKey(current.GroupIndex()))
+			if !ok || button.Disabled || button.Text != "Recover TON wallet ID 0" {
+				t.Fatal("imported TON recovery missing", button)
+			}
+			a.event(webui.Event{ID: button.ID})
+			ui.apply(t)
+			if a.active != "wallet/"+legacy.ID || a.view().AccountGroupID != "group/"+rootKey(current.GroupIndex()) || !reflect.DeepEqual(main, a.state.Accounts[:len(main)]) {
+				t.Fatal("imported recovery changed main wallets or opened wrong group", a.active)
+			}
+			if !strings.Contains(a.status, "Imported 1") || strings.Contains(a.status, "2147483648") {
+				t.Fatal("recovery feedback exposed internal group identity", a.status)
+			}
+		})
 	}
 }
 

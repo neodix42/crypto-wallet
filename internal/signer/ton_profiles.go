@@ -4,7 +4,6 @@ import (
 	"fmt"
 
 	"localwallet/internal/chains/ton"
-	"localwallet/internal/derivation"
 	"localwallet/internal/model"
 	"localwallet/internal/uiprompt"
 )
@@ -13,7 +12,8 @@ import (
 // never changes a funded account's contract/ID/address or derives arbitrary
 // caller-selected paths, StateInit, wallet IDs or code.
 func (e *Engine) AddTONAccount(index uint32, profile string) error {
-	if !e.canAuthorize() || (index >= derivation.MaxIndex && index < model.ImportedGroupStart) || (profile != ton.Profile && profile != ton.ProfileSubwallet42) {
+	rootID, derivationIndex, validGroup := model.ParseAccountGroup(index)
+	if !e.canAuthorize() || !validGroup || !e.rootExists(rootID) || (profile != ton.Profile && profile != ton.ProfileSubwallet42) {
 		return ErrDenied
 	}
 	data, generation := e.data, e.data.Generation
@@ -29,10 +29,7 @@ func (e *Engine) AddTONAccount(index uint32, profile string) error {
 	if !ok {
 		return ErrDenied
 	}
-	root := model.Account{Index: index}
-	if index >= model.ImportedGroupStart {
-		root.Index, root.ImportedGroup = 0, index
-	}
+	root := model.Account{Index: derivationIndex, ImportedGroup: rootID}
 	seed, err := e.data.SeedForAccount(root)
 	if err != nil {
 		return ErrDenied
@@ -45,7 +42,7 @@ func (e *Engine) AddTONAccount(index uint32, profile string) error {
 	account = model.WithImportedGroup(account, root.ImportedGroup)
 	identity := fmt.Sprintf("Index: %d", index)
 	if root.ImportedGroup != 0 {
-		identity = accountGroupDescription(index) + "\nDerivation index: 0"
+		identity = accountGroupDescription(index)
 	}
 	for i, existing := range data.Accounts {
 		if existing.ID == account.ID {

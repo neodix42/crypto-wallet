@@ -28,6 +28,7 @@ type View struct {
 	Title, Status, Active, AccountGroupID string
 	StatusRevision                        uint64
 	Pages                                 []Page
+	HeaderActions                         []Node `json:"HeaderActions,omitempty"`
 	Appearance                            Appearance
 	ErrorNotice                           *ErrorNotice `json:"ErrorNotice,omitempty"`
 }
@@ -44,6 +45,7 @@ func cloneView(v View) View {
 		pages[i].Nodes = cloneNodes(pages[i].Nodes)
 	}
 	v.Pages = pages
+	v.HeaderActions = cloneNodes(v.HeaderActions)
 	return v
 }
 func cloneNodes(nodes []Node) []Node {
@@ -70,7 +72,7 @@ func validateView(v View) bool {
 	if v.Appearance != (Appearance{}) && !v.Appearance.Valid() {
 		return false
 	}
-	if !plain(v.Title, 256) || !plain(v.Status, 65536) || !plain(v.Active, 256) || v.AccountGroupID != "" && !validGroupID(v.AccountGroupID) || len(v.Pages) > 1000 {
+	if !plain(v.Title, 256) || !plain(v.Status, 65536) || !plain(v.Active, 256) || v.AccountGroupID != "" && !validGroupID(v.AccountGroupID) || len(v.Pages) > 1000 || len(v.HeaderActions) > 16 {
 		return false
 	}
 	remaining := 20000
@@ -111,14 +113,33 @@ func validateView(v View) bool {
 		}
 		return true
 	}
+	if !nodes(v.HeaderActions, 0) {
+		return false
+	}
+	headerIDs := map[string]bool{}
+	for _, action := range v.HeaderActions {
+		if action.Kind != "button" || action.ID == "" || headerIDs[action.ID] || action.Value != "" || len(action.Children) != 0 || len(action.Options) != 0 {
+			return false
+		}
+		headerIDs[action.ID] = true
+	}
 	ids := map[string]bool{}
 	for _, page := range v.Pages {
-		if page.ID == "" || ids[page.ID] || !plain(page.ID, 256) || !plain(page.Title, 256) || page.ParentID != "" && (!strings.HasPrefix(page.ID, "wallet/") || !validGroupID(page.ParentID)) || !nodes(page.Nodes, 0) {
+		if page.ID == "" || ids[page.ID] || !plain(page.ID, 256) || !plain(page.Title, 256) || strings.HasPrefix(page.ID, "root/") && !validRootID(page.ID) || page.ParentID != "" && !(strings.HasPrefix(page.ID, "wallet/") && validGroupID(page.ParentID) || validGroupID(page.ID) && validRootID(page.ParentID)) || !nodes(page.Nodes, 0) {
 			return false
 		}
 		ids[page.ID] = true
 	}
 	return v.AccountGroupID == "" || ids[v.AccountGroupID]
+}
+
+func validRootID(id string) bool {
+	if !strings.HasPrefix(id, "root/") {
+		return false
+	}
+	raw := strings.TrimPrefix(id, "root/")
+	n, err := strconv.ParseUint(raw, 10, 32)
+	return err == nil && strconv.FormatUint(n, 10) == raw && (n == 0 || n >= 1<<31 && n < 1<<31+20)
 }
 
 func validGroupID(id string) bool {

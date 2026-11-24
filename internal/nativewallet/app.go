@@ -28,7 +28,6 @@ import (
 	"os"
 	"os/signal"
 	"reflect"
-	"sort"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -53,17 +52,18 @@ type backend interface {
 	SendActivity() error
 }
 type snapshot struct {
-	Locked            bool                      `json:"locked"`
-	WalletExists      bool                      `json:"walletExists"`
-	VaultState        string                    `json:"vaultState"`
-	Environment       string                    `json:"environment"`
-	RecoveryConfirmed bool                      `json:"recoveryConfirmed"`
-	Accounts          []model.Account           `json:"accounts"`
-	Presentation      model.AccountPresentation `json:"presentation"`
-	NextAccountIndex  *uint32                   `json:"nextAccountIndex,omitempty"`
-	AccountsCursor    string                    `json:"accountsCursor"`
-	TotalAccounts     int                       `json:"totalAccounts"`
-	Revision          string                    `json:"revision"`
+	Locked             bool                      `json:"locked"`
+	WalletExists       bool                      `json:"walletExists"`
+	VaultState         string                    `json:"vaultState"`
+	Environment        string                    `json:"environment"`
+	RecoveryConfirmed  bool                      `json:"recoveryConfirmed"`
+	Accounts           []model.Account           `json:"accounts"`
+	Presentation       model.AccountPresentation `json:"presentation"`
+	NextAccountIndex   *uint32                   `json:"nextAccountIndex,omitempty"`
+	NextAccountIndices map[string]uint32         `json:"nextAccountIndices,omitempty"`
+	AccountsCursor     string                    `json:"accountsCursor"`
+	TotalAccounts      int                       `json:"totalAccounts"`
+	Revision           string                    `json:"revision"`
 }
 type journalPage struct {
 	Operations []journal.Operation `json:"operations"`
@@ -555,6 +555,12 @@ func readAccounts(core backend, g uint64) (snapshot, error) {
 	if first.Locked {
 		return first, nil
 	}
+	for key, next := range first.NextAccountIndices {
+		root, err := strconv.ParseUint(key, 10, 32)
+		if err != nil || rootKey(uint32(root)) != key || !model.ValidRootID(uint32(root)) || next >= model.AccountIndexLimit || len(first.NextAccountIndices) > int(model.MaxImportedRoots)+1 {
+			return snapshot{}, errors.New("invalid account index metadata")
+		}
+	}
 	all := append([]model.Account(nil), first.Accounts...)
 	var presentation model.AccountPresentation
 	presentationGroups := map[string]bool{}
@@ -579,7 +585,7 @@ func readAccounts(core backend, g uint64) (snapshot, error) {
 		if err := core.CallAt(g, "accounts", map[string]string{"cursor": cursor}, &page); err != nil {
 			return snapshot{}, err
 		}
-		if page.Locked || page.Revision != first.Revision || page.TotalAccounts != first.TotalAccounts || !reflect.DeepEqual(page.NextAccountIndex, first.NextAccountIndex) {
+		if page.Locked || page.Revision != first.Revision || page.TotalAccounts != first.TotalAccounts || !reflect.DeepEqual(page.NextAccountIndex, first.NextAccountIndex) || !reflect.DeepEqual(page.NextAccountIndices, first.NextAccountIndices) {
 			return snapshot{}, errors.New("account generation changed")
 		}
 		if err := mergePresentation(&presentation, page.Presentation, page.Accounts, presentationGroups); err != nil {
@@ -703,9 +709,9 @@ func (a *App) refresh() {
 func (a *App) mutation(method string, body any) {
 	title := "Waiting for wallet confirmation…"
 	switch method {
-	case "discoverAccounts":
+	case "discoverAccounts", "discoverWalletAccounts":
 		title = "Recover deterministic accounts"
-	case "addNextAccount":
+	case "addNextAccount", "addWalletAccount":
 		title = "Add deterministic account"
 	case "importWallet":
 		title = "Import wallet by seed phrase"
@@ -797,15 +803,29 @@ func (a *App) mutation(method string, body any) {
 				}
 			}
 			a.applySnapshot(state, networks)
-			if method == "addNextAccount" || method == "importWallet" {
-				var latest uint32
-				for _, account := range a.state.Accounts {
-					if (account.ImportedGroup != 0) == (method == "importWallet") && account.GroupIndex() > latest {
-						latest = account.GroupIndex()
+			if method == "addNextAccount" || method == "addWalletAccount" || method == "importWallet" {
+				root := uint32(0)
+				if method == "addWalletAccount" {
+					if request, ok := body.(map[string]uint32); ok {
+						root = request["rootId"]
 					}
 				}
-				a.active = "group/" + strconv.FormatUint(uint64(latest), 10)
-				a.fields["group"] = strconv.FormatUint(uint64(latest), 10)
+				if method == "importWallet" {
+					for _, account := range a.state.Accounts {
+						if account.ImportedGroup > root {
+							root = account.ImportedGroup
+						}
+					}
+				}
+				latest := uint32(0)
+				if method != "importWallet" {
+					for _, account := range a.state.Accounts {
+						if account.ImportedGroup == root && account.Index > latest {
+							latest = account.Index
+						}
+					}
+				}
+				a.selectAccountGroup(model.AccountGroupIndex(root, latest))
 			}
 			if method == "deleteWallet" || method == "deleteGroup" {
 				remaining := a.tabs[:0]
@@ -1260,13 +1280,16 @@ func (a *App) walletEvent(action string) {
 		return
 	}
 	kind, id := parts[0], parts[1]
+	if a.walletRootEvent(kind, id) {
+		return
+	}
 	if kind == "backupImportedPhrase" || kind == "recoverImportedTON" {
 		index, err := strconv.ParseUint(id, 10, 32)
 		if err != nil || strconv.FormatUint(index, 10) != id || index < uint64(importedGroupBase) || a.state.Locked || !a.state.RecoveryConfirmed {
 			return
 		}
 		for _, account := range a.state.Accounts {
-			if account.ImportedGroup == uint32(index) {
+			if kind == "backupImportedPhrase" && account.ImportedGroup == uint32(index) || kind == "recoverImportedTON" && account.GroupIndex() == uint32(index) {
 				if kind == "recoverImportedTON" {
 					a.recoverTONProfile(uint32(index), ton.Profile)
 				} else {
@@ -1322,19 +1345,7 @@ func (a *App) walletEvent(action string) {
 		return
 	}
 	if kind == "prevGroupPage" || kind == "nextGroupPage" {
-		if id == strconv.FormatUint(uint64(importedGroupBase), 10) {
-			hasImported := false
-			for _, account := range a.state.Accounts {
-				hasImported = hasImported || account.ImportedGroup != 0
-			}
-			if !hasImported {
-				a.active = "group/" + id
-				a.fields["group"] = id
-				a.invalidatePaymentQuote()
-				a.render()
-				return
-			}
-		}
+
 		for _, account := range a.state.Accounts {
 			if strconv.FormatUint(uint64(account.GroupIndex()), 10) == id {
 				a.active = "group/" + id
@@ -1713,16 +1724,11 @@ func (a *App) check(key, title string) webui.Node {
 const importedGroupBase uint32 = model.ImportedGroupStart
 
 func groupName(index uint32) string {
-	if index >= importedGroupBase {
-		if index == importedGroupBase {
-			return "Imported account"
-		}
-		return fmt.Sprintf("Imported account %d", uint64(index-importedGroupBase)+1)
+	_, accountIndex, ok := model.ParseAccountGroup(index)
+	if !ok {
+		accountIndex = index
 	}
-	if index == 0 {
-		return "Main account"
-	}
-	return fmt.Sprintf("Account %d", uint64(index)+1)
+	return fmt.Sprintf("Account %d", accountIndex)
 }
 func (a *App) render() {
 	if a.closed {
@@ -1760,70 +1766,7 @@ func (a *App) view() webui.View {
 		}
 		return view
 	}
-	seen := map[uint32]bool{}
-	hasImported := false
-	var indexes []uint32
-	for _, account := range a.state.Accounts {
-		hasImported = hasImported || account.ImportedGroup != 0
-		if !seen[account.GroupIndex()] && (!a.groupDeleted(account.GroupIndex()) || a.fields["showHidden"] == "true") {
-			seen[account.GroupIndex()] = true
-			indexes = append(indexes, account.GroupIndex())
-		}
-	}
-	emptyGroups := len(indexes) == 0
-	if emptyGroups {
-		if len(a.state.Accounts) > 0 {
-			indexes = append(indexes, a.state.Accounts[0].GroupIndex())
-		} else {
-			indexes = append(indexes, 0)
-		}
-	}
-	if !hasImported {
-		indexes = append(indexes, importedGroupBase)
-	}
-	sort.Slice(indexes, func(i, j int) bool { return indexes[i] < indexes[j] })
-	activeGroup := a.fields["group"]
-	if strings.HasPrefix(a.active, "wallet/") {
-		if account, ok := a.account(strings.TrimPrefix(a.active, "wallet/")); ok {
-			activeGroup = strconv.FormatUint(uint64(account.GroupIndex()), 10)
-			a.fields["group"] = activeGroup
-		}
-	}
-	if strings.HasPrefix(a.active, "group/") {
-		activeGroup = strings.TrimPrefix(a.active, "group/")
-		a.fields["group"] = activeGroup
-	}
-	position := 0
-	for i, index := range indexes {
-		if strconv.FormatUint(uint64(index), 10) == activeGroup {
-			position = i
-			break
-		}
-	}
-	if len(indexes) > 0 {
-		activeGroup = strconv.FormatUint(uint64(indexes[position]), 10)
-		a.fields["group"] = activeGroup
-		view.AccountGroupID = "group/" + activeGroup
-	}
-	start := position / 8 * 8
-	end := start + 8
-	if end > len(indexes) {
-		end = len(indexes)
-	}
-	for _, index := range indexes[start:end] {
-		page := a.groupPage(index)
-		if emptyGroups && index < importedGroupBase {
-			page.Title = "Accounts"
-			page.Nodes = []webui.Node{a.accountMenuNodes(index)[0], a.button("lock", "Lock wallet", false), node("label", "networkCount", "0 networks", ""), label("No visible accounts. Use + to add an account, or Settings → Wallet → Show hidden wallets to restore archived wallets.")}
-		}
-		if start > 0 {
-			page.Nodes = append(page.Nodes, a.button("prevGroupPage/"+strconv.FormatUint(uint64(indexes[start-8]), 10), "Previous accounts", false))
-		}
-		if end < len(indexes) {
-			page.Nodes = append(page.Nodes, a.button("nextGroupPage/"+strconv.FormatUint(uint64(indexes[end]), 10), "Next accounts", false))
-		}
-		view.Pages = append(view.Pages, page)
-	}
+	a.appendRootPages(&view)
 	for _, id := range a.tabs {
 		if account, ok := a.account(id); ok && (!account.Hidden || a.fields["showHidden"] == "true") {
 			view.Pages = append(view.Pages, a.walletPage(account))
@@ -1840,26 +1783,15 @@ func (a *App) view() webui.View {
 	return view
 }
 func (a *App) groupPage(index uint32) webui.Page {
-	if index == importedGroupBase {
-		stored := false
-		for _, account := range a.state.Accounts {
-			stored = stored || account.ImportedGroup == index
-		}
-		if !stored {
-			return webui.Page{ID: "group/2147483648", Title: "Imported account", Nodes: []webui.Node{
-				a.button("lock", "Lock wallet", false), node("label", "networkCount", "0 networks", ""),
-				label("Import a seed phrase to add a wallet for every supported network. The phrase is stored locally, encrypted with your app password."),
-				a.button("importWallet", "Import wallet by seed phrase", !a.state.RecoveryConfirmed),
-			}}
-		}
+	root, _, valid := model.ParseAccountGroup(index)
+	if !valid {
+		root = 0
 	}
-	page := webui.Page{ID: "group/" + strconv.FormatUint(uint64(index), 10), Title: a.groupTitle(index), Nodes: []webui.Node{a.button("refresh", "Refresh wallet state", false), a.button("lock", "Lock wallet", false)}}
+	page := webui.Page{ID: "group/" + strconv.FormatUint(uint64(index), 10), Title: a.groupTitle(index), ParentID: rootPageID(root), Nodes: []webui.Node{a.button("refresh", "Refresh wallet state", false), a.button("lock", "Lock wallet", false)}}
 	page.Nodes = append(page.Nodes, a.accountMenuNodes(index)...)
-	if index >= importedGroupBase {
-		page.Nodes = append(page.Nodes, a.button("importWallet", "Import wallet by seed phrase", !a.state.RecoveryConfirmed))
-		page.Nodes = append(page.Nodes, a.button("backupImportedPhrase/"+strconv.FormatUint(uint64(index), 10), "Back up imported recovery phrase", !a.state.RecoveryConfirmed))
+	if root != 0 {
 		for _, account := range a.state.Accounts {
-			if account.ImportedGroup == index && account.Family == "ton" {
+			if account.GroupIndex() == index && account.Family == "ton" {
 				page.Nodes = append(page.Nodes, a.button("recoverImportedTON/"+strconv.FormatUint(uint64(index), 10), "Recover TON wallet ID 0", !a.state.RecoveryConfirmed))
 				break
 			}
@@ -2047,7 +1979,7 @@ func (a *App) settingsPage() []webui.Node {
 		}
 		nodes = append(nodes, a.exchangeProviderSelector(), heading(provider.Name+" connection"), a.combo("region", "Official API region", options), label(credentialText), row(a.button("exchangeConnect", "Connect "+provider.Name, false), a.button("exchangeDisconnect", "Disconnect "+provider.Name, false), a.button("exchangeStatus", "Refresh connection", false)), label(exchangeConnectionSummary(a.exchange)))
 	default:
-		nodes = append(nodes, row(a.button("password", "Change app password", false), a.button("backupPhrase", "Back up recovery phrase", !a.state.RecoveryConfirmed)), a.check("showHidden", "Show hidden wallets"), row(a.entry("from", "Recover indexes from"), a.entry("count", "Number of indexes"), a.button("discoverAccounts", "Recover deterministic accounts", false)), label("The phrase restores canonical wallets, with any original optional BIP39 passphrase. It does not restore RPC credentials, named/rotated associations, labels, the address book or local payment and exchange history."))
+		nodes = append(nodes, row(a.button("password", "Change app password", false), a.button("backupPhrase", "Back up recovery phrase", !a.state.RecoveryConfirmed)), a.check("showHidden", "Show hidden wallets"), label("The phrase restores canonical wallets, with any original optional BIP39 passphrase. It does not restore RPC credentials, named/rotated associations, labels, the address book or local payment and exchange history."))
 		if a.fields["tonProfile"] == "" {
 			a.fields["tonProfile"] = ton.ProfileSubwallet42
 		}
@@ -2078,7 +2010,7 @@ func (a *App) legacyExchangePage() []webui.Node {
 	var accounts []webui.Option
 	for _, account := range a.state.Accounts {
 		if !account.Hidden {
-			accounts = append(accounts, webui.Option{ID: account.ID, Text: a.network(account.Network).Name + " · " + a.groupTitle(account.GroupIndex())})
+			accounts = append(accounts, webui.Option{ID: account.ID, Text: a.network(account.Network).Name + " · " + a.accountScopeTitle(account)})
 		}
 	}
 	var assets []webui.Option
