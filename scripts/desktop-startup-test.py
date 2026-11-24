@@ -2929,7 +2929,7 @@ class WailsExchangeStepNavigation(unittest.TestCase):
 class WailsAccountLayout(unittest.TestCase):
     def setUp(self):
         tree=ast.parse((ROOT/'scripts/wails-wallet-test.py').read_text())
-        names=('account_overview_visible','address_phrase_bounds','action_row_targets','account_header_observation','table_refresh_target','wallet_child_tab_observation','utility_icon_targets','palette','public_icon_rectangles','public_label_boxes','account_add_target','public_tab_point','tab_menu_targets','recipient_input_geometry','native_tab_menu_shortcut','observe_invalid_recipient_geometry')
+        names=('account_overview_visible','address_phrase_bounds','action_row_targets','account_header_observation','table_refresh_target','wallet_child_tab_observation','public_tab_bands','utility_icon_targets','palette','public_icon_rectangles','public_label_boxes','account_add_target','public_tab_point','tab_menu_targets','recipient_input_geometry','native_tab_menu_shortcut','observe_invalid_recipient_geometry')
         self.scope={'appearance':{'theme':'light'},'re':re}
         exec(compile(ast.Module(body=[n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name in names],type_ignores=[]),'account-layout-observations','exec'),self.scope)
         self.bounds=(80,32,1440,1036)
@@ -2949,11 +2949,11 @@ class WailsAccountLayout(unittest.TestCase):
             with self.subTest(rows=rows):self.assertFalse(self.scope['account_overview_visible'](rows))
     def test_header_network_count_requires_exact_value_before_four_independent_icons(self):
         rects=[(1200,43,1241,84),(1260,43,1301,84),(1320,43,1361,84),(1380,43,1421,84)]
-        rows=[self.row('CryptoWallet',150,55,140),self.row('8',1070,55,12),self.row('networks',1090,55,90)]
+        rows=[self.row('CryptoWallet',150,55,140),self.row('9',1070,55,12),self.row('networks',1090,55,90)]
         result=self.scope['account_header_observation'](rows,self.picture(rects),self.bounds)
         self.assertEqual(list(result['icons']),['Exchange','Address book','Lock wallet','Settings'])
         for changed in ([*rows[:-2],self.row('7',1070,55,12),rows[-1]],
-                        [*rows[:-2],self.row('8',1250,55,12),self.row('networks',1270,55,90)],
+                        [*rows[:-2],self.row('9',1250,55,12),self.row('networks',1270,55,90)],
                         [*rows[:-1],self.row('networks',1090,400,90)]):
             with self.subTest(rows=changed),self.assertRaisesRegex(RuntimeError,'count was not uniquely'):
                 self.scope['account_header_observation'](changed,self.picture(rects),self.bounds)
@@ -2989,48 +2989,60 @@ class WailsAccountLayout(unittest.TestCase):
             with self.subTest(rects=rects),self.assertRaisesRegex(RuntimeError,'uniquely complete'):
                 self.scope['table_refresh_target'](self.headers(),self.picture(rects),self.bounds)
     def test_wallet_child_is_below_account_row_and_never_a_table_body_or_main_tab(self):
-        row=self.row('Ethereum',300,180,100)
+        row=self.row('Ethereum',300,235,100)
         self.assertFalse(self.scope['wallet_child_tab_observation']([row],self.bounds)['mainRowContainsWallet'])
         for rows in ([self.row('Ethereum',300,140,100)],[self.row('Ethereum',300,450,100)],[row,row]):
             with self.subTest(rows=rows),self.assertRaisesRegex(RuntimeError,'account tab row|uniquely visible'):
                 self.scope['wallet_child_tab_observation'](rows,self.bounds)
 
-    def test_account_plus_requires_one_complete_owned_icon_above_child_controls(self):
-        rows=[self.row('Main',150,130,45),self.row('account',203,130,75)]
-        point,rect=self.scope['account_add_target'](rows,self.picture([(300,114,341,155),(450,170,491,211)]),self.bounds)
-        self.assertEqual(point,(320,134));self.assertEqual(rect,(300,114,341,155))
-        for rects in ([],[(300,114,341,155),(400,114,441,155)],[(300,150,341,191)],[(300,95,341,136)]):
-            with self.subTest(rects=rects),self.assertRaisesRegex(RuntimeError,r'Account \+ icon'):
-                self.scope['account_add_target'](rows,self.picture(rects),self.bounds)
+    def test_account_creation_requires_one_exact_button_on_wallet_main_page(self):
+        rows=[self.row('Add',150,340,35),self.row('deterministic',195,340,125),self.row('account',330,340,75)]
+        point,rect=self.scope['account_add_target'](rows,self.picture([]),self.bounds)
+        self.assertEqual(point,(277,349));self.assertEqual(rect,(150,340,405,358))
+        header=[self.row(r[11],int(r[6]),130,int(r[8])) for r in rows]
+        for changed in ([],rows+rows,header,rows[:2]):
+            with self.subTest(rows=changed),self.assertRaisesRegex(RuntimeError,'Add deterministic account button'):
+                self.scope['account_add_target'](changed,self.picture([(300,114,341,155)]),self.bounds)
     def test_tab_name_bounds_are_exact_in_owning_row_and_support_punctuation_separator(self):
-        rows=[self.row('Main',150,130,45),self.row('account',203,130,75),self.row('ETH',150,180,35),self.row('·',192,180,5),self.row('Ethereum',205,180,100)]
-        self.assertEqual(self.scope['public_tab_point']('Main account','group',rows,self.bounds),(214,139))
-        self.assertEqual(self.scope['public_tab_point']('ETH · Ethereum','wallet',rows,self.bounds),(227,189))
+        rows=[self.row('Main',150,130,45),self.row('wallet',203,130,75),self.row('Account',150,185,75),self.row('0',233,185,12),self.row('ETH',150,235,35),self.row('·',192,235,5),self.row('Ethereum',205,235,100)]
+        self.assertEqual(self.scope['public_tab_point']('Main wallet','root',rows,self.bounds),(214,139))
+        self.assertEqual(self.scope['public_tab_point']('Account 0','group',rows,self.bounds),(197,194))
+        self.assertIsNone(self.scope['public_tab_point']('Main wallet','group',rows,self.bounds))
+        self.assertEqual(self.scope['public_tab_point']('ETH · Ethereum','wallet',rows,self.bounds),(227,244))
         self.assertIsNone(self.scope['public_tab_point']('Ethereum','group',rows,self.bounds))
         self.assertIsNone(self.scope['public_tab_point']('Ethereum','wallet',[self.row('Ethereum',150,400,100)],self.bounds))
         with self.assertRaisesRegex(RuntimeError,'ambiguous'):
-            self.scope['public_tab_point']('Ethereum','wallet',rows+[self.row('Ethereum',450,180,100)],self.bounds)
+            self.scope['public_tab_point']('Ethereum','wallet',rows+[self.row('Ethereum',450,235,100)],self.bounds)
+    def test_same_label_in_root_account_and_network_rows_has_distinct_ownership_at_each_font_size(self):
+        for font,group_y,wallet_y in ((14,185,230),(16,185,230),(18,185,235),(20,190,240),(22,190,245),(24,190,250)):
+            self.scope['appearance']['fontSize']=font
+            rows=[self.row('Ethereum',300,yy,100) for yy in (130,group_y,wallet_y,450)]
+            for kind,yy in (('root',130),('group',group_y),('wallet',wallet_y)):
+                with self.subTest(font=font,kind=kind):
+                    self.assertEqual(self.scope['public_tab_point']('Ethereum',kind,rows,self.bounds),(350,yy+9))
+                    others=[row for row in rows if int(row[7])!=yy]
+                    self.assertIsNone(self.scope['public_tab_point']('Ethereum',kind,others,self.bounds))
     def menu_fixture(self,duplicate=False):
-        rows=[self.row('Rename',230,162,70),self.row('Delete',230,205,60)]
-        if duplicate:rows += [self.row('Rename',330,162,70),self.row('Delete',330,205,60)]
+        rows=[self.row('Rename',230,217,70),self.row('Delete',230,260,60)]
+        if duplicate:rows += [self.row('Rename',330,217,70),self.row('Delete',330,260,60)]
         picture=self.picture([])
-        ImageDraw.Draw(picture).rounded_rectangle((210,144,409,243),radius=7,fill=self.scope['palette']()['surface'],outline=self.scope['palette']()['border'])
+        ImageDraw.Draw(picture).rounded_rectangle((210,199,409,298),radius=7,fill=self.scope['palette']()['surface'],outline=self.scope['palette']()['border'])
         return rows,picture
     def test_context_menu_requires_complete_outer_border_and_unique_ordered_actions(self):
         rows,picture=self.menu_fixture()
-        self.assertEqual(self.scope['tab_menu_targets'](rows,picture,self.bounds,(215,139)),{'Rename':(265,171),'Delete':(260,214)})
+        self.assertEqual(self.scope['tab_menu_targets'](rows,picture,self.bounds,(215,194)),{'Rename':(265,226),'Delete':(260,269)})
         for kind in ('duplicate','missing','reordered','clipped','unowned'):
-            words,image=self.menu_fixture(duplicate=kind=='duplicate');anchor=(215,139)
+            words,image=self.menu_fixture(duplicate=kind=='duplicate');anchor=(215,194)
             if kind=='missing':words=words[:1]
             if kind=='reordered':words[0][7],words[1][7]=words[1][7],words[0][7]
-            if kind=='clipped':ImageDraw.Draw(image).line((409,145,409,243),fill=self.scope['palette']()['surface'])
+            if kind=='clipped':ImageDraw.Draw(image).line((409,200,409,298),fill=self.scope['palette']()['surface'])
             if kind=='unowned':anchor=(215,400)
             with self.subTest(kind=kind),self.assertRaisesRegex(RuntimeError,'pair|outline|anchor'):
                 self.scope['tab_menu_targets'](words,image,self.bounds,anchor)
     def test_tab_divider_above_context_menu_is_not_an_alternative_owning_top_border(self):
         rows,picture=self.menu_fixture()
-        ImageDraw.Draw(picture).line((80,140,1519,140),fill=self.scope['palette']()['border'])
-        self.assertEqual(self.scope['tab_menu_targets'](rows,picture,self.bounds,(215,139)),{'Rename':(265,171),'Delete':(260,214)})
+        ImageDraw.Draw(picture).line((80,195,1519,195),fill=self.scope['palette']()['border'])
+        self.assertEqual(self.scope['tab_menu_targets'](rows,picture,self.bounds,(215,194)),{'Rename':(265,226),'Delete':(260,269)})
     def recipient_fixture(self,shift=0,duplicate=False):
         rows=[self.row('Recipient',150,300,80),self.row('address',240,300,75)]
         rows += [self.row(word,150+i*42,410,35) for i,word in enumerate(('Enter','a','valid','recipient','address'))]

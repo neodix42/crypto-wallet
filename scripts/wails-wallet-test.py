@@ -50,17 +50,17 @@ if not re.fullmatch(r"[a-z0-9-]{1,80}",args.report_name):
 report = {"status": "RUNNING", "scope": __doc__, "producerSHA256": hashlib.sha256(pathlib.Path(__file__).read_bytes()).hexdigest(), "steps": [], "notRun": ["Separate physical machines", "Clean Ubuntu24/26 installed desktop matrix", "Wayland", "OS suspend/session lock", "Real funded sends", "Public RPC acceptance", "Live Bybit operations", "Independent security review"]}
 report["instrumented"] = args.instrumented
 if args.quick_import:
-    report["scope"]="Targeted isolated WebKitGTK import/restart/Unlock check using the public abandon/about BIP39 fixture. This is not the full generated-root eight-wallet restore campaign."
-    report["notRun"].append("Generated-root setup, backup and exact eight-wallet address comparison (quick mode)")
+    report["scope"]="Targeted isolated WebKitGTK import/restart/Unlock check using the public abandon/about BIP39 fixture. This is not the full generated-root nine-wallet restore campaign."
+    report["notRun"].append("Generated-root setup, backup and exact nine-wallet address comparison (quick mode)")
 if args.staking_only:
     report["scope"]="Actual uninstrumented NEAR Wallet/Staking navigation after importing a public disposable BIP39 fixture into a fresh isolated profile. Full AstroStakers contract, whole-NEAR units, unknown observed state, real offline RPC failure and disabled Withdraw are checked through X11 pixels/OCR/input. No RPC response is mocked and no transaction is prepared, approved or sent."
-    report["notRun"].extend(["Generated-root setup, backup and exact eight-wallet address comparison (staking-only mode)", "Funded stake/unstake/withdraw execution and public testnet acceptance"])
+    report["notRun"].extend(["Generated-root setup, backup and exact nine-wallet address comparison (staking-only mode)", "Funded stake/unstake/withdraw execution and public testnet acceptance"])
 if args.tokens_only:
     report["scope"]="Targeted actual Ethereum ETH/USDT/USDC wallet presentation on an isolated display after importing the public disposable BIP39 fixture. Public pixels verify separate unknown balances, the complete USDT contract, decimals, explicit selection, whole-USDT Send units, the compact Max recipient guard, the unchanged owned receive address, encrypted address-book save/retry/validation feedback and recipient persistence after actual restart. No RPC response is mocked and no token is imported, transaction prepared, approved or sent. This partial mode is not full wallet/recovery acceptance."
-    report["notRun"].extend(["Generated-root setup, backup, fresh-copy restore and all-eight-wallet comparison (tokens-only mode)", "Custom token metadata import and funded token execution (offline graphical mode)"])
+    report["notRun"].extend(["Generated-root setup, backup, fresh-copy restore and all-nine-wallet comparison (tokens-only mode)", "Custom token metadata import and funded token execution (offline graphical mode)"])
 if args.near_tokens_only:
     report["scope"]="Actual uninstrumented offline X11 NEAR wallet on a fresh public abandon/about fixture: native NEAR/24-decimal asset table, exact owned address/copy, compact Track new token popup, explicit cancellation, NEP-141 contract input, URL rejection without approval, real offline metadata-query failure without installing a token, whole-NEAR Send units and unchanged native staking. No RPC response, token balance, import success, registration or transaction is fabricated."
-    report["notRun"].extend(["Generated-root setup, backup and all-eight-wallet restore comparison (near-tokens-only mode)", "Actual custom NEP-141 token import, observed token balance, registration and token-send GUI workflows (offline graphical mode)"])
+    report["notRun"].extend(["Generated-root setup, backup and all-nine-wallet restore comparison (near-tokens-only mode)", "Actual custom NEP-141 token import, observed token balance, registration and token-send GUI workflows (offline graphical mode)"])
 if args.ton_only:
     report["scope"]="Actual uninstrumented offline X11 TON wallet on a fresh public abandon/about fixture: exact SDK-oracle subwallet42 address, honest unavailable contract state, refresh without private approval, no deployment control without verified funding, then explicit original-subwallet0/index0 recovery through its exact address confirmation, automatic selection and fresh native clipboard checks against the independent SDK oracle. Repeating recovery confirms the existing identity without a duplicate tab. No RPC response, positive balance, active/uninit state, prepared transaction or deployment is fabricated. Actual deployment byte/signature parity and execution are separate pinned TVM emulator tests."
     report["notRun"].extend(["Funded TON uninit/active graphical workflow and transaction approval", "TON public testnet deployment", "Generated-root all-wallet recovery campaign (targeted TON mode)"])
@@ -69,26 +69,26 @@ if args.history_layout_only:
     report["notRun"].extend(["Successful graphical transaction rows and external explorer opening", "Live Binance/KuCoin credentials, deposits, trades and withdrawals", "Full generated-root recovery campaign (targeted mode)"])
 if args.arbitrum_copy_only:
     report["scope"]="Targeted repeated actual Arbitrum verified receive/copy on an isolated display after importing a public disposable BIP39 fixture; private windows remain excluded from public pixels and failure diagnostics contain only X11 window metadata. No payment, public RPC or complete wallet acceptance claim."
-    report["notRun"].append("Generated-root setup, backup and exact eight-wallet address comparison (Arbitrum copy diagnostic mode)")
+    report["notRun"].append("Generated-root setup, backup and exact nine-wallet address comparison (Arbitrum copy diagnostic mode)")
 if args.appearance_only:
     report["scope"]="Targeted actual Light/18 px defaults, selected Settings tabs, Dark/24 px rendering and persistence after graceful restart, Enter-only unlock, and private two-field Bybit/footer layout. Disposable public fixture and API canaries only; custody confirmation is cancelled before encrypted credentials or any Bybit observation. No private pixels or values are retained."
-    report["notRun"].append("Generated-root setup, backup and exact eight-wallet address comparison (appearance-only mode)")
+    report["notRun"].append("Generated-root setup, backup and exact nine-wallet address comparison (appearance-only mode)")
 if args.exchange_only:
     report["scope"]="Actual uninstrumented offline X11 Bybit wizard on a disposable public phrase: all five steps show USDT/USDC Funding and Unified columns; independent stablecoin transfer/withdraw selectors, invalid drafts and free navigation are exercised. No API credential, successful exchange response, balance, route or payment is fabricated."
     report["notRun"].extend(["Authenticated exchange balances, transfers, orders and withdrawals", "Generated-root all-wallet recovery (targeted Exchange mode)"])
 if args.main_row_copy_only:
     report["scope"]="Targeted actual Ethereum main-account copy icon, measured public button geometry and direct native copying of the displayed public address using the disposable abandon/about phrase. The icon must keep the account overview open, avoid wallet confirmation and copy the exact independent fixture address. No RPC response, private phrase or transaction is mocked."
-    report["notRun"].append("Generated-root setup, backup and exact eight-wallet address comparison (main-row-copy-only mode)")
+    report["notRun"].append("Generated-root setup, backup and exact nine-wallet address comparison (main-row-copy-only mode)")
 if args.account_layout_only:
-    report["scope"]="Actual uninstrumented offline X11 account/header layout on a public disposable phrase: no Account group dropdown, Balance label, header network count and ordered utility/Lock icons, table Refresh icon, child wallet tabs under distinct account groups, one-row wallet actions, inline network/decimal errors with aligned recipient-book and Amount/Max controls, automatic + creation, exact tab-name pointer/keyboard rename and archive confirmations, real encrypted-metadata restart, archived-index nonreuse, disconnected Exchange decimal/slippage validation, and Enter unlock. No provider balance, USD value, token import or payment is fabricated. Numeric valuation formatting and complete all-network validators are separately covered by Go/frontend tests."
+    report["scope"]="Actual uninstrumented offline X11 account/header layout on a public disposable phrase: no Account group dropdown, Balance label, header network count and ordered utility/Lock icons, table Refresh icon, child wallet tabs under distinct account groups, one-row wallet actions, inline network/decimal errors with aligned recipient-book and Amount/Max controls, wallet-scoped account creation, exact tab-name pointer/keyboard rename and archive confirmations, real encrypted-metadata restart, archived-index nonreuse, disconnected Exchange decimal/slippage validation, and Enter unlock. No provider balance, USD value, token import or payment is fabricated. Numeric valuation formatting and complete all-network validators are separately covered by Go/frontend tests."
 if args.recovery_errors_only:
     report["scope"]="Actual uninstrumented offline X11 deterministic recovery on a disposable public phrase: repeat an existing range, reject an invalid range with a persistent operation/code/reason dialog, derive a missing group, rename/archive/recover it without changing its copied identity, cancel recovery without an error, and verify encrypted restart. No RPC response, user profile, positive balance, payment or deployment is fabricated."
     report["notRun"].extend(["Successful funded graphical fee/send validation", "Provider-priced dollar valuation in GUI", "Generated-root all-wallet recovery (targeted layout mode)"])
 if args.clipboard_only:
     report["scope"]="Actual uninstrumented X11 copy buttons and Ctrl+C/Ctrl+Shift+C/Ctrl+Insert for selected public addresses in the overview, wallet tab and verified Receive window. Every operation replaces a fresh public sentinel in an independent native clipboard client; no DOM/test bridge, private recovery words or transaction. Public disposable fixture only."
-    report["notRun"].append("Generated-root setup, backup and all-eight-wallet restore comparison (clipboard-only mode)")
+    report["notRun"].append("Generated-root setup, backup and all-nine-wallet restore comparison (clipboard-only mode)")
 if args.recovery_layout_only:
-    report["scope"]="Actual uninstrumented default 18px eight-wallet overview and authenticated 24-word backup on a disposable 1100px-high X11 display, including monitor clamping, initial Copy phrase visibility, wheel stability, static application icon and storage-location label. Public zero-entropy BIP39 fixture only; no RPC service or transaction."
+    report["scope"]="Actual uninstrumented default 18px nine-wallet overview and authenticated 24-word backup on a disposable 1100px-high X11 display, including monitor clamping, initial Copy phrase visibility, wheel stability, static application icon and storage-location label. Public zero-entropy BIP39 fixture only; no RPC service or transaction."
     report["notRun"].append("Generated-root creation and independent fresh-copy restore (targeted 24-word layout mode)")
 if args.instrumented:
     report["scope"] = "Instrumented Go statement-coverage run. " + report["scope"].replace("Uninstrumented", "Instrumented")
@@ -774,7 +774,7 @@ def click(words, top=False, last=False, button=1):
                 # the distinct Save receive QR button on the same public row.
                 if before=="save" or after=="address":continue
             _, main_y, _, _ = desktop.geometry(desktop.wait("CryptoWallet")[0])
-            if top and int(row[7]) > main_y + 205:
+            if top and int(row[7]) > main_y + 260:
                 continue
             matches.append(row)
         if matches:
@@ -784,7 +784,7 @@ def click(words, top=False, last=False, button=1):
             desktop.click(int(row[6])+int(row[8])//2, int(row[7])+int(row[9])//2, button=button)
             time.sleep(.25)
             return clicked_at
-        if not top and words in ("Ethereum","Base","HyperEVM","HyperCore","NEAR","Aptos","Arbitrum","TON") and attempt in (2,5,8):
+        if not top and words in ("Ethereum","Base","HyperEVM","HyperCore","NEAR","Aptos","Arbitrum","TON","Bitcoin") and attempt in (2,5,8):
             if desktop.secret_window():raise PrivateWindowVisible("Refusing public scrolling while a private prompt is visible")
             x,y,w,h=desktop.geometry(desktop.wait("CryptoWallet")[0])
             mod.T.XTestFakeMotionEvent(desktop.d,-1,x+w-22,y+h//2,0)
@@ -1572,7 +1572,7 @@ def clipboard_campaign(expected_address,secret):
     passed("Receive copy button and native address selection use the exact verified public address")
     # Standard clipboard paste works in the same main-window password dialog.
     # This is the fixed public disposable fixture, never a user credential.
-    click("Settings",top=True);click("Wallet")
+    click("Settings",top=True);click_settings_subtab("Wallet")
     click("Back up recovery phrase")
     desktop.wait("Back up recovery phrase",30)
     desktop.accept("Back up recovery phrase")
@@ -1587,7 +1587,7 @@ def clipboard_campaign(expected_address,secret):
         raise RuntimeError("Password paste failed to authenticate the unchanged recovery phrase")
     desktop.accept("Back up recovery phrase")
     wait(lambda:not desktop.secret_window())
-    click("Main account",top=True)
+    click("Account 0",top=True)
     passed("Ordinary Ctrl+V password entry authenticates the exact recovery phrase in a dialog inside the main application window")
 
 def dismiss_receive_copy_hover(window):
@@ -1599,12 +1599,14 @@ def dismiss_receive_copy_hover(window):
     wait(lambda:len(windows:=desktop.windows())==1 and windows[0][0]==window,10)
     desktop.assert_dialog_owner(window)
 
-def addresses(networks=("Ethereum", "Base", "HyperEVM", "HyperCore", "NEAR", "Aptos", "Arbitrum", "TON")):
+# TON stays last: the following Receive/Send checks use its still-open wallet.
+def addresses(networks=("Ethereum", "Base", "HyperEVM", "HyperCore", "NEAR", "Aptos", "Arbitrum", "Bitcoin", "TON")):
     result = {}
     # These are the display labels in the pinned mainnet registry.
     for network in networks:
         report["currentStep"] = "Select main account before " + network
-        click("Main account", top=True)
+        click("Account 0", top=True)
+        scroll_public(4,35)
         # Some network labels contain an ecosystem prefix; match the unique word.
         report["currentStep"] = "Select " + network + " wallet row"
         deadline=time.monotonic()+30
@@ -1616,7 +1618,7 @@ def addresses(networks=("Ethereum", "Base", "HyperEVM", "HyperCore", "NEAR", "Ap
         wait(lambda: wallet_page_visible())
         report["currentStep"] = "Request " + network + " address copy"
         value=request_receive_copy()
-        pattern = {"NEAR":r"[0-9a-f]{64}","Aptos":r"0x[0-9a-fA-F]{64}","TON":r"[UE]Q[A-Za-z0-9_-]{46}"}.get(network,r"0x[0-9a-fA-F]{40}")
+        pattern = {"Bitcoin":r"bc1q[023456789acdefghjklmnpqrstuvwxyz]{38}","NEAR":r"[0-9a-f]{64}","Aptos":r"0x[0-9a-fA-F]{64}","TON":r"[UE]Q[A-Za-z0-9_-]{46}"}.get(network,r"0x[0-9a-fA-F]{40}")
         if not re.fullmatch(pattern,value):
             raise RuntimeError("Fresh copied address did not match the selected network: "+network)
         result[network] = value
@@ -1630,7 +1632,8 @@ def addresses(networks=("Ethereum", "Base", "HyperEVM", "HyperCore", "NEAR", "Ap
             while time.monotonic()<deadline:
                 rows=public_rows();words=" ".join(r[11] for r in rows)
                 _,main_y,_,_=desktop.geometry(desktop.wait("CryptoWallet")[0])
-                present=any(r[11].lower().strip("·.,:")==network.lower() and int(r[7])<=main_y+205 for r in rows)
+                low,high=public_tab_bands()["wallet"]
+                present=any(r[11].lower().strip("·.,:")==network.lower() and main_y+low<int(r[7])<main_y+high for r in rows)
                 if account_overview_visible(rows) and not wallet_page_visible(rows) and not present:break
                 click(network,top=True,button=2)
                 time.sleep(.15)
@@ -1677,7 +1680,7 @@ def verify_window_icon():
 
 def overview_layout():
     stage("Verify complete default 18px overview without vertical scrolling")
-    expected={"ethereum","near","hyperevm","hypercore","aptos","base","arbitrum","ton"}
+    expected={"ethereum","near","hyperevm","hypercore","aptos","base","arbitrum","ton","bitcoin"}
     def positions():
         rows,_,bounds=public_rows(with_picture=True,with_geometry=True)
         x,y,w,h=bounds
@@ -1689,14 +1692,14 @@ def overview_layout():
     before,bounds=wait(positions)
     scroll_public(5,8)
     after,after_bounds=wait(positions)
-    if before!=after or bounds!=after_bounds:raise RuntimeError("Default eight-wallet overview moved after vertical wheel input")
+    if before!=after or bounds!=after_bounds:raise RuntimeError("Default nine-wallet overview moved after vertical wheel input")
     x,y,w,h=bounds
     if x<0 or y<0 or x+w>1600 or y+h>1100:raise RuntimeError("Fitted main window extends outside the owned logical monitor")
     report["overviewLayout"]={"window":[w,h],"origin":[x,y],"withinOwnedDisplay":True,"visibleNetworks":len(before),"wheelStable":True,"fontSize":appearance["fontSize"]}
-    passed("Default 18px overview shows all eight network rows without vertical wheel movement")
+    passed("Default 18px overview shows all nine network rows without vertical wheel movement")
 
 def verify_storage_location(home):
-    click("Wallet")
+    click_settings_subtab("Wallet")
     visible=wait(lambda:(v if "Encrypted storage directory" in (v:=text()) else None))
     compact="".join(visible.split())
     if "/cryptowallet/mainnet" not in compact or "vault.lwv" not in compact:raise RuntimeError("Settings Wallet did not display its profile directory and vault filename")
@@ -2051,7 +2054,7 @@ def wait_near_token_import_failure(seconds=45):
 
 def near_tokens():
     stage("Open NEAR native wallet before exact-contract token tracking")
-    click("Main account",top=True)
+    click("Account 0",top=True)
     scroll_public(4,35)
     wait_near_navigation("wallet")
     expected_address="5510e2b44cae6eb807e3e0e45d579dda058c274abcba15e5cb84636f5d1ee412"
@@ -2153,10 +2156,10 @@ def account_header_observation(rows,picture,geometry):
     icons=utility_icon_targets(rows,picture,geometry)
     count=[]
     for first,second in zip(rows,rows[1:]):
-        if first[11]=="8" and second[11]=="networks" and abs(int(first[7])-int(second[7]))<=6:
+        if first[11]=="9" and second[11]=="networks" and abs(int(first[7])-int(second[7]))<=6:
             box=(int(first[6]),int(first[7]),int(second[6])+int(second[8]),max(int(first[7])+int(first[9]),int(second[7])+int(second[9])))
             if x<box[0]<box[2]<icons["Exchange"][0] and y<box[1]<box[3]<y+77:count.append(box)
-    if len(count)!=1:raise RuntimeError("Eight-network count was not uniquely visible before Exchange")
+    if len(count)!=1:raise RuntimeError("Nine-network count was not uniquely visible before Exchange")
     return {"networkCount":list(count[0]),"icons":{key:list(value) for key,value in icons.items()}}
 
 def table_refresh_target(rows,picture,geometry):
@@ -2172,13 +2175,26 @@ def table_refresh_target(rows,picture,geometry):
     rect=controls[0]
     return ((rect[0]+rect[2])//2,(rect[1]+rect[3])//2),rect
 
+def public_tab_bands():
+    # The owned desktop fixture is wider than the responsive breakpoint. Its
+    # selected public font size determines the tab buttons' CSS line box,
+    # padding and borders. Keep the three row bands disjoint at every offered
+    # size; a wallet label on another row can never authorize its child tab.
+    font=appearance.get("fontSize",18)
+    account_height=int(max(43,font*1.25+22)+10+.999)
+    wallet_height=int(max(39,font*1.25+16)+7+.999)
+    root_end=77+account_height
+    account_end=root_end+account_height
+    return {"root":(77,root_end),"group":(root_end,account_end),"wallet":(account_end,account_end+wallet_height)}
+
 def wallet_child_tab_observation(rows,geometry,label="Ethereum"):
     x,y,w,h=geometry
     # Only an observed public header band is admitted; content headings and
     # table rows cannot provide a main or child tab. Exact parent labels have
     # their separate account row, while a wallet must occupy the lower row.
-    main=[row for row in rows if y+77<int(row[7])<y+130]
-    child=[row for row in rows if y+130<=int(row[7])<y+205]
+    bands=public_tab_bands()
+    main=[row for row in rows if y+77<int(row[7])<y+bands["group"][1]]
+    child=[row for row in rows if y+bands["wallet"][0]<=int(row[7])<y+bands["wallet"][1]]
     if any(row[11]==label for row in main):raise RuntimeError("Wallet still occupies the account tab row")
     wallets=[row for row in child if row[11]==label]
     if len(wallets)!=1:raise RuntimeError("Wallet child tab was not uniquely visible below its account")
@@ -2202,36 +2218,38 @@ def public_label_boxes(label,rows):
 
 def account_add_target(rows,picture,geometry):
     x,y,w,h=geometry
-    # Account + is the only complete icon on the account row. Child close
-    # controls and utilities live in distinct bands and cannot supply it.
-    controls=public_icon_rectangles(picture,(x+16,y+77,x+w-12,min(y+h-31,y+136)))
-    controls=[rect for rect in controls if y+77<rect[1]<rect[3]<y+136]
-    if len(controls)!=1:raise RuntimeError("Account + icon was not uniquely complete on its own row")
+    # Creation belongs to the selected wallet's management page. The exact
+    # visible text supplies its target; an old tab-row + or a utility icon
+    # cannot supply authority for this action.
+    controls=[box for box in public_label_boxes("Add deterministic account",rows)
+              if x+12<box[0]<box[2]<x+w-12 and y+201<box[1]<box[3]<y+h-31]
+    if len(controls)!=1:raise RuntimeError("Add deterministic account button was not uniquely visible on the wallet main page")
     rect=controls[0]
     return ((rect[0]+rect[2])//2,(rect[1]+rect[3])//2),rect
 
 def add_next_account(expected_title):
+    click("Main wallet",top=True);scroll_public(4,35)
     rows,picture,bounds=public_rows(with_picture=True,with_geometry=True)
     point,rect=account_add_target(rows,picture,bounds)
-    if desktop.secret_window():raise PrivateWindowVisible("Unexpected dialog before account +")
-    if desktop.geometry(desktop.wait("CryptoWallet")[0])!=bounds:raise RuntimeError("Account + window moved before input")
+    if desktop.secret_window():raise PrivateWindowVisible("Unexpected dialog before adding a deterministic account")
+    if desktop.geometry(desktop.wait("CryptoWallet")[0])!=bounds:raise RuntimeError("Wallet main page moved before account creation input")
     desktop.click(*point);desktop.park_pointer()
     desktop.wait("Add deterministic account",30)
-    expected_index=int(expected_title.split()[-1])-1
+    expected_index=int(expected_title.split()[-1])
     summary=" ".join(row[11] for row in private_rows("Add deterministic account"))
-    if not re.search(r"canonical account index\s+"+str(expected_index)+r"\b",summary,re.I):raise RuntimeError("Account + confirmation did not display the exact next canonical index")
+    if not re.search(r"canonical account index\s+"+str(expected_index)+r"\b",summary,re.I) or not re.search(r"Wallet:\s+Main wallet\b",summary,re.I):raise RuntimeError("Account creation did not confirm Main wallet and its exact next canonical index")
     del summary
     desktop.accept("Add deterministic account")
     wait(lambda:not desktop.secret_window(),30)
     wait(lambda:public_tab_point(expected_title,"group"))
-    report.setdefault("automaticAccountCreation",[]).append({"expectedTab":expected_title,"icon":list(rect),"exactConfirmation":True,"additionalPassword":False,"preparedOrSent":False})
+    report.setdefault("automaticAccountCreation",[]).append({"expectedTab":expected_title,"wallet":"Main wallet","labelBounds":list(rect),"exactConfirmation":True,"additionalPassword":False,"preparedOrSent":False})
 
 def public_tab_point(title,kind,rows=None,geometry=None):
-    if kind not in ("group","wallet"):raise RuntimeError("Unknown account tab kind")
+    if kind not in ("root","group","wallet"):raise RuntimeError("Unknown account tab kind")
     rows=public_rows() if rows is None else rows
     geometry=desktop.geometry(desktop.wait("CryptoWallet")[0]) if geometry is None else geometry
     x,y,w,h=geometry
-    low,high=(77,130) if kind=="group" else (130,205)
+    low,high=public_tab_bands()[kind]
     boxes=[box for box in public_label_boxes(title,rows) if x+12<box[0]<box[2]<x+w-12 and y+low<box[1]<box[3]<y+high]
     if len(boxes)>1:raise RuntimeError("Tab name was ambiguous within its owning row")
     return ((boxes[0][0]+boxes[0][2])//2,(boxes[0][1]+boxes[0][3])//2) if boxes else None
@@ -2239,7 +2257,8 @@ def public_tab_point(title,kind,rows=None,geometry=None):
 def tab_menu_targets(rows,picture,bounds,anchor):
     x,y,w,h=bounds
     if picture.mode!="RGB" or min(x,y)<0 or w<300 or h<200 or x+w>picture.width or y+h>picture.height:raise RuntimeError("Context-menu bounds exceed the owned public capture")
-    if not (x<anchor[0]<x+w and y+77<anchor[1]<y+205):raise RuntimeError("Context-menu anchor is outside the owned tab rows")
+    bands=public_tab_bands()
+    if not (x<anchor[0]<x+w and y+bands["group"][0]<anchor[1]<y+bands["wallet"][1]):raise RuntimeError("Context-menu anchor is outside the owned tab rows")
     candidates={name:[box for box in public_label_boxes(name,rows) if x<box[0]<box[2]<x+w and y<box[1]<box[3]<y+h-31 and abs(box[0]-anchor[0])<220 and -15<box[1]-anchor[1]<150] for name in ("Rename","Delete")}
     pairs=[(r,d) for r in candidates["Rename"] for d in candidates["Delete"] if abs(r[0]-d[0])<=3 and 30<=d[1]-r[1]<=65]
     if len(pairs)!=1:raise RuntimeError("Tab context menu did not have one complete ordered Rename/Delete pair")
@@ -2365,31 +2384,31 @@ def observe_invalid_recipient_geometry():
     return recipient_input_geometry(rows,picture,bounds)
 
 def exchange_tab_campaign():
-    stage("Open the actual Exchange page as one account-row tab")
+    stage("Open the actual Exchange page as one wallet-row tab")
     click("Exchange",top=True)
     wait(lambda:"Bybit Exchange" in text())
-    point=wait(lambda:public_tab_point("Exchange","group"))
-    account=wait(lambda:public_tab_point("Main account","group"))
+    point=wait(lambda:public_tab_point("Exchange","root"))
+    account=wait(lambda:public_tab_point("Main wallet","root"))
     if abs(point[1]-account[1])>8 or point[0]<=account[0]:
-        raise RuntimeError("Exchange tab was not beside the account names")
+        raise RuntimeError("Exchange tab was not beside the wallet names")
     click("Exchange",top=True)
-    wait(lambda:public_tab_point("Exchange","group"))
-    click("Main account",top=True);wait(account_overview_visible)
-    point=wait(lambda:public_tab_point("Exchange","group"))
+    wait(lambda:public_tab_point("Exchange","root"))
+    click("Account 0",top=True);wait(account_overview_visible)
+    point=wait(lambda:public_tab_point("Exchange","root"))
     desktop.click(*point);desktop.park_pointer()
     wait(lambda:"Bybit Exchange" in text())
     if desktop.secret_window():raise PrivateWindowVisible("Read-only Exchange tab navigation opened a private dialog")
-    passed("Header Exchange opens a unique account-row tab which persists across account navigation and reopens its own page")
-    point=wait(lambda:public_tab_point("Exchange","group"))
+    passed("Header Exchange opens a unique wallet-row tab which persists across account navigation and reopens its own page")
+    point=wait(lambda:public_tab_point("Exchange","root"))
     desktop.click(*point,button=2);desktop.park_pointer()
     wait(account_overview_visible)
-    if public_tab_point("Exchange","group"):raise RuntimeError("Middle click did not close the Exchange tab")
+    if public_tab_point("Exchange","root"):raise RuntimeError("Middle click did not close the Exchange tab")
     click("Exchange",top=True);wait(lambda:"Bybit Exchange" in text())
-    point=wait(lambda:public_tab_point("Exchange","group"))
+    point=wait(lambda:public_tab_point("Exchange","root"))
     desktop.click(*point);desktop.key("Tab");desktop.key("Return");desktop.park_pointer()
     wait(account_overview_visible)
-    if public_tab_point("Exchange","group"):raise RuntimeError("Keyboard close did not remove the Exchange tab")
-    report["exchangeTabNavigation"]={"accountRow":True,"singleTab":True,"preservedAcrossNavigation":True,"middleClose":True,"keyboardClose":True,"returnedToAccount":True,"credentialsOrPayments":False}
+    if public_tab_point("Exchange","root"):raise RuntimeError("Keyboard close did not remove the Exchange tab")
+    report["exchangeTabNavigation"]={"walletRow":True,"singleTab":True,"preservedAcrossNavigation":True,"middleClose":True,"keyboardClose":True,"returnedToAccount":True,"credentialsOrPayments":False}
     passed("Actual middle-click and keyboard close remove Exchange, return to its remembered account and permit reopening without credentials or funds")
 
 def exchange_step_target(number,rows,geometry,diagnostics=None):
@@ -2558,7 +2577,7 @@ def exchange_input_campaign():
 
 def account_layout_campaign(secret,installation,home):
     stage("Inspect account overview without the removed group selector")
-    click("Main account",top=True);scroll_public(4,35);wait(account_overview_visible)
+    click("Account 0",top=True);scroll_public(4,35);wait(account_overview_visible)
     rows,picture,geometry=public_rows(with_picture=True,with_geometry=True)
     visible=" ".join(row[11] for row in rows)
     if "Account group" in visible or "Refresh wallet state" in visible or "Lock wallet" in visible:
@@ -2570,7 +2589,7 @@ def account_layout_campaign(secret,installation,home):
     desktop.click(*point);desktop.park_pointer();time.sleep(.3)
     if desktop.secret_window():raise RuntimeError("Read-only table Refresh requested approval")
     report["accountTableRefresh"]={"rectangle":list(rect),"preparedOrSent":False}
-    passed("Actual account overview omits its group selector, uses Balance, and exposes eight-network/header utility icons plus a table Refresh icon")
+    passed("Actual account overview omits its group selector, uses Balance, and exposes nine-network/header utility icons plus a table Refresh icon")
     click("Ethereum");wait(lambda:wallet_page_visible());scroll_public(4,35)
     main_address=request_receive_copy()
     rows,picture,geometry=public_rows(with_picture=True,with_geometry=True)
@@ -2611,13 +2630,13 @@ def account_layout_campaign(secret,installation,home):
     click("Send");wait(lambda:"Recipient address" not in text())
     report["sendInputValidation"]={"network":"ethereum-mainnet","foreignRecipientRejected":True,"invalidDecimalsRejected":["1e3","-1","NaN","0","19 fractional digits"],"preparedOrSent":False}
     passed("Actual Send rejects a foreign-format recipient and invalid decimal drafts inline without confirmation, RPC-success fabrication or payment authority")
-    add_next_account("Account 2")
-    click("Account 2",top=True);scroll_public(4,35);wait(account_overview_visible)
+    add_next_account("Account 1")
+    click("Account 1",top=True);scroll_public(4,35);wait(account_overview_visible)
     if "Account group" in text():raise RuntimeError("New account overview retained the removed group selector")
     click("Ethereum");wait(lambda:wallet_page_visible());scroll_public(4,35)
     second_address=request_receive_copy()
     if main_address==second_address:raise RuntimeError("Two derived account groups shared the same Ethereum identity")
-    for title,expected in (("Main account",main_address),("Account 2",second_address)):
+    for title,expected in (("Account 0",main_address),("Account 1",second_address)):
         click(title,top=True);scroll_public(4,35);wait(account_overview_visible)
         rows,_,geometry=public_rows(with_picture=True,with_geometry=True)
         report["accountWalletChildTabs"].append(wallet_child_tab_observation(rows,geometry))
@@ -2627,7 +2646,7 @@ def account_layout_campaign(secret,installation,home):
     passed("Two deterministic account groups keep independent wallet subtabs and exact fresh native-copied identities when switching parents")
     stage("Rename actual child and parent tabs through pointer and keyboard context menus")
     rename_tab("ETH · Ethereum","wallet","Ether reserve",keyboard=True)
-    rename_tab("Account 2","group","Savings")
+    rename_tab("Account 1","group","Savings")
     delete_tab("Ether reserve","wallet",accept=False)
     if request_receive_copy()!=second_address:raise RuntimeError("Cancelled tab deletion changed the exact wallet identity")
     passed("Tab-name context menus support keyboard/pointer Rename and backend Delete cancellation without a storage-password prompt or identity change")
@@ -2656,19 +2675,19 @@ def account_layout_campaign(secret,installation,home):
     close_gracefully();launch(installation,home);unlock_with_enter(secret)
     if public_tab_point("Savings","group"):raise RuntimeError("Archived account group returned after restart")
     report["archivedGroupRestart"]={"hiddenAfterRealRestart":True}
-    add_next_account("Account 3")
-    click("Account 3",top=True);scroll_public(4,35);wait(account_overview_visible)
+    add_next_account("Account 2")
+    click("Account 2",top=True);scroll_public(4,35);wait(account_overview_visible)
     click("Ethereum");wait(lambda:wallet_page_visible());scroll_public(4,35)
     third_address=request_receive_copy()
-    if third_address in (main_address,second_address):raise RuntimeError("Automatic account + reused a stored or archived identity")
-    report["tabArchiveRestore"]={"childRestoredWithSameAddress":True,"parentCancelledThenArchived":True,"nextVisibleAccount":"Account 3","archivedIndexNotReused":True,"threeDistinctEthereumIdentities":True,"preparedOrSent":False}
-    passed("Confirmed Delete archives the exact child/parent, Show hidden restores its identity, and account + skips the archived index")
+    if third_address in (main_address,second_address):raise RuntimeError("Automatic account creation reused a stored or archived identity")
+    report["tabArchiveRestore"]={"childRestoredWithSameAddress":True,"parentCancelledThenArchived":True,"nextVisibleAccount":"Account 2","archivedIndexNotReused":True,"threeDistinctEthereumIdentities":True,"preparedOrSent":False}
+    passed("Confirmed Delete archives the exact child/parent, Show hidden restores its identity, and account creation skips the archived index")
     stage("Validate disconnected Exchange amounts and slippage without authentication or API effects")
     exchange_input_campaign()
-    click("Main account",top=True);scroll_public(4,35)
+    click("Account 0",top=True);scroll_public(4,35)
     click("Base");wait(lambda:wallet_page_visible());scroll_public(4,35)
     rows=public_rows();report["walletActionRows"]["Base"]=action_row_targets(rows,("Send","Receive","Track new token","Refresh token discovery","Hide wallet"))
-    click("Main account",top=True);scroll_public(4,35)
+    click("Account 0",top=True);scroll_public(4,35)
     click("TON");wait(lambda:wallet_page_visible());scroll_public(4,35)
     rows=public_rows();report["walletActionRows"]["TON"]=action_row_targets(rows,("Send","Receive","Refresh contract status","Hide wallet"))
     passed("Base token discovery and TON contract refresh remain on their single Send/Receive/Hide action rows")
@@ -2678,15 +2697,15 @@ def account_layout_campaign(secret,installation,home):
 
 def account_recovery_campaign(secret,installation,home):
     stage("Recover existing deterministic account index zero without duplicating wallets")
-    click("Main account",top=True);scroll_public(4,35);wait(account_overview_visible)
+    click("Account 0",top=True);scroll_public(4,35);wait(account_overview_visible)
     click("Ethereum");wait(wallet_page_visible);scroll_public(4,35)
     main_address=request_receive_copy()
     def recover(start,count,accept=True,invalid=False):
-        click("Settings",top=True);click_settings_subtab("Wallet");scroll_public(4,35)
+        click("Main wallet",top=True);scroll_public(4,35)
         for label,value in (("Recover indexes from",str(start)),("Number of indexes",str(count))):
             point=scroll_to_public_words(label)
             desktop.click(point[0],point[1]+40);desktop.key("a",ctrl=True);desktop.type(value);desktop.park_pointer();time.sleep(.2)
-        click("Recover deterministic accounts")
+        click("Recover deterministic accounts",last=True)
         if invalid:return
         prefix="Recover bounded account index range"
         desktop.wait(prefix,30)
@@ -2697,8 +2716,8 @@ def account_recovery_campaign(secret,installation,home):
         else:desktop.focus(desktop.wait(prefix)[0]);desktop.key("Escape")
         wait(lambda:not desktop.secret_window(),30)
     recover(0,1)
-    if public_tab_point("Account 2","group"):raise RuntimeError("Existing range recovery derived an unwanted second group")
-    click("Main account",top=True);click("Ethereum",top=True);wait(wallet_page_visible);scroll_public(4,35)
+    if public_tab_point("Account 1","group"):raise RuntimeError("Existing range recovery derived an unwanted second group")
+    click("Account 0",top=True);click("Ethereum",top=True);wait(wallet_page_visible);scroll_public(4,35)
     if request_receive_copy()!=main_address:raise RuntimeError("Existing account recovery changed its exact native-copied identity")
     passed("Actual existing-range recovery confirms index zero and succeeds without duplicating wallets or changing their copied identity")
     stage("Show invalid recovery bounds in a persistent complete error dialog")
@@ -2706,12 +2725,12 @@ def account_recovery_campaign(secret,installation,home):
     acknowledge_error(("ACCOUNT_RECOVERY_INVALID_RANGE",),"Recover deterministic accounts",("1 through 20","last index"),persistent=True)
     passed("Invalid recovery shows operation, exact safe code and full bounded-range reason in a dialog that outlives the informational timeout")
     stage("Recover a missing index, then archive and recover the same named group")
-    recover(0,2);wait(lambda:public_tab_point("Account 2","group"))
-    click("Account 2",top=True);scroll_public(4,35);wait(account_overview_visible)
+    recover(0,2);wait(lambda:public_tab_point("Account 1","group"))
+    click("Account 1",top=True);scroll_public(4,35);wait(account_overview_visible)
     click("Ethereum");wait(wallet_page_visible);scroll_public(4,35)
     second_address=request_receive_copy()
     if second_address==main_address:raise RuntimeError("New recovered index reused the first account identity")
-    rename_tab("Account 2","group","Recovery reserve")
+    rename_tab("Account 1","group","Recovery reserve")
     delete_tab("Recovery reserve","group")
     recover(1,1);wait(lambda:public_tab_point("Recovery reserve","group"))
     click("Recovery reserve",top=True);scroll_public(4,35);wait(account_overview_visible)
@@ -2721,7 +2740,7 @@ def account_recovery_campaign(secret,installation,home):
     stage("Cancel another bounded recovery without an error or a new group")
     recover(2,1,accept=False)
     wait(lambda:public_status_contains("Request cancelled."))
-    if public_tab_point("Account 3","group"):raise RuntimeError("Cancelled recovery created another account")
+    if public_tab_point("Account 2","group"):raise RuntimeError("Cancelled recovery created another account")
     passed("User-declined recovery remains informational and creates neither an error dialog nor another account")
     stage("Restart and unlock the recovered named account")
     close_gracefully();launch(installation,home)
@@ -2756,7 +2775,7 @@ def history_layout_campaign():
     passed("Actual header has Exchange, Address book and rightmost Settings icons above the wallet-only tab row, with version at the left")
     def expanded_content(page):
         picture=public_picture()
-        point=(x+w-50,y+245)
+        point=(x+w-50,y+330)
         if picture.getpixel(point)!=palette()["surface"]:
             raise RuntimeError("Content panel did not extend across the available window: "+page)
         report.setdefault("expandedContent",[]).append({"page":page,"point":list(point),"pixel":list(picture.getpixel(point)),"windowWidth":w})
@@ -2805,7 +2824,7 @@ def history_layout_campaign():
     passed("Settings Exchange independently selects KuCoin and explains its separate API passphrase")
     stage("Open Settings Wallet subtab")
     # The subtab precedes the explanatory prose's ordinary word "wallet".
-    click("Wallet")
+    click_settings_subtab("Wallet")
     wait(lambda:"Wallet settings" in text())
     expanded_content("Settings")
     stage("Open Settings Appearance subtab")
@@ -3226,12 +3245,12 @@ def appearance_campaign(installation, home, secret):
     observe_appearance("Restored Light/18 through actual settings")
     exchange_tab_campaign()
     exchange_wizard_draft_campaign()
-    click("Main account",top=True)
+    click("Account 0",top=True)
 
 def ethereum_tokens(expected_address=None):
     stage("Observe actual Ethereum native and ERC-20 balance rows")
     if expected_address is None:
-        click("Main account",top=True)
+        click("Account 0",top=True)
         scroll_public(4,35)
         click("Ethereum")
         wait(lambda:wallet_page_visible())
@@ -3535,12 +3554,13 @@ def confirm_ton_recovery(prefix,expected):
 
 def ton_wallet_tab_count():
     _,y,_,_=desktop.geometry(desktop.wait("CryptoWallet")[0])
-    return sum(row[11]=="GRAM" and y+115<int(row[7])<y+205 for row in public_rows())
+    low,high=public_tab_bands()["wallet"]
+    return sum(row[11]=="GRAM" and y+low<int(row[7])<y+high for row in public_rows())
 
 def ton_contract_page():
     oracle=ton_profile_oracles()
     stage("Open actual TON wallet and observe unavailable contract status")
-    click("Main account",top=True)
+    click("Account 0",top=True)
     scroll_public(4,35)
     click("TON")
     wait(lambda:wallet_page_visible() and "Contract status" in text())
@@ -3569,7 +3589,7 @@ def ton_contract_page():
     wait(lambda:"Recipient address" not in text())
     stage("Inspect explicit TON recovery profile and account index controls")
     click("Settings",top=True)
-    click("Wallet")
+    click_settings_subtab("Wallet")
     scroll_to_public_words("TON recovery profiles")
     scroll_to_public_words("Add / recover TON profile")
     visible=text()
@@ -3584,7 +3604,7 @@ def ton_contract_page():
     for attempt,title in enumerate(("Add exact TON recovery profile","Recover existing TON profile")):
         stage("Recover exact original TON subwallet0/index0" if attempt==0 else "Recover the already stored original TON profile without duplication")
         if attempt:
-            click("Settings",top=True);click("Wallet")
+            click("Settings",top=True);click_settings_subtab("Wallet")
         scroll_to_public_words("TON account index")
         point=public_words_position("TON account index")
         if not point:raise RuntimeError("TON account-index control was not visible")
@@ -3607,7 +3627,7 @@ def ton_contract_page():
 
 def staking_page():
     stage("Open actual NEAR wallet Staking page")
-    click("Main account",top=True)
+    click("Account 0",top=True)
     scroll_public(4,35)
     wait(account_overview_visible)
     stage("Select NEAR wallet row before staking")
@@ -3679,7 +3699,7 @@ def staking_page():
     desktop.click(*sections["Wallet"]);desktop.park_pointer()
     wait(lambda:"Send" in text() and "Receive" in text())
     if "Validator:" in text():raise RuntimeError("Wallet section retained staking controls")
-    click("Main account",top=True)
+    click("Account 0",top=True)
     scroll_public(4,35)
     wait(lambda:account_overview_visible() and "Ethereum" in text())
     passed("Returning from Staking restores the ordinary NEAR Wallet and all-network overview without preparing or approving a transaction")
@@ -3734,7 +3754,7 @@ try:
             desktop.wait("Imported account recovery limits",30)
             desktop.accept("Imported account recovery limits")
             wait(lambda:not desktop.secret_window())
-            wait(lambda:"Main account" in text())
+            wait(lambda:"Account 0" in text())
             if args.recovery_layout_only:
                 overview_layout()
                 click("Settings",top=True)
@@ -3805,7 +3825,7 @@ try:
             stage("Read generated twelve-word phrase")
             recorded = record_phrase()
             wait(lambda: not desktop.secret_window(), 30)
-            wait(lambda: "Main account" in text(), 30)
+            wait(lambda: "Account 0" in text(), 30)
             passed("Single Go executable generates a random phrase after masked app-password entry and verifies recorded words in dialogs inside the same main application window")
             overview_layout()
             staking_page()
@@ -3815,11 +3835,11 @@ try:
             if main_row_address!=expected.get("Ethereum"):
                 raise RuntimeError("Main-row copy differed from the independently opened Ethereum wallet")
             report["mainRowCopy"]["matchesOpenedWallet"]=True
-            if len(expected) != 8:
+            if len(expected) != 9:
                 raise RuntimeError("Native account table lost network coverage")
             report["walletsCompared"] = len(expected)
             report["walletAddressesSHA256"] = hashlib.sha256(json.dumps(expected,sort_keys=True).encode()).hexdigest()
-            passed("All eight supported network wallets open and copy their full verified single-line addresses")
+            passed("All nine supported network wallets open and copy their full verified single-line addresses")
             passed("Middle-click closes wallet tabs and returns to the main account")
             click("Receive",last=True)
             desktop.wait("Verify receive address", 30)
@@ -3844,10 +3864,10 @@ try:
             desktop.wait("Imported account recovery limits",30)
             desktop.accept("Imported account recovery limits")
             wait(lambda:not desktop.secret_window(),30)
-            wait(lambda:"Main account" in text(),30)
+            wait(lambda:"Account 0" in text(),30)
             if addresses()!=expected:
                 raise RuntimeError("Fresh native app restored different wallet addresses")
-            passed("Fresh independent app copy restores the same eight wallets from its recorded phrase and a different local app password")
+            passed("Fresh independent app copy restores the same nine wallets from its recorded phrase and a different local app password")
             close_gracefully()
             # Reuse the isolated home only after an actual app exit.
             launch(installations[1],folder/"machine-b/home")

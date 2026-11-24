@@ -25,9 +25,9 @@ def check_go_policy():
     # DTO field needs explicit review here as well as its actual dispatch tests.
     # Reviewed account presentation is local public metadata, separate from
     # immutable descriptors and secrets. Check its exact nested shape and types
-    # as well as explicitly allowing these two snapshot fields.
+    # as well as explicitly allowing the snapshot's per-wallet account indices.
     expected_snapshot = {'locked', 'walletExists', 'vaultState', 'environment', 'recoveryConfirmed',
-                         'accounts', 'operations', 'nextAccountIndex', 'presentation'}
+                         'accounts', 'operations', 'nextAccountIndex', 'nextAccountIndices', 'presentation'}
     page_metadata = {'accountsCursor','totalAccounts','totalOperations','revision'}
     for name, typename, expected in [
         ('internal/signer/engine.go', 'Snapshot', expected_snapshot),
@@ -44,6 +44,7 @@ def check_go_policy():
         assert set(re.findall(r'json:"([^",]+)', dto.group(1))) == expected, (name, 'unreviewed public state fields')
         if typename in ('Snapshot', 'snapshot'):
             assert re.search(r'\bNextAccountIndex\s+\*uint32\s+`json:', dto.group(1)), (name, 'unreviewed next-index type')
+            assert re.search(r'\bNextAccountIndices\s+map\[string\]uint32\s+`json:', dto.group(1)), (name, 'unreviewed wallet next-index type')
             assert re.search(r'\bPresentation\s+model\.AccountPresentation\s+`json:', dto.group(1)), (name, 'unreviewed presentation type')
         if typename == 'AccountPresentation':
             for field, value in [('WalletLabels','string'), ('GroupLabels','string'), ('DeletedGroups','bool')]:

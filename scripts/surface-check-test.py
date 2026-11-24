@@ -4,6 +4,7 @@ import contextlib
 import importlib.util
 import io
 from pathlib import Path
+import re
 import shutil
 import tempfile
 import unittest
@@ -24,11 +25,13 @@ class SurfaceRouting(unittest.TestCase):
                'internal/walletcore/public_pages.go','internal/model/model.go',
                'internal/model/account_presentation.go')
         mutations=(
-            ('internal/signer/engine.go','type Snapshot struct {','type Snapshot struct {\nSeed []byte `json:"seed"`'),
-            ('internal/model/account_presentation.go','type AccountPresentation struct {','type AccountPresentation struct {\nPassword string `json:"password"`'),
-            ('internal/walletcore/main.go','Presentation      model.AccountPresentation','Presentation      vault.Data'),
-            ('internal/signer/engine.go','NextAccountIndex  *uint32','NextAccountIndex  []byte'),
-            ('internal/model/account_presentation.go','map[string]string','map[string][]byte'),
+            ('internal/signer/engine.go',r'type Snapshot struct \{','type Snapshot struct {\nSeed []byte `json:"seed"`'),
+            ('internal/model/account_presentation.go',r'type AccountPresentation struct \{','type AccountPresentation struct {\nPassword string `json:"password"`'),
+            ('internal/walletcore/main.go',r'\bPresentation\s+model\.AccountPresentation\b','Presentation vault.Data'),
+            ('internal/signer/engine.go',r'\bNextAccountIndex\s+\*uint32\b','NextAccountIndex []byte'),
+            ('internal/signer/engine.go',r'\bNextAccountIndices\s+map\[string\]uint32\b','NextAccountIndices map[string][]byte'),
+            ('internal/walletcore/main.go',r'\bNextAccountIndices\s+map\[string\]uint32\b','NextAccountIndices map[string]vault.Data'),
+            ('internal/model/account_presentation.go',r'map\[string\]string','map[string][]byte'),
         )
         for name, before, after in mutations:
             with self.subTest(name=name,mutation=after), tempfile.TemporaryDirectory(prefix='surface-metadata-policy-') as temporary:
@@ -37,8 +40,9 @@ class SurfaceRouting(unittest.TestCase):
                     destination=root/source;destination.parent.mkdir(parents=True,exist_ok=True)
                     shutil.copy2(surface.root/source,destination)
                 target=root/name;source=target.read_text()
-                self.assertIn(before,source)
-                target.write_text(source.replace(before,after,1))
+                changed, count = re.subn(before, lambda match: after, source, count=1)
+                self.assertEqual(count, 1, f'{name}: mutation did not match its field')
+                target.write_text(changed)
                 with mock.patch.object(surface,'root',root), self.assertRaisesRegex(AssertionError,'unreviewed'):
                     surface.check_go_policy()
 
