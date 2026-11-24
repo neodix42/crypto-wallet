@@ -1849,6 +1849,7 @@ func (a *App) groupPage(index uint32) webui.Page {
 	page := webui.Page{ID: "group/" + strconv.FormatUint(uint64(index), 10), Title: a.groupTitle(index), Nodes: []webui.Node{a.button("refresh", "Refresh wallet state", false), a.button("lock", "Lock wallet", false)}}
 	page.Nodes = append(page.Nodes, a.accountMenuNodes(index)...)
 	if index >= importedGroupBase {
+		page.Nodes = append(page.Nodes, a.button("importWallet", "Import wallet by seed phrase", !a.state.RecoveryConfirmed))
 		page.Nodes = append(page.Nodes, a.button("backupImportedPhrase/"+strconv.FormatUint(uint64(index), 10), "Back up imported recovery phrase", !a.state.RecoveryConfirmed))
 		for _, account := range a.state.Accounts {
 			if account.ImportedGroup == index && account.Family == "ton" {
