@@ -29,6 +29,24 @@ beforeEach(() => { Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 afterEach(async () => { if (root) await act(async () => { root!.unmount(); }); root = undefined; });
 
 describe('account-owned wallet navigation and controls', () => {
+  it('opens seed import from the Imported account tab and retains imported wallet ownership', async () => {
+    const emit = vi.fn(), imported: Page = { ID: 'group/2147483648', Title: 'Imported account', Nodes: [node('label', 'networkCount', '0 networks'), node('button', 'importWallet', 'Import wallet by seed phrase')] };
+    const state: View = { ...view(), AccountGroupID: imported.ID, Active: imported.ID, Pages: [account(0, 8, [row('main-eth')]), imported] };
+    expect(validView(state)).toBe(true);
+    await render(<WalletShell view={state} status="" emit={emit}/>);
+    expect([...host.querySelectorAll('.account-tabs [role="tab"]')].map(tab => tab.textContent)).toEqual(['Main account', 'Imported account']);
+    await click(host.querySelector('[data-action="importWallet"]'));
+    expect(emit.mock.calls).toEqual([['importWallet']]);
+    expect(host.querySelector('input')).toBeNull();
+    imported.Nodes = [node('label', 'networkCount', '8 networks'), row('imported:2147483648:evm:0:ethereum-mainnet')];
+    state.Active = 'wallet/imported:2147483648:evm:0:ethereum-mainnet';
+    state.Pages!.push({ ID: state.Active, Title: 'ETH · Ethereum', ParentID: imported.ID, Nodes: [node('button', 'sendForm/imported', 'Send')] });
+    await render(<WalletShell view={state} status="" emit={emit}/>);
+    expect(host.querySelector('.account-tabs [aria-selected="true"]')!.textContent).toBe('Imported account');
+    expect(host.querySelector('.wallet-subtabs')!.getAttribute('aria-label')).toBe('Imported account wallets');
+    await click(host.querySelector('[data-action="sendForm/imported"]'));
+    expect(emit.mock.calls.at(-1)).toEqual(['sendForm/imported']);
+  });
   it('opens one Exchange tab beside account names and keeps it while navigating accounts', async () => {
     const state = accounts(), emit = vi.fn(); await render(<WalletShell view={state} status="" emit={emit}/>);
     expect(host.querySelector('.account-tabs .exchange-tab')).toBeNull();

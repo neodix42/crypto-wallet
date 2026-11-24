@@ -24,6 +24,7 @@ func requestErrorCode(err error) string {
 		{uiprompt.ErrInputTooLong, "INPUT_TOO_LONG"},
 		{signer.ErrPasswordMismatch, "PASSWORD_MISMATCH"},
 		{signer.ErrInvalidPhrase, "INVALID_MNEMONIC"},
+		{signer.ErrDuplicateImportedWallet, "WALLET_ALREADY_IMPORTED"},
 		{uiprompt.ErrCancelled, "REQUEST_CANCELLED"},
 		{signer.ErrAccountRecoveryInvalidRange, "ACCOUNT_RECOVERY_INVALID_RANGE"},
 		{signer.ErrAccountRecoveryLimit, "ACCOUNT_RECOVERY_LIMIT"},

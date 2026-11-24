@@ -21,6 +21,7 @@ func TestPublicFailureFramesContainNoInputOrPath(t *testing.T) {
 		{signer.ErrPasswordPolicy, "PASSWORD_POLICY"}, {uiprompt.ErrInputTooLong, "INPUT_TOO_LONG"},
 		{ton.ErrRateLimited, "TON_RPC_RATE_LIMITED"}, {errors.New("TON_RPC_RATE_LIMITED"), "REQUEST_DENIED"},
 		{signer.ErrPasswordMismatch, "PASSWORD_MISMATCH"}, {signer.ErrInvalidPhrase, "INVALID_MNEMONIC"},
+		{signer.ErrDuplicateImportedWallet, "WALLET_ALREADY_IMPORTED"}, {errors.New("WALLET_ALREADY_IMPORTED"), "REQUEST_DENIED"},
 		{uiprompt.ErrCancelled, "REQUEST_CANCELLED"}, {signer.ErrDenied, "REQUEST_DENIED"}, {errors.New("PASSWORD_POLICY"), "REQUEST_DENIED"},
 		{signer.ErrAddressBookInvalidInput, "ADDRESS_BOOK_INVALID_INPUT"},
 		{signer.ErrAddressBookInvalidAddress, "ADDRESS_BOOK_INVALID_ADDRESS"},

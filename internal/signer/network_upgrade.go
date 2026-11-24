@@ -1,7 +1,7 @@
 package signer
 
 import (
-	"localwallet/internal/derivation"
+	"localwallet/internal/model"
 	"localwallet/internal/vault"
 	"sort"
 )
@@ -18,14 +18,14 @@ func (e *Engine) addSupportedNetworks(d *vault.Data) (bool, error) {
 	if err != nil {
 		return false, nil
 	}
-	indices, present, visible := map[uint32]bool{}, map[uint32]bool{}, map[uint32]bool{}
+	indices, present, visible := map[uint32]model.Account{}, map[uint32]bool{}, map[uint32]bool{}
 	for _, account := range d.Accounts {
-		indices[account.Index] = true
+		indices[account.GroupIndex()] = account
 		if !account.Hidden {
-			visible[account.Index] = true
+			visible[account.GroupIndex()] = true
 		}
 		if account.Network == network {
-			present[account.Index] = true
+			present[account.GroupIndex()] = true
 		}
 	}
 	var missing []uint32
@@ -41,16 +41,28 @@ func (e *Engine) addSupportedNetworks(d *vault.Data) (bool, error) {
 		return false, ErrDenied
 	}
 	sort.Slice(missing, func(i, j int) bool { return missing[i] < missing[j] })
-	seed, err := derivation.Seed(d.Entropy, d.Passphrase)
-	if err != nil {
-		return false, err
-	}
-	defer clear(seed)
+	seeds := map[uint32][]byte{}
+	defer func() {
+		for _, seed := range seeds {
+			clear(seed)
+		}
+	}()
 	for _, index := range missing {
-		account, err := adapter.Derive(seed, index, network)
+		original := indices[index]
+		seed := seeds[original.ImportedGroup]
+		if seed == nil {
+			var err error
+			seed, err = d.SeedForAccount(original)
+			if err != nil {
+				return false, err
+			}
+			seeds[original.ImportedGroup] = seed
+		}
+		account, err := adapter.Derive(seed, original.Index, network)
 		if err != nil {
 			return false, err
 		}
+		account = model.WithImportedGroup(account, original.ImportedGroup)
 		account.Hidden = !visible[index]
 		d.Accounts = append(d.Accounts, account)
 	}

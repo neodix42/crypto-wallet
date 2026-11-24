@@ -210,13 +210,29 @@ func (e *Engine) persist() (result error) {
 	return nil
 }
 func (e *Engine) validateAccounts(d *vault.Data) error {
-	seed, err := derivation.Seed(d.Entropy, d.Passphrase)
-	if err != nil {
-		return err
-	}
-	defer clear(seed)
+	seeds := map[uint32][]byte{}
+	defer func() {
+		for _, seed := range seeds {
+			clear(seed)
+		}
+	}()
 	for _, a := range d.Accounts {
+		if !model.ValidAccountSource(a) {
+			return ErrDenied
+		}
+		seed := seeds[a.ImportedGroup]
+		if seed == nil {
+			var err error
+			seed, err = d.SeedForAccount(a)
+			if err != nil {
+				return err
+			}
+			seeds[a.ImportedGroup] = seed
+		}
 		if chains.IsRetiredNetwork(a.Network) {
+			if a.ImportedGroup != 0 {
+				return ErrDenied
+			}
 			if err := chains.ValidateRetiredAccount(seed, a); err != nil {
 				return err
 			}
@@ -236,6 +252,7 @@ func (e *Engine) validateAccounts(d *vault.Data) error {
 		if err != nil {
 			return err
 		}
+		expected = model.WithImportedGroup(expected, a.ImportedGroup)
 		if expected.ID != a.ID || expected.Profile != a.Profile || (a.Family != "decred" && expected.PublicKey != a.PublicKey) || expected.Family != a.Family {
 			return ErrDenied
 		}
@@ -351,6 +368,18 @@ func (e *Engine) ConfirmRecovery() error {
 // the signer; the guard also rejects reentry from a UI callback. A changed or
 // locked session invalidates authorization at every prompt boundary.
 func (e *Engine) BackupPhrase() error {
+	return e.backupPhrase(0)
+}
+
+// BackupImportedPhrase authenticates before displaying only the selected root.
+func (e *Engine) BackupImportedPhrase(group uint32) error {
+	if group < model.ImportedGroupStart {
+		return ErrDenied
+	}
+	return e.backupPhrase(group)
+}
+
+func (e *Engine) backupPhrase(group uint32) error {
 	if !e.canAuthorize() || e.backupInProgress {
 		return ErrDenied
 	}
@@ -361,6 +390,19 @@ func (e *Engine) BackupPhrase() error {
 	e.backupInProgress = true
 	defer func() { e.backupInProgress = false }()
 	d, generation := e.data, e.data.Generation
+	entropy, passphrase := d.Entropy, d.Passphrase
+	if group != 0 {
+		found := false
+		for _, root := range d.ImportedSeeds {
+			if root.Group == group {
+				entropy, passphrase, found = root.Entropy, root.Passphrase, true
+				break
+			}
+		}
+		if !found {
+			return ErrDenied
+		}
+	}
 	current := func() bool {
 		return e.data == d && e.canAuthorize() && d.Generation == generation
 	}
@@ -384,7 +426,7 @@ func (e *Engine) BackupPhrase() error {
 	}
 	// Authentication inputs are no longer needed while the words are displayed.
 	wipeInputs(in)
-	if len(d.Passphrase) != 0 {
+	if len(passphrase) != 0 {
 		accepted = e.UI.Confirm("Keep your separate BIP39 passphrase", "This wallet uses an optional BIP39 passphrase. Keep that exact passphrase separately from the recovery words. These words alone cannot restore the same wallets. The app password only encrypts this installation and cannot replace the original BIP39 passphrase.")
 		if !current() {
 			return ErrDenied
@@ -393,7 +435,7 @@ func (e *Engine) BackupPhrase() error {
 			return nil
 		}
 	}
-	phrase, err := derivation.Phrase(d.Entropy)
+	phrase, err := derivation.Phrase(entropy)
 	if err != nil {
 		return ErrDenied
 	}
@@ -530,7 +572,7 @@ func (e *Engine) addAccounts(index, end uint32) error {
 				}
 				duplicate := false
 				for _, a := range e.data.Accounts {
-					if a.Network == n.ID && a.Index == index {
+					if a.ImportedGroup == 0 && a.Network == n.ID && a.Index == index {
 						duplicate = true
 						break
 					}
@@ -563,12 +605,12 @@ func (e *Engine) HideAccount(id string, hidden bool) error {
 	}
 	for i := range e.data.Accounts {
 		if e.data.Accounts[i].ID == id {
-			if e.data.Accounts[i].Hidden == hidden && (hidden || !e.data.AccountPresentation.DeletedGroups[model.AccountGroupKey(e.data.Accounts[i].Index)]) {
+			if e.data.Accounts[i].Hidden == hidden && (hidden || !e.data.AccountPresentation.DeletedGroups[model.AccountGroupKey(e.data.Accounts[i].GroupIndex())]) {
 				return nil
 			}
 			e.data.Accounts[i].Hidden = hidden
 			if !hidden {
-				delete(e.data.AccountPresentation.DeletedGroups, model.AccountGroupKey(e.data.Accounts[i].Index))
+				delete(e.data.AccountPresentation.DeletedGroups, model.AccountGroupKey(e.data.Accounts[i].GroupIndex()))
 			}
 			return e.persist()
 		}
@@ -817,7 +859,7 @@ func (e *Engine) Sign(id string) (model.Signed, error) {
 		if err != nil || adapter.ValidatePlan(p) != nil {
 			return model.Signed{}, e.cancelOperation(o)
 		}
-		seed, err := derivation.Seed(e.data.Entropy, e.data.Passphrase)
+		seed, err := e.data.SeedForAccount(p.Account)
 		if err != nil {
 			return model.Signed{}, err
 		}
@@ -1051,7 +1093,7 @@ func (e *Engine) Associate(updated model.Account) error {
 	if err != nil {
 		return err
 	}
-	if updated.Profile != old.Profile || updated.Index != old.Index || updated.Network != old.Network || updated.PublicKey != old.PublicKey || (old.Family != "near" && old.Family != "aptos") {
+	if updated.ImportedGroup != old.ImportedGroup || updated.Profile != old.Profile || updated.Index != old.Index || updated.Network != old.Network || updated.PublicKey != old.PublicKey || (old.Family != "near" && old.Family != "aptos") {
 		return ErrDenied
 	}
 	if old.Family == "near" && near.ValidateRecovery(old, updated) != nil {

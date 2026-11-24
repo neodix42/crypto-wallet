@@ -17,7 +17,7 @@ func (a *App) recoverTONProfile(index uint32, profile string) {
 	if a.closed || a.state.Locked || !a.state.RecoveryConfirmed || a.busy {
 		return
 	}
-	if index >= derivation.MaxIndex || profile != ton.Profile && profile != ton.ProfileSubwallet42 {
+	if (index >= derivation.MaxIndex && index < importedGroupBase) || profile != ton.Profile && profile != ton.ProfileSubwallet42 {
 		a.errorText("Recover TON profile", "Choose a supported TON profile and a valid account index.")
 		a.render()
 		return
@@ -29,7 +29,7 @@ func (a *App) recoverTONProfile(index uint32, profile string) {
 	if len(a.tabs) >= 64 {
 		alreadyOpen := false
 		for _, account := range a.state.Accounts {
-			if account.Network == network && account.Index == index && account.Profile == profile {
+			if account.Network == network && account.GroupIndex() == index && account.Profile == profile {
 				for _, tab := range a.tabs {
 					alreadyOpen = alreadyOpen || tab == account.ID
 				}
@@ -56,7 +56,7 @@ func (a *App) recoverTONProfile(index uint32, profile string) {
 		var selected model.Account
 		matches := 0
 		for _, account := range state.Accounts {
-			if account.Family == "ton" && account.Network == network && account.Index == index && account.Profile == profile && !account.Hidden {
+			if account.Family == "ton" && account.Network == network && account.GroupIndex() == index && account.Profile == profile && !account.Hidden {
 				selected = account
 				matches++
 			}
@@ -111,6 +111,10 @@ func (a *App) recoverTONProfile(index uint32, profile string) {
 		if profile == ton.ProfileSubwallet42 {
 			id = 42
 		}
-		a.notice("Opened TON wallet ID " + strconv.Itoa(id) + ", account index " + strconv.FormatUint(uint64(index), 10) + ".")
+		if index >= importedGroupBase {
+			a.notice("Opened TON wallet ID " + strconv.Itoa(id) + " in " + a.groupTitle(index) + ".")
+		} else {
+			a.notice("Opened TON wallet ID " + strconv.Itoa(id) + ", account index " + strconv.FormatUint(uint64(index), 10) + ".")
+		}
 	})
 }

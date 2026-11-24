@@ -134,7 +134,7 @@ func (a *App) freeOwnedAssets() []freeOwnedAsset {
 	out := []freeOwnedAsset{{source, sourceAsset}}
 	seen := map[string]bool{sourceAsset.Symbol: true}
 	appendAccount := func(account model.Account) {
-		if account.Index != source.Index || account.Hidden && account.ID != source.ID {
+		if account.GroupIndex() != source.GroupIndex() || account.Hidden && account.ID != source.ID {
 			return
 		}
 		for _, asset := range a.network(account.Network).Assets {
@@ -283,7 +283,7 @@ func (a *App) freeDestinationAllowed(d wizardDestination) bool {
 	source, _, sourceOK := a.freeSource()
 	_, selected, selectedOK := a.freeSelectedAsset("freeWithdrawAsset")
 	account, owned := a.account(d.AccountID)
-	if !sourceOK || !selectedOK || !owned || account.Index != source.Index || d.Address != account.Address || d.Coin != selected.Symbol {
+	if !sourceOK || !selectedOK || !owned || account.GroupIndex() != source.GroupIndex() || d.Address != account.Address || d.Coin != selected.Symbol {
 		return false
 	}
 	for _, asset := range a.network(account.Network).Assets {
@@ -401,7 +401,7 @@ func (a *App) freeExchangePage(step int, disabled bool) []webui.Node {
 	var accounts, assets []webui.Option
 	for _, owned := range a.state.Accounts {
 		if !owned.Hidden || owned.ID == account.ID {
-			accounts = append(accounts, webui.Option{ID: owned.ID, Text: a.network(owned.Network).Name + " · " + a.groupTitle(owned.Index)})
+			accounts = append(accounts, webui.Option{ID: owned.ID, Text: a.network(owned.Network).Name + " · " + a.groupTitle(owned.GroupIndex())})
 		}
 	}
 	for _, candidate := range a.network(account.Network).Assets {
@@ -666,7 +666,7 @@ func (a *App) freeSelectOutput() {
 		return
 	}
 	current, _, ok := a.freeSource()
-	if !ok || current.Index != source.Index {
+	if !ok || current.GroupIndex() != source.GroupIndex() {
 		return
 	}
 	for _, choice := range a.freeOwnedAssets() {
@@ -1147,7 +1147,7 @@ func (a *App) nextFreeExchangeCheck() bool {
 			}
 			selectedAccount, _, selected := a.freeSource()
 			originalAccount, ownedOriginal := a.account(original.AccountID)
-			if balancesRead && a.exchangeRevision == balanceRevision && selected && ownedOriginal && selectedAccount.Index == originalAccount.Index {
+			if balancesRead && a.exchangeRevision == balanceRevision && selected && ownedOriginal && selectedAccount.GroupIndex() == originalAccount.GroupIndex() {
 				a.setFreeBalances(balances)
 				a.freeRefreshTransferDrafts()
 			}

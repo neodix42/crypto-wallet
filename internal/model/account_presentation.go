@@ -30,7 +30,7 @@ func (p AccountPresentation) ValidFor(accounts []Account) bool {
 	groups := map[string]bool{}
 	for _, a := range accounts {
 		ids[a.ID] = true
-		groups[AccountGroupKey(a.Index)] = true
+		groups[AccountGroupKey(a.GroupIndex())] = true
 	}
 	for id, label := range p.WalletLabels {
 		if !ids[id] || !AddressBookText(label, 80, false) {
@@ -58,7 +58,7 @@ func (p AccountPresentation) ForAccounts(accounts []Account) AccountPresentation
 			}
 			out.WalletLabels[a.ID] = label
 		}
-		key := AccountGroupKey(a.Index)
+		key := AccountGroupKey(a.GroupIndex())
 		if label, ok := p.GroupLabels[key]; ok {
 			if out.GroupLabels == nil {
 				out.GroupLabels = map[string]string{}

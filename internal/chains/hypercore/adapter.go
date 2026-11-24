@@ -109,7 +109,8 @@ func (a *Adapter) validateAccount(ac model.Account) (model.Network, error) {
 	if e != nil {
 		return n, e
 	}
-	if ac.Profile != Profile || ac.Family != "hypercore" || ac.Index >= 1<<31 || ac.ID != fmt.Sprintf("hypercore:%d:%s", ac.Index, ac.Network) || len(ac.Parameters) != 0 {
+	expected := model.WithImportedGroup(model.Account{ID: fmt.Sprintf("hypercore:%d:%s", ac.Index, ac.Network)}, ac.ImportedGroup)
+	if !model.ValidAccountSource(ac) || ac.Profile != Profile || ac.Family != "hypercore" || ac.Index >= 1<<31 || ac.ID != expected.ID || len(ac.Parameters) != 0 {
 		return n, errors.New("invalid Core recovery descriptor")
 	}
 	if e = a.ValidateAddress(n.ID, ac.Address); e != nil {

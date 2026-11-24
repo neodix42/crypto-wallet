@@ -1,5 +1,25 @@
 # Vault and recovery format v1
 
+The optional `importedSeeds` member stores up to 20 separately imported BIP39
+roots inside the authenticated encrypted plaintext. Each root records its
+public `group`, secret `entropy` and secret original BIP39 `passphrase`. The
+same Argon2id/XChaCha20-Poly1305 vault envelope and current app password protect
+all roots; there are no separate plaintext phrase files or browser records.
+Password rotation re-encrypts the complete vault. Destroy/lock clears imported
+entropy and passphrase buffers alongside the Main root.
+
+Imported account descriptors include optional `importedGroup`, in the uint32
+range starting at 2147483648, and a correspondingly namespaced account ID.
+Their actual derivation `index` remains zero; grouping never changes a chain
+path, public key, address or TON StateInit. Validation requires a unique stored
+root for every imported group, supported entropy lengths and bounded
+passphrases. The signer rederives every descriptor from its exact root on unlock
+and selects that root again for signing. Public snapshots contain descriptors
+only. Legacy descriptors omit the new field and preserve their serialized
+identities and original journal digests. Existing vaults without imported roots
+remain readable; older application versions may reject vaults containing this
+extension. Main-root phrase recovery does not reconstruct imported roots.
+
 Current address-book extension: optional `addressBook` entries are encrypted and
 authenticated inside the same schema-1 plaintext. Each records `id`, `accountId`,
 automatically assigned exact `network`, `name`, `address` and optional TON `memo`.

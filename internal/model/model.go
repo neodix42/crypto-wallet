@@ -7,15 +7,16 @@ import (
 )
 
 type Account struct {
-	ID         string          `json:"id"`
-	Family     string          `json:"family"`
-	Profile    string          `json:"profile"`
-	Index      uint32          `json:"index"`
-	Network    string          `json:"network"`
-	Address    string          `json:"address"`
-	PublicKey  string          `json:"publicKey"`
-	Parameters json.RawMessage `json:"parameters,omitempty"`
-	Hidden     bool            `json:"hidden,omitempty"`
+	ID            string          `json:"id"`
+	Family        string          `json:"family"`
+	Profile       string          `json:"profile"`
+	Index         uint32          `json:"index"`
+	ImportedGroup uint32          `json:"importedGroup,omitempty"`
+	Network       string          `json:"network"`
+	Address       string          `json:"address"`
+	PublicKey     string          `json:"publicKey"`
+	Parameters    json.RawMessage `json:"parameters,omitempty"`
+	Hidden        bool            `json:"hidden,omitempty"`
 }
 type Network struct {
 	ID      string  `json:"id"`

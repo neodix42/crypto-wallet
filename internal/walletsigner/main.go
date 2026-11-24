@@ -140,7 +140,7 @@ func handle(e *signer.Engine, m ipc.Message, environment string) (json.RawMessag
 	var out any
 	var err error
 	switch m.Method {
-	case "unlock", "lock", "snapshot", "settings", "scanQR", "confirmRecovery", "backupPhrase", "password", "pending":
+	case "unlock", "lock", "snapshot", "settings", "scanQR", "confirmRecovery", "backupPhrase", "importWallet", "password", "pending":
 		if signer.DecodeBody(m.Body, &struct{}{}) != nil {
 			return nil, signer.ErrDenied
 		}
@@ -217,6 +217,25 @@ func handle(e *signer.Engine, m ipc.Message, environment string) (json.RawMessag
 			out, err = e.SnapshotPage("")
 		}
 
+	case "importWallet":
+		err = e.ImportWallet()
+		if err == nil {
+			out, err = e.SnapshotPage("")
+		}
+	case "backupImportedPhrase":
+		var b struct {
+			Index *uint32 `json:"index"`
+		}
+		if err = signer.DecodeBody(m.Body, &b); err == nil {
+			if b.Index == nil {
+				err = signer.ErrDenied
+			} else {
+				err = e.BackupImportedPhrase(*b.Index)
+			}
+		}
+		if err == nil {
+			out, err = e.SnapshotPage("")
+		}
 	case "addNextAccount":
 		var b struct{}
 		if err = signer.DecodeBody(m.Body, &b); err == nil {

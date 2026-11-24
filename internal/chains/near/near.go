@@ -94,7 +94,10 @@ func (a *Adapter) ValidateAddress(network, address string) error {
 	return nil
 }
 func (a *Adapter) account(ac model.Account) error {
-	if ac.Family != "near" || ac.Profile != Profile || ac.Index >= 1<<31 || a.ValidateAddress(ac.Network, ac.Address) != nil {
+	if ac.ImportedGroup != 0 && ac.ID != model.WithImportedGroup(model.Account{ID: fmt.Sprintf("%s:%d", ac.Network, ac.Index)}, ac.ImportedGroup).ID {
+		return errInvalid
+	}
+	if !model.ValidAccountSource(ac) || ac.Family != "near" || ac.Profile != Profile || ac.Index >= 1<<31 || a.ValidateAddress(ac.Network, ac.Address) != nil {
 		return errInvalid
 	}
 	pub, e := public(ac.PublicKey)
@@ -736,7 +739,10 @@ var _ model.Adapter = (*Adapter)(nil)
 // association. Current on-chain authority is checked by Balance/Prepare/Associate;
 // offline descriptor validity must not be mistaken for current account control.
 func ValidateRecovery(expected, restored model.Account) error {
-	if expected.ID != restored.ID || expected.Network != restored.Network || expected.Index != restored.Index || expected.Profile != restored.Profile || expected.PublicKey != restored.PublicKey || expected.Family != restored.Family {
+	if expected.ImportedGroup == 0 {
+		expected = model.WithImportedGroup(expected, restored.ImportedGroup)
+	}
+	if expected.ImportedGroup != restored.ImportedGroup || expected.ID != restored.ID || expected.Network != restored.Network || expected.Index != restored.Index || expected.Profile != restored.Profile || expected.PublicKey != restored.PublicKey || expected.Family != restored.Family {
 		return errInvalid
 	}
 	return New().account(restored)

@@ -282,7 +282,7 @@ func (a *Adapter) DeriveProfile(seed []byte, index uint32, id, profile string) (
 }
 func descriptor(ac model.Account) (Parameters, ed25519.PublicKey, error) {
 	var p Parameters
-	if ac.Family != "ton" || strictjson.Decode(ac.Parameters, &p) != nil {
+	if !model.ValidAccountSource(ac) || ac.Family != "ton" || strictjson.Decode(ac.Parameters, &p) != nil {
 		return p, nil, errors.New("invalid TON account descriptor")
 	}
 	pub, e := hex.DecodeString(ac.PublicKey)
@@ -290,6 +290,7 @@ func descriptor(ac model.Account) (Parameters, ed25519.PublicKey, error) {
 		return p, nil, errors.New("invalid TON public key")
 	}
 	want, e := accountForProfile(pub, ac.Index, ac.Network, ac.Profile)
+	want = model.WithImportedGroup(want, ac.ImportedGroup)
 	canonicalParameters, _ := json.Marshal(p)
 	if e != nil || want.ID != ac.ID || want.Address != ac.Address || !bytes.Equal(want.Parameters, canonicalParameters) {
 		return p, nil, errors.New("TON StateInit or contract parameters mismatch")

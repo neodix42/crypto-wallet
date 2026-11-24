@@ -40,11 +40,17 @@ type Data struct {
 	ERC20Tokens              []model.ERC20Token        `json:"erc20Tokens,omitempty"`
 	NEP141Tokens             []model.NEP141Token       `json:"nep141Tokens,omitempty"`
 	AddressBook              []model.AddressBookEntry  `json:"addressBook,omitempty"`
+	ImportedSeeds            []ImportedSeed            `json:"importedSeeds,omitempty"`
 }
 
 func (d *Data) Destroy() {
 	clear(d.Entropy)
 	clear(d.Passphrase)
+	for i := range d.ImportedSeeds {
+		clear(d.ImportedSeeds[i].Entropy)
+		clear(d.ImportedSeeds[i].Passphrase)
+	}
+	d.ImportedSeeds = nil
 	d.Entropy = nil
 	d.Passphrase = nil
 	d.Accounts = nil
@@ -85,6 +91,9 @@ func (d *Data) Validate() error {
 	case 16, 20, 24, 28, 32:
 	default:
 		return ErrFormat
+	}
+	if err := d.validateImportedSeeds(); err != nil {
+		return err
 	}
 	seen := map[string]bool{}
 	for _, a := range d.Accounts {
@@ -158,6 +167,15 @@ func VerifyRecovery(a, b *Data) error {
 	}
 	if a.Birthday != b.Birthday {
 		return errors.New("backup discovery birthday differs")
+	}
+	if len(a.ImportedSeeds) != len(b.ImportedSeeds) {
+		return errors.New("backup imported recovery identity differs")
+	}
+	for i, root := range a.ImportedSeeds {
+		other := b.ImportedSeeds[i]
+		if root.Group != other.Group || !bytes.Equal(root.Entropy, other.Entropy) || !bytes.Equal(root.Passphrase, other.Passphrase) {
+			return errors.New("backup imported recovery identity differs")
+		}
 	}
 	x, _ := json.Marshal(struct {
 		Accounts     []model.Account

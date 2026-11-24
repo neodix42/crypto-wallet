@@ -45,6 +45,9 @@ func (a *App) nextAccountIndex() (uint32, bool) {
 		found = true
 	}
 	for _, account := range a.state.Accounts {
+		if account.ImportedGroup != 0 {
+			continue
+		}
 		if !found || account.Index > latest {
 			latest = account.Index
 			found = true
@@ -65,7 +68,7 @@ func (a *App) accountMenuNodes(index uint32) []webui.Node {
 		add.Tooltip = "Create the next deterministic account (index " + strconv.FormatUint(uint64(next), 10) + "). Existing and archived indexes are never reused."
 	}
 	key := strconv.FormatUint(uint64(index), 10)
-	return []webui.Node{add, a.button("renameGroup/"+key, "Rename", !a.state.RecoveryConfirmed), a.button("deleteGroup/"+key, "Delete", a.groupDeleted(index) || !a.state.RecoveryConfirmed)}
+	return []webui.Node{add, a.button("importWallet", "Import wallet by seed phrase", !a.state.RecoveryConfirmed), a.button("renameGroup/"+key, "Rename", !a.state.RecoveryConfirmed), a.button("deleteGroup/"+key, "Delete", a.groupDeleted(index) || !a.state.RecoveryConfirmed)}
 }
 func (a *App) accountPresentationEvent(kind, id string) bool {
 	if kind != "renameWallet" && kind != "deleteWallet" && kind != "renameGroup" && kind != "deleteGroup" {
@@ -95,7 +98,7 @@ func (a *App) accountPresentationEvent(kind, id string) bool {
 		index = uint32(n)
 		owned := false
 		for _, account := range a.state.Accounts {
-			owned = owned || account.Index == index
+			owned = owned || account.GroupIndex() == index
 		}
 		if !owned {
 			return true
@@ -170,7 +173,7 @@ func mergePresentation(dst *model.AccountPresentation, src model.AccountPresenta
 	}
 	groups := map[string]bool{}
 	for _, account := range accounts {
-		groups[strconv.FormatUint(uint64(account.Index), 10)] = true
+		groups[strconv.FormatUint(uint64(account.GroupIndex()), 10)] = true
 	}
 	for key := range groups {
 		if seen[key] && (dst.GroupLabels[key] != src.GroupLabels[key] || dst.DeletedGroups[key] != src.DeletedGroups[key]) {

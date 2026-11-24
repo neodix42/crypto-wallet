@@ -35,7 +35,7 @@ func TestAccountPagesKeepGroupOwnershipAndPagingWithoutSelector(t *testing.T) {
 			t.Fatal("wrong wallet parent", p.ParentID)
 		}
 	}
-	if groups != 2 {
+	if groups != 3 {
 		t.Fatal("unbounded or wrong group page", groups)
 	}
 	a.event(webui.Event{ID: "tab", Value: "settings"})

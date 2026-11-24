@@ -260,7 +260,7 @@ func (a *App) exchangeWizardPage() []webui.Node {
 		accounts := []webui.Option{}
 		for _, account := range a.state.Accounts {
 			if !account.Hidden || u.state != nil && u.state.DepositOperation != "" && u.state.SourceAccount == account.ID {
-				accounts = append(accounts, webui.Option{ID: account.ID, Text: a.network(account.Network).Name + " · " + a.groupTitle(account.Index)})
+				accounts = append(accounts, webui.Option{ID: account.ID, Text: a.network(account.Network).Name + " · " + a.groupTitle(account.GroupIndex())})
 			}
 		}
 		assets := []webui.Option{}
@@ -618,7 +618,7 @@ func (a *App) wizardWork(title string, fn func(uint64) (wizardUpdate, error)) {
 				selected = u.destinations[0].AccountID + "|" + u.destinations[0].AssetID
 				source, _ := a.account(a.fields["exchangeAccount"])
 				for _, d := range u.destinations {
-					if d.Index == source.Index {
+					if d.Index == source.GroupIndex() {
 						selected = d.AccountID + "|" + d.AssetID
 						break
 					}

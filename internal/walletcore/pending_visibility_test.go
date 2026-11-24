@@ -57,7 +57,7 @@ func TestPendingPaymentVisibilityChangeKeepsOriginalSignedPlanAndReservation(t *
 }
 
 func TestPendingPaymentVisibilityExceptionRetainsEveryImmutableAccountBinding(t *testing.T) {
-	for _, field := range []string{"family", "profile", "index", "network", "address", "public-key", "parameters"} {
+	for _, field := range []string{"family", "profile", "index", "imported-group", "network", "address", "public-key", "parameters"} {
 		t.Run(field, func(t *testing.T) {
 			plan := publicPlan()
 			plan.Account.Parameters = json.RawMessage(`{"walletId":42}`)
@@ -72,6 +72,8 @@ func TestPendingPaymentVisibilityExceptionRetainsEveryImmutableAccountBinding(t 
 				current.Profile = "foreign-profile"
 			case "index":
 				current.Index++
+			case "imported-group":
+				current.ImportedGroup = 1 << 31
 			case "network":
 				current.Network = "unit-mainnet"
 			case "address":

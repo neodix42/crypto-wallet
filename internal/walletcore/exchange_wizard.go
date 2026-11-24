@@ -130,7 +130,7 @@ func (c *core) exchangeWizardAt(message ipc.Message, epoch uint64) (any, error) 
 			if err != nil {
 				return nil, err
 			}
-			return c.exchangeWithdrawalChoicesAt(ctx, client, string(in.Coin), source.Index)
+			return c.exchangeWithdrawalChoicesAt(ctx, client, string(in.Coin), source.GroupIndex())
 		}
 		if status.Wizard == nil || status.Wizard.Step != 4 || status.Wizard.OutputCoin != string(in.Coin) {
 			return nil, ipc.NewRequestError("EXCHANGE_WIZARD_STALE")
@@ -139,7 +139,7 @@ func (c *core) exchangeWizardAt(message ipc.Message, epoch uint64) (any, error) 
 		if err != nil {
 			return nil, err
 		}
-		return c.exchangeWithdrawalChoicesAt(ctx, client, string(in.Coin), source.Index)
+		return c.exchangeWithdrawalChoicesAt(ctx, client, string(in.Coin), source.GroupIndex())
 	case "exchangeDepositCheck", "exchangeFundingTransfer":
 		var in struct {
 			WizardID strictjson.Text `json:"wizardId"`
@@ -202,7 +202,7 @@ func (c *core) exchangeWithdrawalChoicesAt(ctx context.Context, client exchangeA
 	}
 	candidates := []candidate{}
 	for _, account := range state.Accounts {
-		if account.Hidden || account.Index != group {
+		if account.Hidden || account.GroupIndex() != group {
 			continue
 		}
 		adapter, err := c.adapter(account.Network)
@@ -260,7 +260,7 @@ func (c *core) exchangeWithdrawalChoicesAt(ctx context.Context, client exchangeA
 				name = n.Name
 			}
 		}
-		choices = append(choices, exchangeWithdrawalChoice{AccountID: candidate.account.ID, AssetID: candidate.asset.ID, Network: candidate.account.Network, NetworkName: name, Index: candidate.account.Index, Coin: coinName, Address: candidate.account.Address, Chain: chain.Chain, Minimum: chain.WithdrawMin, Fee: chain.WithdrawFee, PercentageFee: chain.WithdrawPercentageFee, Precision: chain.MinAccuracy})
+		choices = append(choices, exchangeWithdrawalChoice{AccountID: candidate.account.ID, AssetID: candidate.asset.ID, Network: candidate.account.Network, NetworkName: name, Index: candidate.account.GroupIndex(), Coin: coinName, Address: candidate.account.Address, Chain: chain.Chain, Minimum: chain.WithdrawMin, Fee: chain.WithdrawFee, PercentageFee: chain.WithdrawPercentageFee, Precision: chain.MinAccuracy})
 	}
 	return choices, nil
 }
@@ -316,7 +316,7 @@ func (c *core) exchangeSpotCandidatesAt(ctx context.Context, client exchangeAPI,
 	// networks. Its wallet identity remains exact in subsequent approvals.
 	accounts := append([]model.Account{source}, state.Accounts...)
 	for _, account := range accounts {
-		if account.Hidden || account.Index != source.Index {
+		if account.Hidden || account.GroupIndex() != source.GroupIndex() {
 			continue
 		}
 		adapter, err := c.adapter(account.Network)
@@ -398,7 +398,7 @@ func (c *core) exchangeSwapOptionsAt(ctx context.Context, client exchangeAPI, so
 		}
 		seen := map[string]bool{}
 		for _, account := range state.Accounts {
-			if account.Hidden || account.Index != source.Index {
+			if account.Hidden || account.GroupIndex() != source.GroupIndex() {
 				continue
 			}
 			adapter, err := c.adapter(account.Network)
@@ -440,7 +440,7 @@ func (c *core) exchangeSwapOptionsAt(ctx context.Context, client exchangeAPI, so
 		if instrument.Symbol != symbol || instrument.BaseCoin != p.coin || instrument.QuoteCoin != p.quote || instrument.Status != "Trading" {
 			return nil, exchangeReadFailure("INSTRUMENT", bybit.ErrInvalidResponse)
 		}
-		choices, err := c.exchangeWithdrawalChoicesAt(ctx, client, p.output, source.Index)
+		choices, err := c.exchangeWithdrawalChoicesAt(ctx, client, p.output, source.GroupIndex())
 		if err != nil {
 			return nil, err
 		}

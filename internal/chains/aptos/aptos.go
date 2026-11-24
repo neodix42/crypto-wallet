@@ -119,7 +119,10 @@ func (a *Adapter) Derive(seed []byte, index uint32, network string) (model.Accou
 	return model.Account{ID: fmt.Sprintf("%s:%d", network, index), Family: "aptos", Profile: Profile, Index: index, Network: network, Address: addr, PublicKey: hex.EncodeToString(pub), Parameters: p}, nil
 }
 func (a *Adapter) account(ac model.Account) error {
-	if ac.Family != "aptos" || ac.Profile != Profile || ac.Index >= 1<<31 {
+	if ac.ImportedGroup != 0 && ac.ID != model.WithImportedGroup(model.Account{ID: fmt.Sprintf("%s:%d", ac.Network, ac.Index)}, ac.ImportedGroup).ID {
+		return errInvalid
+	}
+	if !model.ValidAccountSource(ac) || ac.Family != "aptos" || ac.Profile != Profile || ac.Index >= 1<<31 {
 		return errInvalid
 	}
 	if _, e := chainID(ac.Network); e != nil {
@@ -649,7 +652,10 @@ var _ model.Adapter = (*Adapter)(nil)
 // checks the immutable Legacy Ed25519 derivation/authentication metadata. Online
 // authority must still be verified before a send or named association is accepted.
 func ValidateRecovery(expected, restored model.Account) error {
-	if expected.ID != restored.ID || expected.Network != restored.Network || expected.Index != restored.Index || expected.Profile != restored.Profile || expected.PublicKey != restored.PublicKey || expected.Family != restored.Family {
+	if expected.ImportedGroup == 0 {
+		expected = model.WithImportedGroup(expected, restored.ImportedGroup)
+	}
+	if expected.ImportedGroup != restored.ImportedGroup || expected.ID != restored.ID || expected.Network != restored.Network || expected.Index != restored.Index || expected.Profile != restored.Profile || expected.PublicKey != restored.PublicKey || expected.Family != restored.Family {
 		return errInvalid
 	}
 	return New().account(restored)

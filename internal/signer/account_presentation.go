@@ -56,17 +56,28 @@ func (e *Engine) groupExists(index uint32) bool {
 		return false
 	}
 	for _, account := range e.data.Accounts {
-		if account.Index == index {
+		if account.GroupIndex() == index {
 			return true
 		}
 	}
 	return false
 }
+
+func accountGroupDescription(index uint32) string {
+	if index < model.ImportedGroupStart {
+		return fmt.Sprintf("Account index: %d", index)
+	}
+	if index == model.ImportedGroupStart {
+		return "Account: Imported account"
+	}
+	return fmt.Sprintf("Account: Imported account %d", uint64(index-model.ImportedGroupStart)+1)
+}
+
 func (e *Engine) RenameGroup(index uint32, name string) error {
 	if !e.groupExists(index) || !model.AddressBookText(name, 80, false) {
 		return ErrDenied
 	}
-	if err := e.approvePresentation("Rename account group", fmt.Sprintf("Account index: %d\nNew local name: %s\nAll network wallet identities and saved operations remain unchanged.", index, name)); err != nil {
+	if err := e.approvePresentation("Rename account group", fmt.Sprintf("%s\nNew local name: %s\nAll network wallet identities and saved operations remain unchanged.", accountGroupDescription(index), name)); err != nil {
 		return err
 	}
 	if e.data.AccountPresentation.GroupLabels == nil {
@@ -89,11 +100,11 @@ func (e *Engine) DeleteGroup(index uint32) error {
 	if !e.groupExists(index) {
 		return ErrDenied
 	}
-	if err := e.approvePresentation("Delete account group from visible list", fmt.Sprintf("Account index: %d\nHide all network wallets in this group. Keys, recovery indices, funds and pending/signed operations are retained. No transaction is sent. Show hidden wallets can restore the group.", index)); err != nil {
+	if err := e.approvePresentation("Delete account group from visible list", fmt.Sprintf("%s\nHide all network wallets in this group. Keys, recovery indices, funds and pending/signed operations are retained. No transaction is sent. Show hidden wallets can restore the group.", accountGroupDescription(index))); err != nil {
 		return err
 	}
 	for i := range e.data.Accounts {
-		if e.data.Accounts[i].Index == index {
+		if e.data.Accounts[i].GroupIndex() == index {
 			e.data.Accounts[i].Hidden = true
 		}
 	}
@@ -110,6 +121,9 @@ func (e *Engine) nextAccountIndex() (uint32, bool) {
 	}
 	next := uint32(0)
 	for _, account := range e.data.Accounts {
+		if account.ImportedGroup != 0 {
+			continue
+		}
 		if account.Index >= derivation.MaxIndex-1 {
 			return 0, false
 		}

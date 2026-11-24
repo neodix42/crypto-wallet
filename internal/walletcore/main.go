@@ -184,7 +184,7 @@ func (c *core) childCallAt(epoch uint64, method string, body, out any) error {
 	}
 	interactive := false
 	switch method {
-	case "create", "import", "unlock", "confirmRecovery", "backupPhrase", "password", "addNextAccount", "renameWallet", "renameGroup", "deleteWallet", "deleteGroup", "addTonAccount", "receive", "copyReceive", "saveQR", "scanQR", "configure", "discovery", "discoverAccounts", "associate", "sign", "signBybitDeposit", "importToken", "importNearToken", "exchangeConnect", "exchangeDisconnect", "exchangePrepare", "exchangePrepareCurrentFunds", "exchangeAuthorize", "exchangeWizardCancel":
+	case "create", "import", "importWallet", "unlock", "confirmRecovery", "backupPhrase", "backupImportedPhrase", "password", "addNextAccount", "renameWallet", "renameGroup", "deleteWallet", "deleteGroup", "addTonAccount", "receive", "copyReceive", "saveQR", "scanQR", "configure", "discovery", "discoverAccounts", "associate", "sign", "signBybitDeposit", "importToken", "importNearToken", "exchangeConnect", "exchangeDisconnect", "exchangePrepare", "exchangePrepareCurrentFunds", "exchangeAuthorize", "exchangeWizardCancel":
 		interactive = true
 	}
 	if interactive {
@@ -466,7 +466,7 @@ func (c *core) handleAt(m ipc.Message, epoch uint64) (out any, err error) {
 		}()
 	}
 	switch m.Method {
-	case "networks", "status", "confirmRecovery", "backupPhrase":
+	case "networks", "status", "confirmRecovery", "backupPhrase", "importWallet":
 		if strictjson.Decode(m.Body, &struct{}{}) != nil {
 			return nil, errors.New("invalid fields")
 		}
@@ -521,7 +521,7 @@ func (c *core) handleAt(m ipc.Message, epoch uint64) (out any, err error) {
 			Version string `json:"version"`
 			snapshot
 		}{buildinfo.Version, s}, err
-	case "create", "import", "unlock", "confirmRecovery", "backupPhrase", "password", "addAccount", "addNextAccount", "renameWallet", "renameGroup", "deleteWallet", "deleteGroup", "addTonAccount", "hideAccount", "discoverAccounts", "cancelPrepared", "receive", "copyReceive", "saveQR", "scanQR", "configure", "discovery":
+	case "create", "import", "importWallet", "unlock", "confirmRecovery", "backupPhrase", "backupImportedPhrase", "password", "addAccount", "addNextAccount", "renameWallet", "renameGroup", "deleteWallet", "deleteGroup", "addTonAccount", "hideAccount", "discoverAccounts", "cancelPrepared", "receive", "copyReceive", "saveQR", "scanQR", "configure", "discovery":
 		var out json.RawMessage
 		if e := c.childCallAt(epoch, m.Method, json.RawMessage(m.Body), &out); e != nil {
 			return nil, e

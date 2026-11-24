@@ -99,7 +99,7 @@ func (a *App) portfolioValuation(index uint32, now time.Time) PortfolioValuation
 		}
 	}
 	for _, account := range a.state.Accounts {
-		if account.Index != index || account.Hidden {
+		if account.GroupIndex() != index || account.Hidden {
 			continue
 		}
 		network := a.network(account.Network)

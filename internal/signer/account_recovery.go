@@ -49,6 +49,9 @@ func (e *Engine) DiscoverAccounts(start, end uint32) error {
 	ids := make(map[string]bool, len(data.Accounts))
 	changed := false
 	for _, account := range data.Accounts {
+		if account.ImportedGroup != 0 {
+			continue
+		}
 		stored[slot{account.Network, account.Index}] = true
 		ids[account.ID] = true
 		if account.Index >= start && account.Index <= end && account.Hidden && !chains.IsRetiredNetwork(account.Network) {
@@ -113,7 +116,7 @@ func (e *Engine) DiscoverAccounts(start, end uint32) error {
 	}
 	for index := range data.Accounts {
 		account := &data.Accounts[index]
-		if account.Index >= start && account.Index <= end && !chains.IsRetiredNetwork(account.Network) {
+		if account.ImportedGroup == 0 && account.Index >= start && account.Index <= end && !chains.IsRetiredNetwork(account.Network) {
 			account.Hidden = false
 		}
 	}

@@ -46,6 +46,7 @@ func ValidateRecovery(seed []byte, account model.Account) error {
 		return err
 	}
 	expected, err := New().DeriveProfile(seed, account.Index, account.Network, account.Profile)
+	expected = model.WithImportedGroup(expected, account.ImportedGroup)
 	if err != nil || expected.ID != account.ID || expected.PublicKey != account.PublicKey || expected.Address != account.Address || !bytes.Equal(expected.Parameters, account.Parameters) {
 		return errors.New("TON recorded contract does not belong to this recovery root/profile")
 	}

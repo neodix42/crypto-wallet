@@ -83,6 +83,7 @@ func detailedError(code string) (string, bool) {
 		return reason, true
 	}
 	messages := map[string]string{
+		"WALLET_ALREADY_IMPORTED":              "This seed phrase and BIP39 passphrase are already stored. Open the existing account; no duplicate wallet was created.",
 		"EXCHANGE_DEPOSIT_DESTINATION_CHANGED": "Bybit's deposit address or memo changed after the displayed preview. Refresh the selected network's deposit information and review the new destination. No payment was prepared or sent.",
 		"EXCHANGE_WIZARD_PERMISSIONS":          "This four-step workflow needs Bybit Spot Trade, Wallet Account Transfer and Withdrawal permissions, plus a supported master-account region. The wallet refused to deposit because the remaining steps cannot currently be completed with this key. Existing funds remain available through the account controls.",
 		"EXCHANGE_WIZARD_STALE":                "The saved exchange workflow no longer matches this session or API connection. Refresh the exchange state. Original operations remain in encrypted storage; do not repeat an uncertain payment.",
