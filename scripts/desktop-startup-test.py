@@ -2929,7 +2929,7 @@ class WailsExchangeStepNavigation(unittest.TestCase):
 class WailsAccountLayout(unittest.TestCase):
     def setUp(self):
         tree=ast.parse((ROOT/'scripts/wails-wallet-test.py').read_text())
-        names=('account_overview_visible','address_phrase_bounds','action_row_targets','account_header_observation','table_refresh_target','wallet_child_tab_observation','public_tab_bands','utility_icon_targets','palette','public_icon_rectangles','public_label_boxes','account_add_target','public_tab_point','tab_menu_targets','recipient_input_geometry','native_tab_menu_shortcut','observe_invalid_recipient_geometry')
+        names=('account_overview_visible','address_phrase_bounds','action_row_targets','account_header_observation','table_refresh_target','wallet_child_tab_observation','public_tab_bands','utility_icon_targets','palette','public_icon_rectangles','public_label_boxes','account_add_target','public_tab_point','click_public_tab','click','tab_menu_targets','recipient_input_geometry','native_tab_menu_shortcut','observe_invalid_recipient_geometry')
         self.scope={'appearance':{'theme':'light'},'re':re}
         exec(compile(ast.Module(body=[n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name in names],type_ignores=[]),'account-layout-observations','exec'),self.scope)
         self.bounds=(80,32,1440,1036)
@@ -3022,6 +3022,49 @@ class WailsAccountLayout(unittest.TestCase):
                     self.assertEqual(self.scope['public_tab_point']('Ethereum',kind,rows,self.bounds),(350,yy+9))
                     others=[row for row in rows if int(row[7])!=yy]
                     self.assertIsNone(self.scope['public_tab_point']('Ethereum',kind,others,self.bounds))
+    def tab_click_fixture(self,rows):
+        desktop=SimpleNamespace(secret_window=mock.Mock(return_value=False),wait=mock.Mock(return_value=(17,'CryptoWallet')),
+                                geometry=mock.Mock(return_value=self.bounds),focus=mock.Mock(),click=mock.Mock(),park_pointer=mock.Mock())
+        picture=self.picture([])
+        capture=mock.Mock(side_effect=lambda **kwargs:(rows,picture,self.bounds) if kwargs.get('with_geometry') else rows)
+        self.scope.update(desktop=desktop,public_rows=capture,time=SimpleNamespace(monotonic=lambda:42,sleep=mock.Mock()),
+                          PrivateWindowVisible=type('PrivateWindowVisible',(RuntimeError,),{}))
+        return desktop,capture
+    def account_words(self,yy,number='0',xx=150):
+        rows=[self.row('Account',xx,yy,75),self.row(number,xx+83,yy,12)]
+        rows[1][1:5]=['2','7','3','9']
+        return rows
+    def test_top_account_click_accepts_exact_words_in_split_ocr_blocks_only_on_account_row(self):
+        rows=sum((self.account_words(yy) for yy in (130,185,235,450)),[])
+        desktop,capture=self.tab_click_fixture(rows)
+        self.assertEqual(self.scope['click']('Account 0',top=True),42)
+        desktop.click.assert_called_once_with(197,194,button=1)
+        capture.assert_called_once_with(with_picture=True,with_geometry=True)
+        desktop.focus.assert_called_once_with(17)
+    def test_top_account_click_rejects_other_rows_lookalikes_ambiguity_and_detached_index(self):
+        detached=self.account_words(185);detached[1][7]='215'
+        for rows in (self.account_words(130),self.account_words(235),self.account_words(450),self.account_words(185,'O'),
+                     self.account_words(185,'00'),self.account_words(185)+self.account_words(185,xx=400),detached):
+            desktop,_=self.tab_click_fixture(rows)
+            with self.subTest(rows=rows),self.assertRaisesRegex(RuntimeError,'native tab not found|ambiguous'):
+                self.scope['click']('Account 0',top=True)
+            desktop.click.assert_not_called()
+    def test_top_wallet_root_uses_its_own_row_even_with_split_ocr_blocks(self):
+        rows=[]
+        for yy in (130,185,235,450):
+            words=[self.row('Main',150,yy,45),self.row('wallet',203,yy,75)]
+            words[1][1:5]=['2','7','3','9'];rows+=words
+        desktop,_=self.tab_click_fixture(rows)
+        self.scope['click']('Main wallet',top=True)
+        desktop.click.assert_called_once_with(214,139,button=1)
+    def test_top_account_click_rechecks_private_state_and_window_geometry_before_input(self):
+        for changed in ('private','geometry'):
+            desktop,_=self.tab_click_fixture(self.account_words(185))
+            if changed=='private':desktop.secret_window.return_value=True
+            else:desktop.geometry.return_value=(81,32,1440,1036)
+            with self.subTest(changed=changed),self.assertRaisesRegex(RuntimeError,'Unexpected dialog|moved before input'):
+                self.scope['click']('Account 0',top=True)
+            desktop.click.assert_not_called()
     def menu_fixture(self,duplicate=False):
         rows=[self.row('Rename',230,217,70),self.row('Delete',230,260,60)]
         if duplicate:rows += [self.row('Rename',330,217,70),self.row('Delete',330,260,60)]

@@ -758,6 +758,10 @@ def click_primary_public(heading):
 def click(words, top=False, last=False, button=1):
     if words=="Copy address" or top and words in ("Settings","Exchange","Address book","Lock wallet"):
         return click_public_icon(words)
+    if top and (words=="Main wallet" or re.fullmatch(r"Imported [1-9][0-9]*",words)):
+        return click_public_tab(words,"root",button)
+    if top and re.fullmatch(r"Account (?:0|[1-9][0-9]*)",words):
+        return click_public_tab(words,"group",button)
     wanted = [w.lower() for w in words.split()]
     for attempt in range(12):
         rows = public_rows()
@@ -2253,6 +2257,24 @@ def public_tab_point(title,kind,rows=None,geometry=None):
     boxes=[box for box in public_label_boxes(title,rows) if x+12<box[0]<box[2]<x+w-12 and y+low<box[1]<box[3]<y+high]
     if len(boxes)>1:raise RuntimeError("Tab name was ambiguous within its owning row")
     return ((boxes[0][0]+boxes[0][2])//2,(boxes[0][1]+boxes[0][3])//2) if boxes else None
+
+def click_public_tab(title,kind,button=1):
+    # Tesseract can assign Account and its isolated index to different OCR
+    # blocks. Match their exact spelling and measured common baseline inside
+    # only that tab's owning row, independently of OCR block segmentation.
+    for _ in range(12):
+        rows,_,bounds=public_rows(with_picture=True,with_geometry=True)
+        point=public_tab_point(title,kind,rows,bounds)
+        if point:
+            if desktop.secret_window():raise PrivateWindowVisible("Unexpected dialog before public tab input")
+            window,_=desktop.wait("CryptoWallet")
+            if desktop.geometry(window)!=bounds:raise RuntimeError("Public tab window moved before input")
+            desktop.focus(window)
+            clicked_at=time.monotonic()
+            desktop.click(*point,button=button);desktop.park_pointer();time.sleep(.25)
+            return clicked_at
+        time.sleep(.15)
+    raise RuntimeError("Public native tab not found: "+title)
 
 def tab_menu_targets(rows,picture,bounds,anchor):
     x,y,w,h=bounds
