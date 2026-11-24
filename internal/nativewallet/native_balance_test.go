@@ -9,6 +9,7 @@ import (
 func TestOverviewDisplaysTheNativeBalanceOfEverySupportedNetwork(t *testing.T) {
 	a, _, _ := fixture(t)
 	expected := map[string]string{
+		"bitcoin-mainnet":  "BTC",
 		"ethereum-mainnet": "ETH", "base-mainnet": "ETH", "arbitrum-mainnet": "ETH",
 		"hyperevm-mainnet": "HYPE", "hypercore-mainnet": "HYPE", "near-mainnet": "NEAR",
 		"aptos-mainnet": "APT", "ton-mainnet": "GRAM",

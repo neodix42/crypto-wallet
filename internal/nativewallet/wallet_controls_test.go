@@ -143,7 +143,7 @@ func TestSettingsRPCSelectsOnlyOwnedActiveNetworkAndNeverExposesEndpoint(t *test
 	a.event(webui.Event{ID: "settingsNetworks"})
 	page := a.settingsPage()
 	selector, ok := findNode(page, "field/rpcNetwork")
-	if !ok || selector.Value != account.Network || len(selector.Options) != 8 {
+	if !ok || selector.Value != account.Network || len(selector.Options) != 9 {
 		t.Fatal("RPC settings did not select the originating wallet network")
 	}
 	for _, value := range []string{"foreign-mainnet", "ethereum-sepolia", "decred-mainnet"} {

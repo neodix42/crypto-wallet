@@ -14,7 +14,7 @@ func TestPublicNetworkRegistrySeparatesCompleteMainnetAndTestProfiles(t *testing
 	for _, test := range []struct {
 		environment      string
 		networks, assets int
-	}{{"mainnet", 8, 19}, {"testnet", 10, 11}} {
+	}{{"mainnet", 9, 20}, {"testnet", 11, 12}} {
 		t.Run(test.environment, func(t *testing.T) {
 			c := &core{child: &supervisor.Child{Environment: test.environment}, adapters: chains.All()}
 			out, err := c.handle(message("networks", struct{}{}))
@@ -36,7 +36,7 @@ func TestPublicNetworkRegistrySeparatesCompleteMainnetAndTestProfiles(t *testing
 					t.Fatal("retired Decred network exposed")
 				}
 			}
-			if len(networks) != test.networks || assets != test.assets || len(families) != 5 {
+			if len(networks) != test.networks || assets != test.assets || len(families) != 6 {
 				t.Fatal("profile omitted required mainnet/testnet chain family or asset", len(networks), assets, len(families))
 			}
 		})

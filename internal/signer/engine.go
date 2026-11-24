@@ -19,6 +19,7 @@ import (
 	"github.com/skip2/go-qrcode"
 	"localwallet/internal/chains"
 	"localwallet/internal/chains/aptos"
+	"localwallet/internal/chains/bitcoin"
 	"localwallet/internal/chains/chainutil"
 	"localwallet/internal/chains/decred"
 	"localwallet/internal/chains/near"
@@ -263,6 +264,11 @@ func (e *Engine) validateAccounts(d *vault.Data) error {
 		}
 		if a.Family == "aptos" {
 			if aptos.ValidateRecovery(expected, a) != nil {
+				return ErrDenied
+			}
+		}
+		if a.Family == "bitcoin" {
+			if bitcoin.ValidateRecovery(expected, a) != nil {
 				return ErrDenied
 			}
 		}
@@ -1079,6 +1085,11 @@ func (e *Engine) Configure(network string) error {
 			return ErrDenied
 		}
 	}
+	if _, ok := adapter.(*bitcoin.Adapter); ok {
+		if len(in[1]) != 0 || len(in[2]) != 0 || len(in[3]) != 0 || bitcoin.New().SetEndpoint(network, string(in[0])) != nil {
+			return ErrDenied
+		}
+	}
 	if !e.UI.Confirm("Approve RPC privacy and trust", "Network: "+network+"\nEndpoint: "+string(in[0])+"\nThe provider learns queried public addresses and may lie or censor. Network identity is checked before account queries; it does not prove consensus.") {
 		return ErrDenied
 	}
@@ -1118,6 +1129,9 @@ func (e *Engine) Associate(updated model.Account) error {
 }
 
 func nativeEffects(p model.Plan) string {
+	if p.Account.Family == "bitcoin" {
+		return bitcoin.Effects(p)
+	}
 	if ton.IsDeploymentPlan(p) {
 		return ton.DeploymentEffects(p)
 	}

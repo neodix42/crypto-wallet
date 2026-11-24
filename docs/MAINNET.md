@@ -10,6 +10,7 @@ These public endpoints require no preinstalled development tools or bundled API 
 
 | Wallet network | Default HTTPS connection | Identity checked |
 | --- | --- | --- |
+| Bitcoin / BTC | `https://blockstream.info/api` (Esplora) | Bitcoin mainnet genesis and selected-chain block observations; see [Bitcoin limits](BITCOIN.md) |
 | Ethereum / ETH | `https://ethereum-rpc.publicnode.com` | EVM chain 1 |
 | HyperEVM / HYPE | `https://rpc.hyperliquid.xyz/evm` | EVM chain 999 |
 | Base / ETH and ZEN | `https://mainnet.base.org` | EVM chain 8453; pinned ZEN contract code and 18 decimals |

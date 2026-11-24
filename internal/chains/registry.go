@@ -3,6 +3,7 @@ package chains
 
 import (
 	"localwallet/internal/chains/aptos"
+	"localwallet/internal/chains/bitcoin"
 	"localwallet/internal/chains/evm"
 	"localwallet/internal/chains/hypercore"
 	"localwallet/internal/chains/near"
@@ -11,5 +12,5 @@ import (
 )
 
 func All() []model.Adapter {
-	return []model.Adapter{evm.New(), hypercore.New(), near.New(), aptos.New(), ton.New()}
+	return []model.Adapter{evm.New(), hypercore.New(), near.New(), aptos.New(), ton.New(), bitcoin.New()}
 }

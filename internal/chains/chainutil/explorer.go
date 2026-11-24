@@ -60,6 +60,10 @@ func TransactionExplorer(network, identity string) string {
 		return "https://explorer.aptoslabs.com/txn/" + identity + "?network=" + suffix
 	case "decred-mainnet":
 		base = "https://dcrdata.decred.org/tx/"
+	case "bitcoin-mainnet":
+		base = "https://blockstream.info/tx/"
+	case "bitcoin-testnet":
+		base = "https://blockstream.info/testnet/tx/"
 	case "decred-testnet3":
 		base = "https://testnet.dcrdata.org/tx/"
 	case "ton-mainnet":

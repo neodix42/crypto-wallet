@@ -108,7 +108,7 @@ func TestTP032AllProfilesCleanPortableRecovery(t *testing.T) {
 	for _, a := range initial.Accounts {
 		families[a.Family] = true
 	}
-	if len(families) != 5 {
+	if len(families) != 6 {
 		t.Fatal("required family omitted")
 	}
 	if err := e.AddAccount(1); err != nil {

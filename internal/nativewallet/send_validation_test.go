@@ -49,7 +49,7 @@ func TestSendValidationUsesExactDecimalsForEverySupportedNetworkAndAsset(t *test
 			})
 		}
 	}
-	if networks != 8 || assets != 19 {
+	if networks != 9 || assets != 20 {
 		t.Fatal("validation narrowed supported networks/assets", networks, assets)
 	}
 }

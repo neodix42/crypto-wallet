@@ -26,6 +26,7 @@ Every asset is identified by network/environment plus native-asset ID, verified 
 
 | Required entry | Mainnet identity | Testing counterpart | Transfer/gas model |
 |---|---|---|---|
+| Bitcoin BTC | Bitcoin mainnet genesis; native SegWit P2WPKH | Bitcoin testnet3 genesis | BTC satoshis; confirmed UTXOs, BIP143 SIGHASH_ALL, exact recipient/change/fee |
 | Ethereum ETH | EVM chain ID 1 | Sepolia; verify current chain ID | Native ETH; EVM transaction |
 | Ethereum USDT extension | EVM 1, contract `0xdAC17F958D2ee523a2206206994597C13D831ec7`, six decimals | Disposable local token/receipt fixtures; no fabricated public-testnet USDT identity | ERC-20 transfer; Ethereum ETH pays gas |
 | HyperEVM HYPE | EVM 999 | EVM 998 | Native HYPE; EVM transaction |
@@ -48,6 +49,7 @@ Store immutable profile IDs with each account:
 
 | Profile | Algorithm and exact path | Address/key identity |
 |---|---|---|
+| `bitcoin-bip84-p2wpkh-v1` | BIP32 secp256k1, `m/84'/0'/a'/b/0` (testnet3 coin type 1) | Native SegWit receiving `b=0` and owned change `b=1`; fixed address index zero |
 | `evm-bip39-bip32-v1` | BIP32 secp256k1, `m/44'/60'/0'/0/i` | EVM address; increment final `i` |
 | `near-bip39-slip10-v1` | Hardened Ed25519 derivation, `m/44'/397'/i'` | Ed25519 implicit account by default |
 | `aptos-bip39-legacy-ed25519-v1` | Hardened Ed25519, `m/44'/637'/i'/0'/0'` | Explicit **Legacy Ed25519** authentication |

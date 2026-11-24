@@ -21,6 +21,7 @@ export function safeExplorerURL(value: string): boolean {
   const host = url.hostname, path = url.pathname;
   if (host === 'explorer.aptoslabs.com') return /^\/txn\/0x[0-9a-f]{64}$/.test(path) && /^\?network=(mainnet|testnet)$/.test(url.search);
   if (url.search) return false;
+  if (host === 'blockstream.info') return /^\/(?:testnet\/)?tx\/[0-9a-f]{64}$/.test(path);
   if (evmHosts.has(host)) return /^\/tx\/0x[0-9a-f]{64}$/.test(path);
   if (coreHosts.has(host)) return /^\/explorer\/tx\/0x[0-9a-f]{64}$/.test(path);
   if (nearHosts.has(host)) return path.startsWith('/txns/') && nearHash(path.slice(6));

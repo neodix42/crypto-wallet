@@ -80,7 +80,7 @@ func TestImportRefreshSelectsImportedGroupAndPreservesFullWalletControls(t *test
 		t.Fatal("unexpected import work", methods)
 	}
 	count, _ := findNode(a.groupPage(importedGroupBase).Nodes, "networkCount")
-	if count.Text != "8 networks" {
+	if count.Text != "9 networks" {
 		t.Fatal("import lost networks", count.Text)
 	}
 	imported := model.WithImportedGroup(main, importedGroupBase)

@@ -138,7 +138,7 @@ func TestElectronPromptsRestoreFreshWalletsWithoutNativeWindowOrCopiedFiles(t *t
 		return r
 	}
 	pending := decodeSnapshot(t, electronCall(t, first, "create", "create", map[string]int{"words": 12}, answer))
-	if pending.Locked || pending.RecoveryConfirmed || !pending.WalletExists || len(pending.Accounts) != 8 {
+	if pending.Locked || pending.RecoveryConfirmed || !pending.WalletExists || len(pending.Accounts) != 9 {
 		t.Fatal("incorrect-word challenge enabled wallet or lost durable root")
 	}
 	confirm = true
@@ -149,7 +149,7 @@ func TestElectronPromptsRestoreFreshWalletsWithoutNativeWindowOrCopiedFiles(t *t
 	for _, i := range []uint32{1, 127} {
 		ready = decodeSnapshot(t, electronCall(t, first, "a-index-"+string(rune(i+65)), "addAccount", map[string]uint32{"index": i}, nil))
 	}
-	if len(ready.Accounts) != 24 {
+	if len(ready.Accounts) != 27 {
 		t.Fatal("all network accounts not derived")
 	}
 	second := electronSigner(t)

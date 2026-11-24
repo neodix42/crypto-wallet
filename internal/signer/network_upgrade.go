@@ -6,14 +6,26 @@ import (
 	"sort"
 )
 
-// addSupportedNetworks adds the requested Arbitrum domain to existing canonical
-// account indices. It never changes an existing descriptor or retired record.
+// addSupportedNetworks adds newly supported domains to existing account groups.
+// It never changes an existing descriptor, imported root or retired record.
 // The caller persists this once with other authenticated unlock transitions.
 func (e *Engine) addSupportedNetworks(d *vault.Data) (bool, error) {
-	network := "arbitrum-mainnet"
+	networks := []string{"arbitrum-mainnet", "bitcoin-mainnet"}
 	if d.Environment == "testnet" {
-		network = "arbitrum-sepolia"
+		networks = []string{"arbitrum-sepolia", "bitcoin-testnet"}
 	}
+	changed := false
+	for _, network := range networks {
+		added, err := e.addSupportedNetwork(d, network)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || added
+	}
+	return changed, nil
+}
+
+func (e *Engine) addSupportedNetwork(d *vault.Data, network string) (bool, error) {
 	adapter, err := e.adapter(network)
 	if err != nil {
 		return false, nil

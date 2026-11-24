@@ -23,7 +23,7 @@ func TestEveryWalletCopiesItsDisplayedAddressEvenDuringBackendWork(t *testing.T)
 		t.Errorf("rendering public clipboard data reached backend: %s", method)
 		return nil
 	}
-	if len(a.state.Accounts) != 8 {
+	if len(a.state.Accounts) != 9 {
 		t.Fatal("fixture lost supported network coverage")
 	}
 	for _, busy := range []bool{false, true} {

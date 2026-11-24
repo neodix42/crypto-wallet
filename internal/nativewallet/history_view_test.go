@@ -590,7 +590,7 @@ func TestWalletHistoryCommentsComeOnlyFromChainEffectsForEveryAsset(t *testing.T
 			checked++
 		}
 	}
-	if checked != 19 {
+	if checked != 20 {
 		t.Fatal("comment provenance coverage lost a supported asset", checked)
 	}
 }

@@ -19,6 +19,8 @@ import (
 
 func quoteRecipient(account model.Account) string {
 	switch account.Family {
+	case "bitcoin":
+		return "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu"
 	case "evm", "hypercore":
 		return "0x" + strings.Repeat("1", 40)
 	case "near":
@@ -104,7 +106,7 @@ func TestAutomaticPaymentQuotesCoverEveryCurrentNativeAndTokenAssetWithoutAuthor
 			})
 		}
 	}
-	if assets != 19 {
+	if assets != 20 {
 		t.Fatal("native/token quote coverage silently changed", assets)
 	}
 }

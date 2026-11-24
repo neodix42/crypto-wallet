@@ -1943,6 +1943,9 @@ func (a *App) walletPage(account model.Account) webui.Page {
 	value, _ := a.balance(account, asset)
 	page := webui.Page{ID: "wallet/" + account.ID, Title: a.walletTitle(account), ParentID: "group/" + strconv.FormatUint(uint64(account.GroupIndex()), 10)}
 	page.Nodes = []webui.Node{a.button("renameWallet/"+account.ID, "Rename", !a.state.RecoveryConfirmed), a.button("deleteWallet/"+account.ID, "Delete", account.Hidden || !a.state.RecoveryConfirmed), heading(network.Name + " · " + asset.Symbol), row(node("address", "", "Receive address", account.Address), a.addressCopyButton(account, "⧉")), heading(value + " " + asset.Symbol)}
+	if account.Family == "bitcoin" {
+		page.Nodes = append(page.Nodes, label("Balance includes confirmed spendable outputs. Unconfirmed payments and immature coinbase outputs are excluded."))
+	}
 	if account.Family != "near" || a.fields["walletSection/"+account.ID] != "Staking" {
 		actions := row(a.button("sendForm/"+account.ID, "Send", false), a.button("receive/"+account.ID, "Receive", false), a.button("saveQR/"+account.ID, "Save receive QR", !a.state.RecoveryConfirmed), a.button("refresh", "Refresh", false), a.button("hideAccount/"+account.ID, map[bool]string{true: "Show wallet", false: "Hide wallet"}[account.Hidden], false))
 		actions.ID = "walletActions/" + account.ID
@@ -1982,7 +1985,10 @@ func (a *App) walletPage(account model.Account) webui.Page {
 		amountEntry.Error, amountEntry.InputMode = validation.AmountError, "decimal"
 		amountRow := row(amountEntry, maximum)
 		amountRow.ID = "sendAmount/" + account.ID
-		page.Nodes = append(page.Nodes, heading("Send "+asset.Symbol), recipient, amountRow, a.entry("memo/"+account.ID, "Memo / tag (when required)"))
+		page.Nodes = append(page.Nodes, heading("Send "+asset.Symbol), recipient, amountRow)
+		if account.Family != "bitcoin" {
+			page.Nodes = append(page.Nodes, a.entry("memo/"+account.ID, "Memo / tag (when required)"))
+		}
 		page.Nodes = append(page.Nodes, a.paymentFeeNodes(account)...)
 		page.Nodes = append(page.Nodes, a.button("prepare/"+account.ID, "Send payment", !a.state.RecoveryConfirmed || !validation.RecipientValid || !validation.AmountValid))
 		if a.hasPendingPayment(account) {

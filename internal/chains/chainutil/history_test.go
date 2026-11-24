@@ -27,6 +27,8 @@ func TestTransactionExplorerUsesOnlyFixedNetworkRoutesAndCanonicalIdentities(t *
 		"aptos-mainnet":     "https://explorer.aptoslabs.com/txn/0x" + hex + "?network=mainnet",
 		"aptos-testnet":     "https://explorer.aptoslabs.com/txn/0x" + hex + "?network=testnet",
 		"decred-mainnet":    "https://dcrdata.decred.org/tx/" + hex,
+		"bitcoin-mainnet":   "https://blockstream.info/tx/" + hex,
+		"bitcoin-testnet":   "https://blockstream.info/testnet/tx/" + hex,
 		"decred-testnet3":   "https://testnet.dcrdata.org/tx/" + hex,
 		"ton-mainnet":       "https://tonviewer.com/transaction/" + hex,
 		"ton-testnet":       "https://testnet.tonviewer.com/transaction/" + hex,
@@ -36,7 +38,7 @@ func TestTransactionExplorerUsesOnlyFixedNetworkRoutesAndCanonicalIdentities(t *
 		if strings.HasPrefix(network, "near-") {
 			identity = near
 		}
-		if strings.HasPrefix(network, "ton-") || strings.HasPrefix(network, "decred-") {
+		if strings.HasPrefix(network, "ton-") || strings.HasPrefix(network, "decred-") || strings.HasPrefix(network, "bitcoin-") {
 			identity = hex
 		}
 		if got := TransactionExplorer(network, identity); got != want {

@@ -55,6 +55,9 @@ func nearTokenNetwork(account model.Account) bool {
 }
 
 func exchangeAssetAllowed(account model.Account, asset model.Asset) bool {
+	if account.Family == "bitcoin" {
+		return false
+	}
 	if account.Family == "near" {
 		return asset.ID == account.Network+":native" && asset.Contract == ""
 	}

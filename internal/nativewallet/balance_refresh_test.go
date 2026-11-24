@@ -65,7 +65,7 @@ func TestBalanceRefreshPaintsFastNetworkWhileAnotherProviderIsBlocked(t *testing
 	a.balanceQueue = append(a.balanceQueue, fast.ID, "foreign-account")
 	a.nextBalance()
 	ui.apply(t)
-	if got := <-selected; len(got) != 8 {
+	if got := <-selected; len(got) != 9 {
 		t.Fatal("batch narrowed, duplicated or included an unowned account", got)
 	}
 	value, _ := a.balance(fast, a.asset(fast))
@@ -74,7 +74,7 @@ func TestBalanceRefreshPaintsFastNetworkWhileAnotherProviderIsBlocked(t *testing
 	}
 	close(release)
 	finishBalanceRefresh(t, a, ui)
-	if a.background || core.killed.Load() != 0 || len(a.balances) != 8 || len(a.balanceErrors) != 0 {
+	if a.background || core.killed.Load() != 0 || len(a.balances) != 9 || len(a.balanceErrors) != 0 {
 		t.Fatal("stream completion lost network coverage or ended the session")
 	}
 }

@@ -14,6 +14,7 @@ func TestReviewedIdentityMappingDoesNotTrustSymbols(t *testing.T) {
 		asset   model.Asset
 		pair    string
 	}{
+		{nativeNetwork("bitcoin-mainnet", "bitcoin", "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f", 8), model.Asset{ID: "bitcoin-mainnet:BTC", Symbol: "untrusted-label", Decimals: 8}, "BTCUSDT"},
 		{nativeNetwork("ethereum-mainnet", "evm", "1", 18), model.Asset{ID: "ethereum-mainnet:native", Symbol: "BTC", Decimals: 18}, "ETHUSDT"},
 		{nativeNetwork("base-mainnet", "evm", "8453", 18), model.Asset{ID: "base-mainnet:native", Decimals: 18}, "ETHUSDT"},
 		{nativeNetwork("arbitrum-mainnet", "evm", "42161", 18), model.Asset{ID: "arbitrum-mainnet:native", Decimals: 18}, "ETHUSDT"},

@@ -41,7 +41,7 @@ func TestCopyReceiveCopiesShownOwnedAddressWithoutPromptOrVaultWrite(t *testing.
 	}
 	generation := e.data.Generation
 	accounts := append([]model.Account(nil), e.data.Accounts...)
-	if len(accounts) != 8 {
+	if len(accounts) != 9 {
 		t.Fatal("fixture lost supported network coverage")
 	}
 	for _, account := range accounts {

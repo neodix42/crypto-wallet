@@ -22,6 +22,7 @@ import (
 	"localwallet/internal/buildinfo"
 	"localwallet/internal/chains"
 	"localwallet/internal/chains/aptos"
+	"localwallet/internal/chains/bitcoin"
 	"localwallet/internal/chains/decred"
 	"localwallet/internal/chains/evm"
 	"localwallet/internal/chains/hypercore"
@@ -788,7 +789,7 @@ func (c *core) paymentAt(method, id string, epoch uint64) (any, error) {
 		if method == "retry" {
 			r, e = a.Reconcile(ctx, op.Plan, *op.Signed)
 			if e == nil && r.State != "UNKNOWN" {
-				return c.recordAt(id, r, epoch)
+				return c.recordAt(id, bitcoinReconciliationReceipt(operation, r), epoch)
 			}
 		}
 		if op.State != "SIGNED_NOT_SUBMITTED" && op.State != "UNKNOWN" {
@@ -818,7 +819,7 @@ func (c *core) paymentAt(method, id string, epoch uint64) (any, error) {
 	if e != nil {
 		r = model.Receipt{Identity: op.Signed.Identity, State: "UNKNOWN", Detail: "Submission or query failed; reconcile original identity. No new payment was created."}
 	}
-	return c.recordAt(id, r, epoch)
+	return c.recordAt(id, bitcoinReconciliationReceipt(operation, r), epoch)
 }
 func (c *core) recordAt(id string, r model.Receipt, epoch uint64) (any, error) {
 	state := r.State
@@ -859,6 +860,8 @@ func (c *core) applySettingsAt(epoch uint64) error {
 			adapters[i] = near.New()
 		case *aptos.Adapter:
 			adapters[i] = aptos.New()
+		case *bitcoin.Adapter:
+			adapters[i] = bitcoin.New()
 		case *decred.Adapter:
 			adapters[i] = decred.New()
 		case *ton.Adapter:
@@ -904,6 +907,13 @@ func (c *core) applySettingsAt(epoch uint64) error {
 				return e
 			}
 		case *aptos.Adapter:
+			if e = a.SetEndpoint(id, ep.URL); e != nil {
+				return e
+			}
+		case *bitcoin.Adapter:
+			if ep.User != "" || ep.Password != "" || ep.APIKey != "" {
+				return errors.New("unsupported Bitcoin endpoint authentication")
+			}
 			if e = a.SetEndpoint(id, ep.URL); e != nil {
 				return e
 			}
@@ -1130,6 +1140,10 @@ func maxPlan(ctx context.Context, a model.Adapter, ac model.Account, t model.Tra
 	// Probe one atomic unit, then prepare the actual candidate again; never reuse
 	// that probe's bytes or assume its estimate applies to the final amount.
 	target := big.NewInt(1)
+	if ac.Family == "bitcoin" {
+		// A standard Bitcoin recipient output must cover the dust floor.
+		target.SetInt64(546)
+	}
 	reserveCap := new(big.Int)
 	for i := 0; i < 4; i++ {
 		if err := ctx.Err(); err != nil {
@@ -1144,11 +1158,14 @@ func maxPlan(ctx context.Context, a model.Adapter, ac model.Account, t model.Tra
 			quotedFee, quotedStorage := "", "0"
 			var evmQuote *evm.InsufficientFeeBalanceError
 			var tonQuote *ton.InsufficientNativeFeeBalanceError
+			var bitcoinQuote *bitcoin.InsufficientFeeBalanceError
 			switch {
 			case ac.Family == "evm" && errors.As(err, &evmQuote) && evmQuote != nil && evmQuote.FeeAsset == t.Asset:
 				quotedFee = evmQuote.MaxFee
 			case ac.Family == "ton" && t.Asset == ac.Network+":TON" && errors.As(err, &tonQuote) && tonQuote != nil && tonQuote.StorageReserve == "10000000":
 				quotedFee, quotedStorage = tonQuote.MaxFee, tonQuote.StorageReserve
+			case ac.Family == "bitcoin" && errors.As(err, &bitcoinQuote) && bitcoinQuote != nil && bitcoinQuote.FeeAsset == t.Asset:
+				quotedFee = bitcoinQuote.MaxFee
 			default:
 				return model.Plan{}, err
 			}

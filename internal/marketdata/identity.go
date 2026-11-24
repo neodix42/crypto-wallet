@@ -28,6 +28,8 @@ func IdentityPair(network model.Network, asset model.Asset) (string, bool) {
 		return pair, network.Family == family && network.ChainID == chain && asset.ID == network.ID+":native" && asset.Contract == "" && asset.Decimals == decimals
 	}
 	switch network.ID {
+	case "bitcoin-mainnet":
+		return "BTCUSDT", network.Family == "bitcoin" && network.ChainID == "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f" && asset.ID == "bitcoin-mainnet:BTC" && asset.Contract == "" && asset.Decimals == 8
 	case "ethereum-mainnet":
 		if asset.Contract == "" {
 			return native("evm", "1", "ETHUSDT", 18)
@@ -118,7 +120,7 @@ func ActiveMainnet(network model.Network) bool {
 		return false
 	}
 	switch network.ID {
-	case "ethereum-mainnet", "base-mainnet", "arbitrum-mainnet", "hyperevm-mainnet", "hypercore-mainnet", "near-mainnet", "aptos-mainnet", "ton-mainnet":
+	case "bitcoin-mainnet", "ethereum-mainnet", "base-mainnet", "arbitrum-mainnet", "hyperevm-mainnet", "hypercore-mainnet", "near-mainnet", "aptos-mainnet", "ton-mainnet":
 		return true
 	}
 	return false

@@ -13,6 +13,7 @@ describe('reviewed transaction explorer routes', () => {
       ...['mainnet', 'testnet'].map(network => `https://explorer.aptoslabs.com/txn/${evm}?network=${network}`),
       ...['dcrdata.decred.org', 'testnet.dcrdata.org'].map(host => `https://${host}/tx/${hash}`),
       ...['tonviewer.com', 'testnet.tonviewer.com'].map(host => `https://${host}/transaction/${hash}`),
+      `https://blockstream.info/tx/${hash}`, `https://blockstream.info/testnet/tx/${hash}`,
     ];
     for (const url of urls) expect(safeExplorerURL(url), url).toBe(true);
   });
@@ -21,7 +22,8 @@ describe('reviewed transaction explorer routes', () => {
     const urls = ['', 'not a URL', `http://etherscan.io/tx/${evm}`, `javascript:alert(1)`, 'file:///tmp/wallet', `data:text/html,<script>alert(1)</script>`, `//etherscan.io/tx/${evm}`,
       `https://etherscan.io.attacker.invalid/tx/${evm}`, `https://etherscan.io@attacker.invalid/tx/${evm}`, `https://user:pass@etherscan.io/tx/${evm}`, `https://etherscan.io:443/tx/${evm}`, `https://etherscan.io:444/tx/${evm}`, `https://ETHERSCAN.IO/tx/${evm}`, ` ${known}`, `${known}\n`, `${known}#fragment`, `${known}?redirect=https://attacker.invalid`, `${known}/`, `https://etherscan.io/address/${evm}`, `https://etherscan.io/tx/${evm.toUpperCase()}`, `https://etherscan.io/tx/${evm.slice(0, -1)}`, `https://etherscan.io/tx/${evm}1`, `https://etherscan.io/tx/%30x${hash}`, `https://etherscan.io/tx/../tx/${evm}`, `https:\\etherscan.io\\tx\\${evm}`,
       `https://app.hyperliquid.xyz/tx/${evm}`, `https://nearblocks.io/tx/${'1'.repeat(32)}`, `https://nearblocks.io/txns/${'1'.repeat(31)}`, `https://nearblocks.io/txns/${'1'.repeat(33)}`, `https://nearblocks.io/txns/${'1'.repeat(45)}`, `https://nearblocks.io/txns/${'O'.repeat(32)}`, `https://nearblocks.io/txns/${'z'.repeat(44)}`,
-      `https://explorer.aptoslabs.com/txn/${evm}`, `https://explorer.aptoslabs.com/txn/${evm}?network=local`, `https://explorer.aptoslabs.com/txn/${evm}?network=mainnet&redirect=evil`, `https://explorer.aptoslabs.com/tx/${evm}?network=mainnet`, `https://tonviewer.com/transaction/0x${hash}`, `https://testnet.dcrdata.org/tx/${hash.toUpperCase()}`];
+      `https://explorer.aptoslabs.com/txn/${evm}`, `https://explorer.aptoslabs.com/txn/${evm}?network=local`, `https://explorer.aptoslabs.com/txn/${evm}?network=mainnet&redirect=evil`, `https://explorer.aptoslabs.com/tx/${evm}?network=mainnet`, `https://tonviewer.com/transaction/0x${hash}`, `https://testnet.dcrdata.org/tx/${hash.toUpperCase()}`,
+      `https://blockstream.info/address/${hash}`, `https://blockstream.info/testnet4/tx/${hash}`, `https://blockstream.info/tx/${evm}`, `https://blockstream.info/testnet/tx/${hash.toUpperCase()}`, `https://blockstream.info/testnet/tx/${hash}?redirect=evil`];
     for (const url of urls) expect(safeExplorerURL(url), url).toBe(false);
   });
 });

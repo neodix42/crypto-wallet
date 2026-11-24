@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"localwallet/internal/amount"
+	"localwallet/internal/chains/bitcoin"
 	"localwallet/internal/chains/evm"
 	"localwallet/internal/chains/ton"
 	"localwallet/internal/ipc"
@@ -73,12 +74,13 @@ func validPaymentQuotePlan(adapter model.Adapter, account model.Account, transfe
 func paymentQuoteError(err error) error {
 	var evmFee *evm.InsufficientFeeBalanceError
 	var tonFee *ton.InsufficientNativeFeeBalanceError
+	var bitcoinFee *bitcoin.InsufficientFeeBalanceError
 	switch {
 	case errors.Is(err, ton.ErrRateLimited):
 		return ipc.NewRequestError("TON_RPC_RATE_LIMITED")
 	case errors.Is(err, errQuoteBalance):
 		return ipc.NewRequestError("PAYMENT_QUOTE_BALANCE_UNAVAILABLE")
-	case errors.Is(err, errQuoteInsufficient), errors.Is(err, evm.ErrInsufficientPendingFunds), errors.As(err, &evmFee), errors.As(err, &tonFee):
+	case errors.Is(err, errQuoteInsufficient), errors.Is(err, evm.ErrInsufficientPendingFunds), errors.As(err, &evmFee), errors.As(err, &tonFee), errors.As(err, &bitcoinFee):
 		return ipc.NewRequestError("PAYMENT_QUOTE_INSUFFICIENT_FUNDS")
 	case errors.Is(err, errQuoteUnstable):
 		return ipc.NewRequestError("PAYMENT_QUOTE_UNSTABLE")

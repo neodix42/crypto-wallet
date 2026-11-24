@@ -28,7 +28,7 @@ func TestMainnetRootAllFamiliesBackupAndNativeAuthorization(t *testing.T) {
 		t.Fatal(err)
 	}
 	initial := e.Snapshot()
-	if initial.Environment != "mainnet" || initial.RecoveryConfirmed || len(initial.Accounts) != 8 {
+	if initial.Environment != "mainnet" || initial.RecoveryConfirmed || len(initial.Accounts) != 9 {
 		t.Fatal("mainnet initial account coverage or backup gate missing")
 	}
 	families := map[string]bool{}
@@ -44,7 +44,7 @@ func TestMainnetRootAllFamiliesBackupAndNativeAuthorization(t *testing.T) {
 			t.Fatal("mainnet copy bypassed verified-backup gate", ac.Network)
 		}
 	}
-	if len(families) != 5 || len(ui.summaries) != 0 {
+	if len(families) != 6 || len(ui.summaries) != 0 {
 		t.Fatal("mainnet family omitted or pre-backup receive reached native display")
 	}
 	ac := findAccount(t, e, "ethereum-mainnet")

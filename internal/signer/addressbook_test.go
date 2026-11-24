@@ -24,7 +24,7 @@ func TestAddressBookAllNetworksEncryptedReloadAndOwnedAccountIsolation(t *testin
 			e, u, dir := newEngine(t, chains.All())
 			createImported(t, e, u, environment)
 			accounts := e.Snapshot().Accounts
-			if environment == "mainnet" && len(accounts) != 8 || environment == "testnet" && len(accounts) < 8 {
+			if environment == "mainnet" && len(accounts) != 9 || environment == "testnet" && len(accounts) < 9 {
 				t.Fatal("required network omitted", len(accounts))
 			}
 			if err := e.AddAccount(1); err != nil {
