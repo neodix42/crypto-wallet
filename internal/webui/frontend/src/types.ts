@@ -23,6 +23,6 @@ declare global {
       PublicBridge?: { Snapshot(): Promise<unknown>; Event(event: WalletEvent): Promise<boolean> };
       DialogBridge?: { Snapshot(): Promise<unknown>; Reply(reply: Reply): Promise<boolean>; Copy(promptId: string): Promise<boolean>; Activity(promptId: string): Promise<boolean> };
     } };
-    runtime?: { EventsOn(name: string, callback: (...args: unknown[]) => void): () => void; ClipboardSetText?(text: string): Promise<boolean>; BrowserOpenURL?(url: string): void };
+    runtime?: { EventsOn(name: string, callback: (...args: unknown[]) => void): () => void; ClipboardSetText?(text: string): Promise<boolean>; ClipboardGetText?(): Promise<string>; BrowserOpenURL?(url: string): void };
   }
 }

@@ -8,4 +8,6 @@ The entire packaged UI is trusted with prompted passwords, displayed/imported ph
 
 The Go signer retains roots/private keys, at-rest encryption, transaction reconstruction and password/recovery checks. No secret is written to browser storage or logged. Local CSP rejects remote resources/network, eval, frames and form navigation; ordinary Wails bindings/runtime are available. See [the current architecture](../../../docs/TRUSTED_UI.md).
 
+The seed-import input dialog offers 12 or 24 numbered masked word fields. Its explicit Paste from clipboard action uses the ordinary Wails clipboard reader, distributes a complete whitespace-separated phrase and selects its length. Words remain transient DOM input values; submission joins them into the existing private three-field reply (app password, phrase, optional BIP39 passphrase). Cancellation, replacement and lock clear the fields and invalidate pending clipboard results. Other password and restoration dialogs retain their existing input layout.
+
 Vitest covers view/protocol limits, inert provider text, table selection/copy, tabs/status expiry, repeated dialogs, startup event/snapshot ordering, focus/Enter/Escape, masked input, clear-before-reply, ordinary clipboard events and late async results. Actual built Go/WebKit acceptance remains a separate test.

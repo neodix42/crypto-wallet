@@ -22,7 +22,7 @@ func (e *Engine) ImportWallet() error {
 	}
 	d, generation := e.data, e.data.Generation
 	current := func() bool { return e.data == d && e.canAuthorize() && d.Generation == generation }
-	in, err := e.UI.Input("Import wallet by seed phrase", "App password", "English BIP39 seed phrase (12, 15, 18, 21 or 24 words)", "Optional original BIP39 passphrase (distinct from app password)")
+	in, err := e.UI.Input("Import wallet by seed phrase", "App password", "English BIP39 seed phrase (12 or 24 words)", "Optional original BIP39 passphrase (distinct from app password)")
 	defer wipeInputs(in)
 	if !current() {
 		return ErrDenied
