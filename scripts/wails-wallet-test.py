@@ -2258,22 +2258,90 @@ def public_tab_point(title,kind,rows=None,geometry=None):
     if len(boxes)>1:raise RuntimeError("Tab name was ambiguous within its owning row")
     return ((boxes[0][0]+boxes[0][2])//2,(boxes[0][1]+boxes[0][3])//2) if boxes else None
 
+def public_tab_crop_bounds(picture,geometry,kind):
+    x,y,w,h=geometry
+    if kind not in ("root","group","wallet"):raise RuntimeError("Unknown account tab kind")
+    if picture.mode!="RGB" or min(x,y)<0 or w<300 or h<200 or x+w>picture.width or y+h>picture.height:
+        raise RuntimeError("Tab OCR bounds exceed the owned public capture")
+    low,high=public_tab_bands()[kind]
+    bounds=(x+12,y+low+6,x+w-12,y+high-4)
+    if not y<bounds[1]<bounds[3]<y+h-31:raise RuntimeError("Tab OCR band is outside the owned public window")
+    return bounds
+
+def public_tab_ocr_rows(picture,geometry,kind,contrast=False):
+    # Retry OCR only on this tab row in the same immutable, guarded frame.
+    # A new OCR segmentation cannot move text from another row into this one.
+    left,top,right,bottom=public_tab_crop_bounds(picture,geometry,kind)
+    crop=picture.crop((left,top,right,bottom)).convert("L")
+    if appearance["theme"]=="dark":crop=ImageOps.invert(crop)
+    if contrast:crop=ImageOps.autocontrast(crop).point(lambda value:0 if value<160 else 255)
+    data=io.BytesIO()
+    ImageOps.expand(crop.resize((crop.width*4,crop.height*4),Image.Resampling.LANCZOS),border=12,fill=255).save(data,format="PNG")
+    raw=subprocess.check_output(["tesseract","stdin","stdout","--psm","11" if contrast else "6","tsv"],input=data.getvalue(),stderr=subprocess.DEVNULL,timeout=20)
+    rows=[]
+    for line in raw.decode().splitlines()[1:]:
+        fields=line.split("\t")
+        if len(fields)!=12 or not fields[11].strip():continue
+        xx,yy,width,height=(int(fields[index]) for index in (6,7,8,9))
+        fields[6:10]=[str(left+(xx-12)//4),str(top+(yy-12)//4),str((width+3)//4),str((height+3)//4)]
+        rows.append(fields)
+    return rows
+
+def public_tab_static_rows(rows,geometry):
+    x,y,w,h=geometry
+    end=public_tab_bands()["group"][1]
+    result=[]
+    for row in rows:
+        word=row[11].strip("·.,:;()[]")
+        if len(word)>48 or word.casefold() not in ("account","main","wallet","imported") and not re.fullmatch(r"[0-9]+|[OoIl]",word):continue
+        xx,yy,width,height=(int(row[index]) for index in (6,7,8,9))
+        if x<xx<xx+width<x+w and y+77<yy<yy+height<y+end:
+            result.append({"word":row[11],"box":[xx,yy,width,height]})
+    return result[:64]
+
+def verify_public_tab_frame(bounds):
+    if desktop.secret_window():raise PrivateWindowVisible("Unexpected dialog before public tab input or diagnostics")
+    window,_=desktop.wait("CryptoWallet")
+    if desktop.geometry(window)!=bounds:raise RuntimeError("Public tab window moved before input or diagnostics")
+    return window
+
 def click_public_tab(title,kind,button=1):
     # Tesseract can assign Account and its isolated index to different OCR
     # blocks. Match their exact spelling and measured common baseline inside
     # only that tab's owning row, independently of OCR block segmentation.
-    for _ in range(12):
-        rows,_,bounds=public_rows(with_picture=True,with_geometry=True)
+    for attempt in range(12):
+        rows,picture,bounds=public_rows(with_picture=True,with_geometry=True)
+        verify_public_tab_frame(bounds)
         point=public_tab_point(title,kind,rows,bounds)
+        if not point and attempt in (0,3,6,9,11):
+            observations=[{"mode":"full-view","labels":public_tab_static_rows(rows,bounds)}]
+            for contrast in (False,True):
+                retry_rows=public_tab_ocr_rows(picture,bounds,kind,contrast)
+                observations.append({"mode":"row-4x-contrast" if contrast else "row-4x","labels":public_tab_static_rows(retry_rows,bounds)})
+                point=public_tab_point(title,kind,retry_rows,bounds)
+                if point:break
+            report.setdefault("tabNavigationOCR",[]).append({"title":title,"kind":kind,"attempt":attempt,"window":list(bounds),"matched":point is not None,"observations":observations})
         if point:
-            if desktop.secret_window():raise PrivateWindowVisible("Unexpected dialog before public tab input")
-            window,_=desktop.wait("CryptoWallet")
-            if desktop.geometry(window)!=bounds:raise RuntimeError("Public tab window moved before input")
+            window=verify_public_tab_frame(bounds)
             desktop.focus(window)
             clicked_at=time.monotonic()
             desktop.click(*point,button=button);desktop.park_pointer();time.sleep(.25)
             return clicked_at
         time.sleep(.15)
+    # Only the public header/root/account navigation is retained. The same
+    # before/after private-window and geometry guards remain mandatory.
+    verify_public_tab_frame(bounds)
+    x,y,w,h=bounds
+    public_tab_crop_bounds(picture,bounds,"group")
+    path=REPORTS/(args.report_name+"-public-navigation.png")
+    temporary=path.with_suffix(".png.tmp")
+    try:
+        picture.crop((x,y,x+w,y+public_tab_bands()["group"][1])).save(temporary,format="PNG")
+        verify_public_tab_frame(bounds)
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
+    report["publicNavigationFailureImage"]=path.name
     raise RuntimeError("Public native tab not found: "+title)
 
 def tab_menu_targets(rows,picture,bounds,anchor):
