@@ -84,18 +84,67 @@ def x11_setup_ready(number,seconds,server_pid):
         return False
 
 
+def owned_x11_diagnostics(server):
+    """Bounded kernel scheduling facts for this live owned process group only."""
+    try:
+        if not isinstance(server,subprocess.Popen) or server.pid<=1:return {'available':False}
+    except TypeError:
+        return {'available':False}
+    def owned(pid):
+        try:
+            return (server.poll() is None and 1<pid<=2147483647 and
+                    (Path('/proc')/str(pid)).stat().st_uid==os.geteuid() and
+                    os.getpgid(pid)==server.pid and os.getsid(pid)==server.pid)
+        except (OSError,OverflowError):return False
+    def read(pid,name,limit):
+        # Recheck ownership/liveness immediately before each approved read.
+        if not owned(server.pid) or not owned(pid):return None
+        try:
+            with (Path('/proc')/str(pid)/name).open('rb') as stream:raw=stream.read(limit+1)
+            return raw if len(raw)<=limit else None
+        except OSError:return None
+    def facts(pid):
+        raw=read(pid,'stat',4096)
+        if raw is None:return None
+        fields=raw[raw.rfind(b')')+1:].split()
+        if len(fields)<13 or not re.fullmatch(rb'[RSDZTtXxKWPI]',fields[0]):return None
+        if not all(re.fullmatch(rb'[0-9]{1,20}',fields[index]) for index in (11,12)):return None
+        if any(int(fields[index])>18446744073709551615 for index in (11,12)):return None
+        result={'state':fields[0].decode('ascii'),'cpuTicks':{'user':int(fields[11]),'system':int(fields[12])}}
+        channel=read(pid,'wchan',128)
+        if channel is not None and re.fullmatch(rb'[A-Za-z0-9_]{1,64}',channel.strip()):
+            result['waitChannel']=channel.strip().decode('ascii')
+        return result
+    result=facts(server.pid)
+    if result is None:return {'available':False}
+    result['available']=True
+    children=read(server.pid,'task/'+str(server.pid)+'/children',1024)
+    result['children']=[]
+    if children is not None:
+        identifiers=children.split()
+        result['childrenTruncated']=len(identifiers)>8
+        for identifier in identifiers[:8]:
+            if not re.fullmatch(rb'[0-9]{1,10}',identifier):continue
+            child=int(identifier)
+            child_facts=facts(child)
+            if child_facts is not None:result['children'].append({'pid':child,**child_facts})
+    return result
+
+
 def wait_private_x11(server,announcement,diagnostics,report,seconds=5):
     """Wait for one bounded displayfd line and an actual live X11 handshake."""
     started=time.monotonic()
     deadline=started+seconds
     pending=bytearray()
     number=None
-    def fail(reason):
+    def fail(reason,timed_out=False):
         size=os.fstat(diagnostics.fileno()).st_size
         tail=os.pread(diagnostics.fileno(),4096,max(0,size-4096))
         report['displayStartup']={'status':'FAIL','announcementReceived':number is not None,
+            'announcementBytes':len(pending),'timedOut':timed_out,
             'x11SetupVerified':False,'exitCode':server.poll(),'elapsedSeconds':round(time.monotonic()-started,3),
-            'stderrBytes':size,'stderrTruncated':size>4096,'stderrTail':tail.decode('utf-8',errors='replace')}
+            'stderrBytes':size,'stderrTruncated':size>4096,'stderrTail':tail.decode('utf-8',errors='replace'),
+            'process':owned_x11_diagnostics(server)}
         raise RuntimeError(reason)
     while time.monotonic()<deadline:
         if server.poll() is not None:fail('Private X11 test display exited before readiness')
@@ -103,6 +152,7 @@ def wait_private_x11(server,announcement,diagnostics,report,seconds=5):
             if x11_setup_ready(number,max(0,deadline-time.monotonic()),server.pid):
                 if server.poll() is not None:fail('Private X11 test display exited during its setup handshake')
                 report['displayStartup']={'status':'READY','announcementReceived':True,'x11SetupVerified':True,
+                    'announcementBytes':len(pending),'timedOut':False,
                     'display':':'+number,'elapsedSeconds':round(time.monotonic()-started,3),
                     'stderrBytes':os.fstat(diagnostics.fileno()).st_size}
                 return number
@@ -121,11 +171,11 @@ def wait_private_x11(server,announcement,diagnostics,report,seconds=5):
         elif len(pending)>=16:
             fail('Private X11 test display sent an oversized announcement')
     fail('Private X11 test display did not complete its setup handshake' if number is not None
-         else 'Private X11 test display did not announce readiness')
+         else 'Private X11 test display did not announce readiness',timed_out=True)
 
 
 @contextlib.contextmanager
-def private_x11_display(xvfb,report,seconds=5):
+def private_x11_attempt(xvfb,report,seconds=5):
     # stderr must never be an unread pipe: ordinary xkbcomp startup warnings
     # can fill it before Xvfb writes displayfd. Keep only a bounded tail in a
     # failure report, and use a separate nonblocking pipe for the announcement.
@@ -170,6 +220,43 @@ def private_x11_display(xvfb,report,seconds=5):
     finally:
         os.close(announcement)
         if child_announcement is not None:os.close(child_announcement)
+
+
+def retryable_x11_startup(attempt):
+    startup=attempt.get('displayStartup',{})
+    cleanup=attempt.get('displayCleanup',{})
+    return (startup.get('status')=='FAIL' and startup.get('timedOut') is True and
+            startup.get('announcementReceived') is False and type(startup.get('announcementBytes')) is int and
+            startup['announcementBytes']==0 and startup.get('exitCode') is None and
+            cleanup.get('status')=='PASS' and cleanup.get('forced') is False and
+            cleanup.get('exitCode') in (0,-signal.SIGTERM))
+
+
+@contextlib.contextmanager
+def private_x11_display(xvfb,report,seconds=5):
+    # Hosted Xvfb can occasionally stall before emitting any readiness bytes.
+    # Retry that startup-only condition once, after normal owned cleanup. The
+    # fresh attempt has the same deadline and all ownership/protocol checks.
+    attempts=[]
+    report['displayAttempts']=attempts
+    report['displayRetryRecovered']=False
+    for index in range(2):
+        attempt={}
+        try:
+            with contextlib.ExitStack() as resources:
+                # Catch only startup acquisition. Exceptions from the actual
+                # security probes after yield never enter this retry handler.
+                try:number=resources.enter_context(private_x11_attempt(xvfb,attempt,seconds))
+                except RuntimeError:
+                    if index==0 and retryable_x11_startup(attempt):continue
+                    raise
+                report.update(attempt)
+                report['displayRetryRecovered']=index>0
+                yield number
+                return
+        finally:
+            report.update(attempt)
+            attempts.append({'attempt':index+1,**attempt})
 
 
 def check(report_path):

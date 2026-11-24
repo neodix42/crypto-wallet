@@ -67,7 +67,7 @@ class StartupDiagnostics(unittest.TestCase):
 class WailsDisplayStartup(unittest.TestCase):
     def setUp(self):
         tree=ast.parse((ROOT/'scripts/test-wails-security.py').read_text())
-        names=('x11_setup_ready','wait_private_x11','private_x11_display')
+        names=('x11_setup_ready','owned_x11_diagnostics','wait_private_x11','private_x11_attempt','retryable_x11_startup','private_x11_display')
         functions=[node for node in tree.body if isinstance(node,ast.FunctionDef) and node.name in names]
         self.scope={'contextlib':contextlib,'os':os,'re':re,'select':select,'signal':signal,
                     'socket':socket,'struct':struct,'subprocess':subprocess,'sys':sys,
@@ -107,7 +107,133 @@ class WailsDisplayStartup(unittest.TestCase):
             with self.scope['private_x11_display'](emitter,self.report,seconds=.1):self.fail('must not yield')
         self.scope['x11_setup_ready'].assert_not_called()
         self.assertFalse(self.report['displayStartup']['announcementReceived'])
+        self.assertEqual(self.report['displayStartup']['announcementBytes'],3)
+        self.assertEqual(len(self.report['displayAttempts']),1)
         self.assertEqual(self.report['displayCleanup']['status'],'PASS')
+
+    def test_zero_byte_timeout_retries_once_with_fresh_pid_and_retains_failed_attempt(self):
+        marker=pathlib.Path(self.folder.name)/'attempt-pids'
+        body=('marker='+repr(str(marker))+'\n'
+              'first=not os.path.exists(marker)\n'
+              'with open(marker,"a") as output:output.write(str(os.getpid())+"\\n")\n'
+              'if not first:os.write(fd,b"181\\n")\n'
+              'time.sleep(60)')
+        emitter=self.emitter(body)
+        self.scope['x11_setup_ready']=mock.Mock(return_value=True)
+        with self.scope['private_x11_display'](emitter,self.report,seconds=.3) as number:
+            self.assertEqual(number,'181')
+        pids=[int(value) for value in marker.read_text().split()]
+        self.assertEqual(len(pids),2)
+        self.assertNotEqual(*pids)
+        self.scope['x11_setup_ready'].assert_called_once()
+        self.assertEqual(self.scope['x11_setup_ready'].call_args.args[2],pids[1])
+        attempts=self.report['displayAttempts']
+        self.assertEqual(len(attempts),2)
+        self.assertEqual(attempts[0]['displayStartup']['status'],'FAIL')
+        self.assertTrue(attempts[0]['displayStartup']['timedOut'])
+        self.assertEqual(attempts[0]['displayStartup']['announcementBytes'],0)
+        self.assertEqual(attempts[0]['displayCleanup']['status'],'PASS')
+        self.assertFalse(attempts[0]['displayCleanup']['forced'])
+        self.assertEqual(attempts[1]['displayStartup']['status'],'READY')
+        self.assertTrue(attempts[1]['displayStartup']['x11SetupVerified'])
+        self.assertTrue(self.report['displayRetryRecovered'])
+
+    def test_repeated_zero_byte_timeout_stops_after_two_owned_attempts(self):
+        marker=pathlib.Path(self.folder.name)/'attempt-pids'
+        emitter=self.emitter('with open('+repr(str(marker))+',"a") as output:output.write(str(os.getpid())+"\\n")\ntime.sleep(60)')
+        self.scope['x11_setup_ready']=mock.Mock(return_value=True)
+        with self.assertRaisesRegex(RuntimeError,'did not announce readiness'):
+            with self.scope['private_x11_display'](emitter,self.report,seconds=.2):self.fail('must not yield')
+        self.assertEqual(len(marker.read_text().split()),2)
+        self.assertEqual(len(self.report['displayAttempts']),2)
+        self.assertTrue(all(row['displayStartup']['status']=='FAIL' and row['displayCleanup']['status']=='PASS' for row in self.report['displayAttempts']))
+        self.assertFalse(self.report['displayRetryRecovered'])
+        self.scope['x11_setup_ready'].assert_not_called()
+
+    def test_announced_but_unverified_setup_is_never_retried(self):
+        emitter=self.emitter('os.write(fd,b"181\\n")\ntime.sleep(60)')
+        self.scope['x11_setup_ready']=mock.Mock(return_value=False)
+        with self.assertRaisesRegex(RuntimeError,'setup handshake'):
+            with self.scope['private_x11_display'](emitter,self.report,seconds=.1):self.fail('must not yield')
+        self.assertEqual(len(self.report['displayAttempts']),1)
+        self.assertEqual(self.report['displayStartup']['announcementBytes'],4)
+        self.assertTrue(self.report['displayStartup']['announcementReceived'])
+
+    def test_retry_requires_exact_zero_byte_timeout_and_normal_owned_cleanup(self):
+        safe={'displayStartup':{'status':'FAIL','timedOut':True,'announcementReceived':False,'announcementBytes':0,'exitCode':None},
+              'displayCleanup':{'status':'PASS','forced':False,'exitCode':-signal.SIGTERM}}
+        self.assertTrue(self.scope['retryable_x11_startup'](safe))
+        for section,key,value in [('displayStartup','status','READY'),('displayStartup','timedOut',False),
+                                  ('displayStartup','announcementReceived',True),('displayStartup','announcementBytes',1),
+                                  ('displayStartup','announcementBytes','0'),('displayStartup','announcementBytes',False),
+                                  ('displayStartup','exitCode',23),('displayCleanup','status','FAIL'),
+                                  ('displayCleanup','forced',True),('displayCleanup','exitCode',23)]:
+            changed={name:dict(fields) for name,fields in safe.items()}
+            changed[section][key]=value
+            with self.subTest(section=section,key=key,value=value):self.assertFalse(self.scope['retryable_x11_startup'](changed))
+
+    def test_post_yield_policy_exception_never_enters_startup_retry_handler(self):
+        emitter=self.emitter('os.write(fd,b"181\\n")\ntime.sleep(60)')
+        self.scope['x11_setup_ready']=mock.Mock(return_value=True)
+        self.scope['retryable_x11_startup']=mock.Mock(side_effect=AssertionError('policy failure reached startup retry'))
+        with self.assertRaisesRegex(RuntimeError,'original security policy failure'):
+            with self.scope['private_x11_display'](emitter,self.report):raise RuntimeError('original security policy failure')
+        self.scope['retryable_x11_startup'].assert_not_called()
+        self.assertEqual(len(self.report['displayAttempts']),1)
+        self.assertEqual(self.report['displayCleanup']['status'],'PASS')
+
+    def diagnostic_process(self):
+        process=subprocess.Popen([sys.executable,'-c','import time; print("ready",flush=True); time.sleep(60)','PRIVATE_ARGV_CANARY'],stdout=subprocess.PIPE,text=True,start_new_session=True)
+        self.assertEqual(process.stdout.readline(),'ready\n')
+        def cleanup():
+            if process.poll() is None:os.killpg(process.pid,signal.SIGTERM)
+            process.wait(timeout=5)
+            process.stdout.close()
+        self.addCleanup(cleanup)
+        return process
+
+    def test_process_diagnostics_only_read_sanitized_owned_kernel_facts(self):
+        process=self.diagnostic_process()
+        paths=[]
+        fields=[b'S']+[b'0']*20
+        fields[11],fields[12]=b'17',b'29'
+        def opened(path,*args,**kwargs):
+            paths.append(str(path))
+            if path.name=='stat':return io.BytesIO(str(process.pid).encode()+b' (PRIVATE_COMM_CANARY) '+b' '.join(fields))
+            if path.name=='wchan':return io.BytesIO(b'PRIVATE_ENV_CANARY/../../secret\n')
+            if path.name=='children':return io.BytesIO(((str(process.pid)+' ')*20).encode())
+            raise AssertionError('unapproved process file')
+        # The child list uses an owned PID repeatedly solely to exercise the
+        # output bound; actual /proc direct-child lists contain distinct PIDs.
+        with mock.patch.object(pathlib.Path,'open',opened):
+            facts=self.scope['owned_x11_diagnostics'](process)
+        self.assertEqual(facts['cpuTicks'],{'user':17,'system':29})
+        self.assertEqual(facts['state'],'S')
+        self.assertNotIn('waitChannel',facts)
+        self.assertEqual(len(facts['children']),8)
+        self.assertTrue(facts['childrenTruncated'])
+        self.assertNotIn('CANARY',json.dumps(facts))
+        self.assertTrue(all(path.rsplit('/',1)[-1] in ('stat','wchan','children') for path in paths))
+
+    def test_process_diagnostics_recheck_owned_identity_before_every_read(self):
+        process=self.diagnostic_process()
+        original_open=pathlib.Path.open
+        opened=[]
+        def record(path,*args,**kwargs):
+            opened.append(path.name)
+            return original_open(path,*args,**kwargs)
+        checks=0
+        def group(pid):
+            nonlocal checks
+            checks+=1
+            return process.pid if checks<=2 else process.pid+1
+        with mock.patch.object(os,'getpgid',side_effect=group),mock.patch.object(pathlib.Path,'open',record):
+            facts=self.scope['owned_x11_diagnostics'](process)
+        self.assertTrue(facts['available'])
+        self.assertEqual(opened,['stat'])
+        with mock.patch.object(os,'getpgid',return_value=process.pid+1),mock.patch.object(pathlib.Path,'open') as read:
+            self.assertFalse(self.scope['owned_x11_diagnostics'](process)['available'])
+        read.assert_not_called()
 
     def test_invalid_oversized_or_multiple_announcements_never_reach_x11(self):
         self.scope['x11_setup_ready']=mock.Mock(return_value=True)
