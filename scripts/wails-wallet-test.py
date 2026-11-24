@@ -1685,17 +1685,39 @@ def verify_window_icon():
 def overview_layout():
     stage("Verify complete default 18px overview without vertical scrolling")
     expected={"ethereum","near","hyperevm","hypercore","aptos","base","arbitrum","ton","bitcoin"}
+    samples=[]
+    report["overviewPositionSamples"]=samples
     def positions():
         rows,_,bounds=public_rows(with_picture=True,with_geometry=True)
         x,y,w,h=bounds
         headers=[r for r in rows if r[11].lower()=="network" and x+20<int(r[6])<x+400 and int(r[7])>y+145]
-        if len(headers)!=1:return None
+        if len(headers)!=1:
+            if len(samples)<64:samples.append({"window":list(bounds),"headerCount":len(headers),"complete":False})
+            return None
         top=int(headers[0][7])+int(headers[0][9])
-        found={r[11].lower():int(r[7]) for r in rows if r[11].lower() in expected and x+20<int(r[6])<x+400 and top<int(r[7])<y+h-45}
-        return (found,bounds) if set(found)==expected else None
-    before,bounds=wait(positions)
+        candidates=[r for r in rows if r[11].lower() in expected and x+20<int(r[6])<x+400 and top<int(r[7])<y+h-45]
+        found={r[11].lower():int(r[7]) for r in candidates}
+        complete=set(found)==expected and len(candidates)==len(expected)
+        if len(samples)<64:samples.append({"window":list(bounds),"headerCount":1,"rows":dict(found),"rowCount":len(candidates),"complete":complete})
+        return (found,bounds) if complete else None
+    previous=None
+    stable=0
+    def settled_positions():
+        nonlocal previous,stable
+        current=positions()
+        if current is None:
+            previous,stable=None,0
+            return None
+        stable=stable+1 if current==previous else 1
+        previous=current
+        return current if stable>=3 else None
+    # Price/balance observations can settle the initial inline status line by
+    # one pixel. Establish three complete unchanged no-wheel frames first;
+    # the subsequent wheel comparison remains exact, including window bounds.
+    before,bounds=wait(settled_positions)
     scroll_public(5,8)
     after,after_bounds=wait(positions)
+    report["overviewWheelPositions"]={"before":before,"after":after,"beforeWindow":list(bounds),"afterWindow":list(after_bounds),"delta":{key:after[key]-before[key] for key in before}}
     if before!=after or bounds!=after_bounds:raise RuntimeError("Default nine-wallet overview moved after vertical wheel input")
     x,y,w,h=bounds
     if x<0 or y<0 or x+w>1600 or y+h>1100:raise RuntimeError("Fitted main window extends outside the owned logical monitor")

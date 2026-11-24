@@ -2929,8 +2929,8 @@ class WailsExchangeStepNavigation(unittest.TestCase):
 class WailsAccountLayout(unittest.TestCase):
     def setUp(self):
         tree=ast.parse((ROOT/'scripts/wails-wallet-test.py').read_text())
-        names=('account_overview_visible','address_phrase_bounds','action_row_targets','account_header_observation','table_refresh_target','wallet_child_tab_observation','public_tab_bands','utility_icon_targets','palette','public_icon_rectangles','public_label_boxes','account_add_target','public_tab_point','public_tab_crop_bounds','public_tab_ocr_rows','public_tab_static_rows','verify_public_tab_frame','click_public_tab','click','tab_menu_targets','recipient_input_geometry','native_tab_menu_shortcut','observe_invalid_recipient_geometry')
-        self.scope={'appearance':{'theme':'light'},'re':re,'io':io,'Image':Image,'ImageOps':ImageOps,
+        names=('account_overview_visible','address_phrase_bounds','action_row_targets','account_header_observation','table_refresh_target','wallet_child_tab_observation','public_tab_bands','utility_icon_targets','palette','public_icon_rectangles','public_label_boxes','account_add_target','public_tab_point','public_tab_crop_bounds','public_tab_ocr_rows','public_tab_static_rows','verify_public_tab_frame','click_public_tab','click','overview_layout','wait','tab_menu_targets','recipient_input_geometry','native_tab_menu_shortcut','observe_invalid_recipient_geometry')
+        self.scope={'appearance':{'theme':'light','fontSize':18},'re':re,'io':io,'Image':Image,'ImageOps':ImageOps,
                     'subprocess':SimpleNamespace(check_output=mock.Mock(return_value=b'header\n'),DEVNULL=subprocess.DEVNULL)}
         exec(compile(ast.Module(body=[n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name in names],type_ignores=[]),'account-layout-observations','exec'),self.scope)
         self.bounds=(80,32,1440,1036)
@@ -2948,6 +2948,53 @@ class WailsAccountLayout(unittest.TestCase):
         for rows in (headers+headers,headers[1:],[self.row('Account',150,300),self.row('group',230,300)],
                      [self.row(r[11],int(r[6]),int(r[7])+(40 if r[11]=='Receive' else 0),int(r[8])) for r in headers]):
             with self.subTest(rows=rows):self.assertFalse(self.scope['account_overview_visible'](rows))
+    def overview_frame(self,top=350,geometry=None,kind=None):
+        names=['Ethereum','Base','HyperEVM','HyperCore','NEAR','Aptos','Arbitrum','TON','Bitcoin']
+        if kind=='missing':names=names[:-1]
+        if kind=='changed':names[-1]='Decred'
+        rows=[self.row('Network',150,300,90)]+[self.row(name,150,top+index*60,100) for index,name in enumerate(names)]
+        if kind=='duplicate':rows.append(self.row('Ethereum',150,top+12,100))
+        if kind=='duplicate-header':rows.append(self.row('Network',300,300,90))
+        return rows,None,geometry or self.bounds
+    def overview_scope(self,frames):
+        clock=SimpleNamespace(now=0)
+        clock.monotonic=lambda:clock.now
+        clock.sleep=lambda seconds:setattr(clock,'now',clock.now+seconds)
+        iterator=iter(frames);last=frames[-1];calls=[];wheels=[]
+        def capture(**kwargs):
+            nonlocal last
+            last=next(iterator,last);calls.append(last);return last
+        self.scope.update(time=clock,app=None,report={},stage=mock.Mock(),passed=mock.Mock(),
+                          desktop=SimpleNamespace(windows=lambda:[(17,'CryptoWallet')]),
+                          public_rows=mock.Mock(side_effect=capture),scroll_public=mock.Mock(side_effect=lambda *args:wheels.append(len(calls))))
+        return calls,wheels
+    def test_overview_waits_for_three_complete_no_wheel_frames_without_relaxing_scroll_equality(self):
+        calls,wheels=self.overview_scope([self.overview_frame(350),self.overview_frame(349),self.overview_frame(349),self.overview_frame(349),self.overview_frame(349)])
+        self.scope['overview_layout']()
+        self.assertEqual(wheels,[4])
+        self.assertEqual(len(calls),5)
+        self.assertTrue(self.scope['report']['overviewLayout']['wheelStable'])
+        self.assertEqual(set(self.scope['report']['overviewWheelPositions']['delta'].values()),{0})
+    def test_genuine_post_wheel_motion_or_window_movement_still_fails(self):
+        for after in (self.overview_frame(330),self.overview_frame(350,geometry=(81,32,1440,1036))):
+            self.overview_scope([self.overview_frame()]*3+[after])
+            with self.subTest(after=after),self.assertRaisesRegex(RuntimeError,'moved after vertical wheel'):
+                self.scope['overview_layout']()
+            self.scope['passed'].assert_not_called()
+            self.assertIn('before',self.scope['report']['overviewWheelPositions'])
+    def test_incomplete_duplicate_or_changed_network_frames_do_not_supply_a_settled_overview(self):
+        for kind in ('missing','duplicate','duplicate-header','changed'):
+            _,wheels=self.overview_scope([self.overview_frame(kind=kind)])
+            with self.subTest(kind=kind),self.assertRaisesRegex(RuntimeError,'bounded deadline'):
+                self.scope['overview_layout']()
+            self.assertEqual(wheels,[])
+            self.scope['passed'].assert_not_called()
+            self.assertLessEqual(len(self.scope['report']['overviewPositionSamples']),64)
+    def test_missing_frame_or_geometry_change_resets_the_three_frame_baseline(self):
+        for transient in (self.overview_frame(kind='missing'),self.overview_frame(geometry=(81,32,1440,1036))):
+            _,wheels=self.overview_scope([self.overview_frame(),transient]+[self.overview_frame()]*4)
+            self.scope['overview_layout']()
+            self.assertEqual(wheels,[5])
     def test_header_network_count_requires_exact_value_before_four_independent_icons(self):
         rects=[(1200,43,1241,84),(1260,43,1301,84),(1320,43,1361,84),(1380,43,1421,84)]
         rows=[self.row('CryptoWallet',150,55,140),self.row('9',1070,55,12),self.row('networks',1090,55,90)]
