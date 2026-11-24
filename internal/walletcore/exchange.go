@@ -357,6 +357,48 @@ func (c *core) exchangeStatusAt(epoch uint64) (exchangePublicStatus, error) {
 	return result, nil
 }
 
+// Configuration must remain reachable when the currently selected service
+// rejects its saved key. This reads only authenticated local metadata; it does
+// not verify a connection or grant trading/deposit/withdrawal authority.
+func (c *core) exchangeSettingsAt(epoch uint64) (exchangePublicStatus, error) {
+	result := exchangePublicStatus{Environment: c.child.Environment, Provider: "bybit", Operations: []exchangePublicOperation{}}
+	if c.child.Environment != "mainnet" {
+		result.Message = "Exchange connections require the mainnet wallet profile."
+		return result, nil
+	}
+	wallet, err := c.current()
+	if err != nil {
+		return result, err
+	}
+	if wallet.Locked {
+		return result, ipc.NewRequestError("WALLET_LOCKED")
+	}
+	if !wallet.RecoveryConfirmed {
+		return result, ipc.NewRequestError("EXCHANGE_RECOVERY_REQUIRED")
+	}
+	var status exchangePrivateStatus
+	if err := c.childCallAt(epoch, "exchangeStatus", struct{}{}, &status); err != nil {
+		return result, err
+	}
+	if status.Provider == "" {
+		status.Provider = "bybit"
+	}
+	provider, known := exchange.ProviderByID(status.Provider)
+	if !known || status.Connected && !exchange.ValidateProviderEndpoint(provider.ID, status.Endpoint) {
+		return result, errExchange
+	}
+	result.Provider, result.Providers = provider.ID, status.Providers
+	result.Configured = status.Connected
+	result.Wizard, result.WizardDepositState = status.Wizard, status.WizardDepositState
+	result.Operations = exchangePublicOperations(status.Operations)
+	result.Message = provider.Name + " is disconnected. Enter API credentials in Settings to configure it."
+	if result.Configured {
+		result.Endpoint, result.KeySuffix = status.Endpoint, status.KeySuffix
+		result.Message = provider.Name + " credentials are configured locally but have not been verified. Refresh connection to check them."
+	}
+	return result, nil
+}
+
 func (c *core) exchangeProviderStatusAt(epoch uint64, status exchangePrivateStatus, result exchangePublicStatus) (exchangePublicStatus, error) {
 	provider, known := exchange.ProviderByID(result.Provider)
 	if !known {
@@ -474,6 +516,11 @@ func (c *core) exchangeAt(message ipc.Message, epoch uint64) (any, error) {
 			return nil, err
 		}
 		return exchangeWizardSnapshot{status.Wizard, status.WizardDepositState, exchangePublicOperations(status.Operations)}, nil
+	case "exchangeSettings":
+		if strictjson.Decode(message.Body, &struct{}{}) != nil {
+			return nil, ipc.NewRequestError("INVALID_ARGUMENT")
+		}
+		return c.exchangeSettingsAt(epoch)
 	case "exchangeStatus", "exchangeDisconnect":
 		if strictjson.Decode(message.Body, &struct{}{}) != nil {
 			return nil, errExchange
@@ -512,7 +559,7 @@ func (c *core) exchangeAt(message ipc.Message, epoch uint64) (any, error) {
 		if err := c.childCallAt(epoch, "exchangeSelect", in, nil); err != nil {
 			return nil, err
 		}
-		return c.exchangeStatusAt(epoch)
+		return c.exchangeSettingsAt(epoch)
 	case "exchangeReconcile":
 		var in struct {
 			ID       strictjson.Text `json:"id"`

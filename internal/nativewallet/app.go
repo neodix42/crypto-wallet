@@ -1051,7 +1051,7 @@ func (a *App) event(e webui.Event) {
 		}
 		a.render()
 		if e.Value == "exchange" && !a.state.Locked {
-			a.exchangeAction("exchangeStatus", map[string]string{})
+			a.exchangeAction("exchangeSettings", map[string]string{})
 		}
 		if e.Value == "addressbook" && !a.state.Locked {
 			a.openAddressBook("", false)
@@ -1239,7 +1239,7 @@ func (a *App) event(e webui.Event) {
 	case "settingsWallet", "settingsExchange", "settingsAppearance", "settingsNetworks":
 		a.fields["settings"] = strings.TrimPrefix(e.ID, "settings")
 		if e.ID == "settingsExchange" {
-			a.exchangeAction("exchangeStatus", struct{}{})
+			a.exchangeAction("exchangeSettings", struct{}{})
 		} else {
 			a.render()
 		}
@@ -1612,6 +1612,8 @@ func (a *App) exchangeAction(method string, body any) {
 	}
 	title := "Reading " + a.selectedExchangeProvider().Name + "…"
 	switch method {
+	case "exchangeSettings":
+		title = "Loading exchange settings…"
 	case "exchangeDeposit":
 		title = "Preparing deposit to " + a.selectedExchangeProvider().Name
 	case "exchangeQuote":
@@ -1634,7 +1636,7 @@ func (a *App) exchangeAction(method string, body any) {
 		if err != nil {
 			return nil, err
 		}
-		if method == "exchangeSelect" || method == "exchangeStatus" || method == "exchangeConnect" || method == "exchangeDisconnect" {
+		if method == "exchangeSelect" || method == "exchangeStatus" || method == "exchangeSettings" || method == "exchangeConnect" || method == "exchangeDisconnect" {
 			var status struct {
 				Provider string `json:"provider"`
 			}
@@ -1644,14 +1646,14 @@ func (a *App) exchangeAction(method string, body any) {
 			if status.Provider == "" {
 				status.Provider = "bybit"
 			}
-			if _, valid := exchange.ProviderByID(status.Provider); !valid || method != "exchangeStatus" && status.Provider != selected {
+			if _, valid := exchange.ProviderByID(status.Provider); !valid || method != "exchangeStatus" && method != "exchangeSettings" && status.Provider != selected {
 				return nil, errors.New("exchange selection mismatch")
 			}
 			selected = status.Provider
 		}
 		return func() {
 			switch method {
-			case "exchangeStatus", "exchangeConnect", "exchangeDisconnect", "exchangeSelect":
+			case "exchangeStatus", "exchangeSettings", "exchangeConnect", "exchangeDisconnect", "exchangeSelect":
 				a.fields["exchangeProvider"] = selected
 				a.exchange = append(a.exchange[:0], result...)
 				if method == "exchangeConnect" || method == "exchangeDisconnect" {
@@ -1674,8 +1676,12 @@ func (a *App) exchangeAction(method string, body any) {
 			}
 		}, nil
 	}, func(err error) {
-		if err != nil && method == "exchangeStatus" && a.exchangeRevision == revision && a.selectedExchangeProvider().ID == selected {
-			a.exchange = nil
+		if err != nil && (method == "exchangeStatus" || method == "exchangeSettings") && a.exchangeRevision == revision && a.selectedExchangeProvider().ID == selected {
+			if method == "exchangeStatus" {
+				a.revokeExchangeVerification(selected, err)
+			} else {
+				a.exchange = nil
+			}
 			a.quote = nil
 		}
 		if depositAccount != "" {

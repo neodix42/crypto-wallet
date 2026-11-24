@@ -231,8 +231,8 @@ func (a *App) exchangeWizardPage() []webui.Node {
 		step = u.viewStep
 	}
 	var connection struct {
-		Connected bool
-		Provider  string
+		Connected, Configured bool
+		Provider              string
 	}
 	_ = json.Unmarshal(a.exchange, &connection)
 	disabled := a.state.Locked || !a.state.RecoveryConfirmed || !connection.Connected || connection.Provider != "" && connection.Provider != "bybit"
@@ -247,10 +247,18 @@ func (a *App) exchangeWizardPage() []webui.Node {
 		steps.Children = append(steps.Children, button)
 	}
 	nodes := []webui.Node{a.exchangeProviderSelector(), heading("Bybit Exchange"), steps}
+	unverified := connection.Configured && !connection.Connected && (connection.Provider == "" || connection.Provider == "bybit")
 	if disabled {
-		nodes = append(nodes, label("Connect your Bybit account in Settings → Exchange to enable these actions."))
+		if unverified {
+			nodes = append(nodes, label("Your Bybit API credentials are saved locally. Refresh Bybit status to verify the connection, or update your credentials and official API region in Settings → Exchange. Exchange actions require a verified connection."))
+		} else {
+			nodes = append(nodes, label("Connect your Bybit account in Settings → Exchange to enable these actions."))
+		}
 	}
 	if u.viewStep > 0 {
+		if unverified {
+			nodes = append(nodes, a.button("exchangeStatus", "Refresh Bybit status", a.state.Locked || !a.state.RecoveryConfirmed))
+		}
 		return append(nodes, a.freeExchangePage(step, disabled)...)
 	}
 	account, asset, sourceOK := a.wizardSource()

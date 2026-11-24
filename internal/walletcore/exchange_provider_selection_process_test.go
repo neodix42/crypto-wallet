@@ -55,6 +55,9 @@ func testDisconnectedExchangeSelection(t *testing.T, stored bool) {
 		request.Session = "actual-disconnected-provider-selection"
 		return c.handle(request)
 	}
+	if _, err := call("exchangeSettings", struct{}{}); ipc.PublicErrorCode(err) != "WALLET_LOCKED" {
+		t.Fatal("local exchange settings bypassed the locked signer", err)
+	}
 	if _, err := call("unlock", struct{}{}); err != nil {
 		t.Fatal(err)
 	}
@@ -67,6 +70,10 @@ func testDisconnectedExchangeSelection(t *testing.T, stored bool) {
 		configured := stored && provider != "bybit"
 		if !ok || status.Provider != provider || status.Connected || status.Configured != configured || !configured && status.Endpoint != "" || configured && status.Endpoint != "https://api."+provider+".com" {
 			t.Fatal("selection invented a connection or returned another provider", out)
+		}
+		out, err = call("exchangeSettings", struct{}{})
+		if err != nil || out.(exchangePublicStatus).Provider != provider || out.(exchangePublicStatus).Connected {
+			t.Fatal("local settings could not restore the actual selected provider", err)
 		}
 	}
 	if inputs != 1 {

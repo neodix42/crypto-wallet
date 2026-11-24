@@ -4,6 +4,8 @@ The Exchange selector chooses Bybit, Binance or KuCoin. Settings → Exchange st
 
 Selecting a disconnected service does not require API credentials. Settings shows that service's reviewed official endpoint, even when its saved credentials cannot be verified. A selection refusal identifies its state: `EXCHANGE_MAINNET_REQUIRED` requires the mainnet profile, `EXCHANGE_RECOVERY_REQUIRED` requires recording and confirming the wallet phrase, and `EXCHANGE_SELECTION_PENDING` requires checking and resolving the current service's original authorized, pending or uncertain operation. The existing API connection remains available for reconciliation; switching services cannot clear those records.
 
+Opening Exchange settings or selecting a provider reads local configuration, so a rejected Bybit key cannot block configuring Binance or KuCoin. Configured credentials remain unverified until **Refresh connection** or an explicit connection check succeeds. The coordinator's `exchangeSettings` request and selection acknowledgement expose only that local metadata and keep `connected` false. `exchangeStatus` still verifies the selected service remotely; connection, payment and trading checks keep their existing credential and authorization requirements.
+
 Expired, unsubmitted approvals are cancelled when switching providers, in the
 same encrypted commit as the selection. They no longer block switching until
 restart. Live approvals and submitted, pending or uncertain operations retain

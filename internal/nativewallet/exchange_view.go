@@ -84,6 +84,34 @@ func exchangeConnectionSummary(raw json.RawMessage) string {
 	return "Connected to " + status.Endpoint + ". " + status.Message
 }
 
+func (a *App) revokeExchangeVerification(provider string, err error) {
+	var state struct {
+		Provider              string `json:"provider"`
+		Configured, Connected bool
+	}
+	var metadata map[string]json.RawMessage
+	if json.Unmarshal(a.exchange, &state) != nil || json.Unmarshal(a.exchange, &metadata) != nil || metadata == nil {
+		a.exchange = nil
+		return
+	}
+	if state.Provider == "" {
+		state.Provider = "bybit"
+	}
+	if state.Provider != provider {
+		a.exchange = nil
+		return
+	}
+	metadata["connected"] = json.RawMessage("false")
+	metadata["configured"], _ = json.Marshal(state.Configured || state.Connected)
+	metadata["message"], _ = json.Marshal("Connection verification failed. " + safeError(err))
+	encoded, marshalErr := json.Marshal(metadata)
+	if marshalErr != nil {
+		a.exchange = nil
+		return
+	}
+	a.exchange = encoded
+}
+
 func exchangeQuoteNodes(raw json.RawMessage) []webui.Node {
 	var quote struct {
 		Provider, Symbol, Coin, QuoteCoin, Side, LastPrice, BidPrice, AskPrice, FeeRate, ObservedAt string

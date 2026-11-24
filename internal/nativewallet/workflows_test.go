@@ -424,7 +424,7 @@ func TestSettingsExchangeNavigationRoutesCurrentSelection(t *testing.T) {
 	for _, row := range []struct {
 		event, method    string
 		expected, result any
-	}{{"settingsExchange", "exchangeStatus", struct{}{}, json.RawMessage(`{"connected":false}`)}, {"exchangeConnect", "exchangeConnect", map[string]string{"provider": "bybit", "endpoint": "https://api.bybit.com"}, json.RawMessage(`{"connected":true}`)}, {"exchangeDisconnect", "exchangeDisconnect", struct{}{}, json.RawMessage(`{"connected":false}`)}} {
+	}{{"settingsExchange", "exchangeSettings", struct{}{}, json.RawMessage(`{"connected":false}`)}, {"exchangeConnect", "exchangeConnect", map[string]string{"provider": "bybit", "endpoint": "https://api.bybit.com"}, json.RawMessage(`{"connected":true}`)}, {"exchangeDisconnect", "exchangeDisconnect", struct{}{}, json.RawMessage(`{"connected":false}`)}} {
 		a, ui, core := fixture(t)
 		a.fields["region"] = "https://api.bybit.com"
 		routeFixture(t, a, core, row.method, row.expected, row.result)
@@ -653,7 +653,7 @@ func TestValueFreeActivityAndTabNavigationDoNotCarryFormValues(t *testing.T) {
 	if a.active != "group/0" {
 		t.Fatal("ordinary tab did not activate")
 	}
-	routeFixture(t, a, core, "exchangeStatus", map[string]string{}, json.RawMessage(`{"connected":false}`))
+	routeFixture(t, a, core, "exchangeSettings", map[string]string{}, json.RawMessage(`{"connected":false}`))
 	a.event(webui.Event{ID: "tab", Value: "exchange"})
 	ui.apply(t)
 	if a.active != "exchange" || len(a.exchange) == 0 {
