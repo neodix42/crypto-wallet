@@ -2,6 +2,15 @@
 
 Owner extension recorded 2026-10-28. This adds native Go staking-pool support to the existing NEAR account; it changes no recovery root, derivation path, vault format or other network. The Wails portfolio has **NEAR Wallet → Staking**, with AstroStakers `astro-stakers.poolv1.near` as the mainnet default. Exact operation approval and current-password entry use dialogs in the existing trusted Wails window. No seed phrase enters a third-party wallet or staking website.
 
+The mainnet **Staking pool** selector offers AstroStakers and Atomic Nodes
+(`atomic-nodes.poolv1.near`), plus **Custom pool** for exact-contract entry.
+The selected contract is used for pool-state reads, stake, partial/all unstake
+and withdrawal. Changing pools clears the displayed prior pool observation;
+refresh the selected pool before unstaking or withdrawing. An existing prepared
+operation keeps its original contract and must be reviewed or explicitly
+cancelled before changing the selection. Mainnet presets are absent on testnet
+and local networks.
+
 The multiline staking description is local display text. For `deposit_and_stake`, the signed action contains the method, literal `{}` argument bytes, approved deposit and gas, together with the normal transaction envelope/signature. `Plan.Memo` must be empty. The description is never appended to the action or sent as a comment; its contract/method/deposit/gas values are ordinary public transaction fields. History displays only decoded blockchain comments, not this summary. [Encoding and comment regression evidence](TRANSACTION_COMMENTS.md).
 
 ## Operations and exact units

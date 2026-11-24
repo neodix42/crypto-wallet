@@ -1060,6 +1060,13 @@ func (a *App) event(e webui.Event) {
 	}
 	if strings.HasPrefix(e.ID, "field/") {
 		key := strings.TrimPrefix(e.ID, "field/")
+		if strings.HasPrefix(key, "stakingPoolPreset/") {
+			account, ok := a.account(strings.TrimPrefix(key, "stakingPoolPreset/"))
+			if !ok || account.Family != "near" || account.Network != "near-mainnet" || e.Value != "" && e.Value != astroStakersMainnet && e.Value != atomicNodesMainnet {
+				return
+			}
+			key = "stakingPool/" + account.ID
+		}
 		if key == "exchangeProvider" {
 			a.selectExchangeProvider(e.Value)
 			return

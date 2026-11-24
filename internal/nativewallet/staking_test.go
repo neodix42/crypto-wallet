@@ -70,6 +70,85 @@ func TestNearStakingIsOnlyInNearWalletAndNeverGuessesTestnetValidator(t *testing
 	}
 }
 
+func TestNearStakingSelectedAtomicPoolRoutesEveryOperation(t *testing.T) {
+	for _, action := range []string{"stake", "unstake", "unstake_all", "withdraw_all"} {
+		t.Run(action, func(t *testing.T) {
+			a, ui, core := fixture(t)
+			account := nearAccount(t, a)
+			selector, found := findNode(a.stakingNodes(account), "field/stakingPoolPreset/"+account.ID)
+			if !found || selector.Kind != "combo" || selector.Value != astroStakersMainnet || len(selector.Options) != 3 || selector.Options[1].ID != atomicNodesMainnet {
+				t.Fatal("mainnet pool choices or default missing")
+			}
+			a.staking = map[string]near.StakingState{account.ID: stakingObservation(account, astroStakersMainnet)}
+			a.event(webui.Event{ID: selector.ID, Value: atomicNodesMainnet})
+			if a.stakingPool(account) != atomicNodesMainnet || len(a.staking) != 0 {
+				t.Fatal("pool selection retained previous pool state")
+			}
+			unstake, _ := findNode(a.stakingNodes(account), "stakingPrepare/"+account.ID+"/unstake")
+			if !unstake.Disabled {
+				t.Fatal("unstake used an unobserved pool balance")
+			}
+			routeFixture(t, a, core, "nearStakingState", map[string]string{"accountId": account.ID, "pool": atomicNodesMainnet}, stakingObservation(account, atomicNodesMainnet))
+			a.walletEvent("stakingState/" + account.ID)
+			ui.apply(t)
+			value, method := "", action
+			if action == "stake" || action == "unstake" {
+				value = "1.25"
+				a.fields["stakingAmount/"+account.ID] = value
+			}
+			if action == "stake" {
+				method = "deposit_and_stake"
+			}
+			plan := stakingPlan(account, atomicNodesMainnet, method)
+			routeFixture(t, a, core, "prepareNearStaking", map[string]string{"accountId": account.ID, "pool": atomicNodesMainnet, "action": action, "amount": value}, plan)
+			a.walletEvent("stakingPrepare/" + account.ID + "/" + action)
+			ui.apply(t)
+			pending, found := a.pendingStaking(account.ID)
+			if !found || pending.Recipient != atomicNodesMainnet {
+				t.Fatal("operation did not bind the selected Atomic Nodes pool")
+			}
+			selector, _ = findNode(a.stakingNodes(account), selector.ID)
+			if !selector.Disabled {
+				t.Fatal("prepared operation allowed pool selection changes")
+			}
+			a.event(webui.Event{ID: selector.ID, Value: astroStakersMainnet})
+			if a.stakingPool(account) != atomicNodesMainnet {
+				t.Fatal("pool selector replaced a prepared operation's contract")
+			}
+		})
+	}
+}
+
+func TestNearStakingPresetsKeepCustomPoolsAndNetworkIsolation(t *testing.T) {
+	a, _, _ := fixture(t)
+	account := nearAccount(t, a)
+	selectorID := "field/stakingPoolPreset/" + account.ID
+	a.event(webui.Event{ID: selectorID, Value: "unlisted.poolv1.near"})
+	if a.stakingPool(account) != astroStakersMainnet {
+		t.Fatal("selector accepted an unlisted option")
+	}
+	a.event(webui.Event{ID: selectorID, Value: ""})
+	a.event(webui.Event{ID: "field/stakingPool/" + account.ID, Value: "custom.poolv1.near"})
+	selector, _ := findNode(a.stakingNodes(account), selectorID)
+	if a.stakingPool(account) != "custom.poolv1.near" || selector.Value != "" {
+		t.Fatal("custom contract entry lost")
+	}
+	for i := range a.state.Accounts {
+		if a.state.Accounts[i].ID == account.ID {
+			a.state.Accounts[i].Network = "near-testnet"
+			account = a.state.Accounts[i]
+		}
+	}
+	delete(a.fields, "stakingPool/"+account.ID)
+	if _, found := findNode(a.stakingNodes(account), selectorID); found {
+		t.Fatal("mainnet pool selector appeared on testnet")
+	}
+	a.event(webui.Event{ID: selectorID, Value: atomicNodesMainnet})
+	if a.stakingPool(account) != "" {
+		t.Fatal("mainnet preset crossed into testnet")
+	}
+}
+
 func TestNearStakingObservationBindsWalletPoolAndDisplaysExactWholeNear(t *testing.T) {
 	a, ui, core := fixture(t)
 	account := nearAccount(t, a)

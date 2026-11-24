@@ -158,9 +158,9 @@ func TestStakingPoolNetworkScope(t *testing.T) {
 		network, pool string
 		valid         bool
 	}{
-		{"near-mainnet", "astro-stakers.poolv1.near", true}, {"near-mainnet", "validator.pool.near", true},
+		{"near-mainnet", "astro-stakers.poolv1.near", true}, {"near-mainnet", "atomic-nodes.poolv1.near", true}, {"near-mainnet", "validator.pool.near", true},
 		{"near-testnet", "aurora.pool.f863973.m0", true}, {"near-localnet", "pool.sandbox", true},
-		{"near-testnet", "astro-stakers.poolv1.near", false}, {"near-mainnet", "pool.sandbox", false},
+		{"near-testnet", "astro-stakers.poolv1.near", false}, {"near-testnet", "atomic-nodes.poolv1.near", false}, {"near-mainnet", "pool.sandbox", false},
 		{"near-mainnet", "sub.fake.pool.near", false}, {"near-mainnet", "pool.near", false},
 		{"near-mainnet", "attacker.pool.near.example", false}, {"near-testnet", "pool.testnet", false},
 		{"near-mainnet", "unreviewed.near", false}, {"near-localnet", "unreviewed.sandbox", false},

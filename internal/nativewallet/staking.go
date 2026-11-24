@@ -12,6 +12,7 @@ import (
 )
 
 const astroStakersMainnet = "astro-stakers.poolv1.near"
+const atomicNodesMainnet = "atomic-nodes.poolv1.near"
 
 func (a *App) stakingPool(account model.Account) string {
 	if pool, chosen := a.fields["stakingPool/"+account.ID]; chosen {
@@ -204,8 +205,17 @@ func (a *App) stakingNodes(account model.Account) []webui.Node {
 	contract.Value = pool
 	contract.Disabled = contract.Disabled || hasPending
 	nodes := []webui.Node{heading("NEAR Wallet · Staking")}
-	if pool == astroStakersMainnet && account.Network == "near-mainnet" {
-		nodes = append(nodes, label("Validator: AstroStakers"))
+	if account.Network == "near-mainnet" {
+		selector := a.combo("stakingPoolPreset/"+account.ID, "Staking pool", []webui.Option{
+			{ID: astroStakersMainnet, Text: "AstroStakers · " + astroStakersMainnet},
+			{ID: atomicNodesMainnet, Text: "Atomic Nodes · " + atomicNodesMainnet},
+			{ID: "", Text: "Custom pool"},
+		})
+		if pool == astroStakersMainnet || pool == atomicNodesMainnet {
+			selector.Value = pool
+		}
+		selector.Disabled = selector.Disabled || hasPending
+		nodes = append(nodes, selector)
 	}
 	nodes = append(nodes, contract, node("address", "", "Exact contract · "+account.Network, pool), label("Only deposit_and_stake, unstake, unstake_all and withdraw_all are supported. Every transaction requires its own private review and app password."))
 	if account.Network != "near-mainnet" && pool == "" {
