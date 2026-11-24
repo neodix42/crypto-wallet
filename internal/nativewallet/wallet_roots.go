@@ -94,7 +94,7 @@ func (a *App) rootPage(root uint32) webui.Page {
 		a.fields["recoverCount/"+key] = "10"
 	}
 	page := webui.Page{ID: rootPageID(root), Title: rootTitle(root), Nodes: []webui.Node{
-		heading(rootTitle(root)), a.button("lock", "Lock wallet", false), add,
+		heading(rootTitle(root)), add,
 		heading("Recover deterministic accounts"),
 		row(a.entry("recoverFrom/"+key, "Recover indexes from"), a.entry("recoverCount/"+key, "Number of indexes"), a.button("recoverWalletAccounts/"+key, "Recover deterministic accounts", !a.state.RecoveryConfirmed)),
 	}}
