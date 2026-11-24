@@ -4,7 +4,7 @@
 package secureui
 
 /*
-#cgo LDFLAGS: -l:libgtk-3.so.0 -l:libgobject-2.0.so.0 -l:libglib-2.0.so.0
+#cgo LDFLAGS: -lgtk-3 -lgobject-2.0 -lglib-2.0
 #include <stdlib.h>
 #include <string.h>
 typedef struct L{void*data;struct L*next;struct L*prev;}L;

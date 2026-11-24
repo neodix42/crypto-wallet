@@ -12,7 +12,9 @@ make package-go          # alias: make package-portable
 make test-portable       # actual ELF/version/licenses/dependency/archive inspection
 ```
 
-Go 1.27.3 is pinned, bootstrapped from Go 1.21+. CGO needs a C compiler, pkg-config and GTK3/WebKitGTK 4.1 development headers. Node 24.19.0/npm 11.17.0 are pinned for React/TypeScript compilation; the frontend assets are embedded into the Go executable. See [WAILS_UI.md](WAILS_UI.md) for a project-local SDK alternative. The first build downloads locked modules/toolchain when missing. `.tools/` is ignored developer/test cache: do not commit it. Neither compiled nor downloaded wallets require it, Go, Node, npm, Python or a compiler at runtime.
+Go 1.27.4 is pinned, bootstrapped from Go 1.21+. CGO needs a C compiler, pkg-config and GTK3/WebKitGTK 4.1 development headers. Node 24.19.0/npm 11.17.0 are pinned for React/TypeScript compilation; the frontend assets are embedded into the Go executable. See [WAILS_UI.md](WAILS_UI.md) for a project-local SDK alternative. The first build downloads locked modules/toolchain when missing. `.tools/` is ignored developer/test cache: do not commit it. Neither compiled nor downloaded wallets require it, Go, Node, npm, Python or a compiler at runtime.
+
+Nonportable Go components and Go tests additionally require the `libseccomp-dev` development package.
 
 | Path | Contents |
 | --- | --- |

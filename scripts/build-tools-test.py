@@ -847,7 +847,7 @@ class BuildTools(unittest.TestCase):
         marker = self.root / 'go-must-not-run'
         for name, script in {
             'uname': '#!/bin/sh\ncase "$1" in -s) echo Linux;; -m) echo aarch64;; esac\n',
-            'go': '#!/bin/sh\ntouch ' + shlex.quote(str(marker)) + '\necho go version go1.27.3\n',
+            'go': '#!/bin/sh\ntouch ' + shlex.quote(str(marker)) + '\necho go version go1.27.4\n',
         }.items():
             executable = fakebin / name
             executable.write_text(script)

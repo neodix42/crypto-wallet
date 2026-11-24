@@ -5,7 +5,7 @@
 package isolation
 
 /*
-#cgo LDFLAGS: -l:libseccomp.so.2
+#cgo LDFLAGS: -lseccomp
 #include <stdint.h>
 #include <sys/prctl.h>
 #include <sys/resource.h>

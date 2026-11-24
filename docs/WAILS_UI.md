@@ -15,6 +15,8 @@ make package-portable
 
 The pinned Node/npm toolchain compiles `internal/webui/frontend` before `go build -tags production,webkit2_41,portable`. The generated frontend is embedded into the executable; no Node runtime, browser bundle, static server, frontend source tree or development cache must accompany it. A graphical desktop and system `libgtk-3-0t64 libwebkit2gtk-4.1-0` remain runtime prerequisites.
 
+Nonportable Go components and Go tests additionally require `libseccomp-dev`.
+
 When global development headers are unavailable, `scripts/native-env.sh` can use an ignored project-local `.tools/native/usr` SDK. This session copied the already extracted SDK from charting into this repository and relocated only the copied pkg-config records; it changed no system package or charting source. This is a local build convenience, not a release/runtime dependency or an instruction to commit `.tools/`. A clean builder can install the development packages above or extract the corresponding distribution development packages under `.tools/native` and relocate their `.pc` prefix paths there.
 
 The local Wails fork is narrowly pinned in go.mod to v2.17.0 under `third_party/wails`. Its scoped hardening and upstream provenance are recorded with that source. Redistribution metadata records hashes of the actual fork source files. Other local Go dependency replacements remain rejected by the portable notice collector. React/ReactDOM and their production dependency notices are collected from installed npm identities matching the locked integrity/version records; Go and frontend notices are embedded before compilation.

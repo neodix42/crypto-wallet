@@ -88,7 +88,7 @@ make dev
 make package-go          # alias: make package-portable
 ```
 
-The compiler is pinned to Go **1.27.3**, bootstrapped from Go 1.21+; first-time toolchain/module downloads require internet access. CGO requires GTK3/WebKitGTK 4.1 development headers and pkg-config. Pinned Node 24.19.0/npm 11.17.0 compile the locked React/TypeScript frontend before Go embeds it; only builders need Node/npm. Electron is not used. A project-local SDK alternative is documented in [WAILS_UI.md](docs/WAILS_UI.md). The built executable is **`bin/cryptowallet`**; the package is **`dist/cryptowallet-<version>-linux-amd64.tar.gz`**. Build records stay under `bin/` and `dist/` and are not required at runtime. Upstream Go/Wails/React dependency notices are generated from checksum-verified sources and embedded before compilation; independent license review remains outstanding.
+The compiler is pinned to Go **1.27.4**, bootstrapped from Go 1.21+; first-time toolchain/module downloads require internet access. CGO requires GTK3/WebKitGTK 4.1 development headers and pkg-config. Pinned Node 24.19.0/npm 11.17.0 compile the locked React/TypeScript frontend before Go embeds it; only builders need Node/npm. Electron is not used. A project-local SDK alternative is documented in [WAILS_UI.md](docs/WAILS_UI.md). The built executable is **`bin/cryptowallet`**; the package is **`dist/cryptowallet-<version>-linux-amd64.tar.gz`**. Build records stay under `bin/` and `dist/` and are not required at runtime. Upstream Go/Wails/React dependency notices are generated from checksum-verified sources and embedded before compilation; independent license review remains outstanding.
 
 `make install` uses no sudo. It copies the verified binary to **`./cryptowallet`** and records ownership in `.cryptowallet-install.json` for safe later upgrades. A prior managed Electron launcher symlink can be replaced atomically; old `wallet-runtime/` generations are left intact. An unrelated regular file or symlink is rejected rather than overwritten. Profile data is never part of installation. Downloaded wallets can run directly after extraction. The optional `install-user.sh` registers the application menu and desktop shortcut without changing wallet storage.
 
@@ -219,7 +219,7 @@ make test-stress          # bounded malformed input, concurrent scheduling, prod
 The fresh-install Go protocol recovery test is headless. Wails and legacy graphical acceptance uses owned private test displays, never your real profile. The retained Electron drill requires isolated Xvfb/XTest, Pillow and Tesseract:
 
 ```sh
-sudo apt-get install xvfb libxtst6 python3-pil tesseract-ocr util-linux mount dbus libseccomp2
+sudo apt-get install xvfb libxtst6 python3-pil tesseract-ocr util-linux mount dbus libseccomp-dev
 make test-dialogs        # isolated Electron prompt, bridge and portfolio tests
 make test-native         # retained GTK prompt regressions
 make test-recovery       # headless real Go protocol recovery across fresh app copies

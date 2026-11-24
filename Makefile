@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := build
-export GOTOOLCHAIN := go1.27.3
+export GOTOOLCHAIN := go1.27.4
 TOOLS := ./scripts/with-toolchain.sh
 GO_TOOLS := ./scripts/with-go.sh
 FUZZ_SECONDS ?= 60

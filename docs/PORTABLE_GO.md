@@ -13,7 +13,7 @@ sudo apt update
 sudo apt install -y ca-certificates libgtk-3-0t64 libwebkit2gtk-4.1-0
 ```
 
-Build prerequisites additionally require `build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev golang-go python3`. The build pins Go 1.27.3 and Node 24.19.0/npm 11.17.0, installs the locked frontend dependencies without lifecycle scripts, compiles React/TypeScript, inventories actual shipped dependencies, then builds Go with `production,webkit2_41,portable`. See [WAILS_UI.md](WAILS_UI.md) for the project-local SDK alternative.
+Build prerequisites additionally require `build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev golang-go python3`. The build pins Go 1.27.4 and Node 24.19.0/npm 11.17.0, installs the locked frontend dependencies without lifecycle scripts, compiles React/TypeScript, inventories actual shipped dependencies, then builds Go with `production,webkit2_41,portable`. See [WAILS_UI.md](WAILS_UI.md) for the project-local SDK alternative. Nonportable Go components and Go tests additionally require `libseccomp-dev`.
 
 ```sh
 make                           # bin/cryptowallet

@@ -4,7 +4,7 @@
 package nativeui
 
 /*
-#cgo LDFLAGS: -l:libgtk-3.so.0 -l:libgobject-2.0.so.0 -l:libglib-2.0.so.0 -l:libgdk_pixbuf-2.0.so.0 -l:libgdk-3.so.0
+#cgo LDFLAGS: -lgtk-3 -lgobject-2.0 -lglib-2.0 -lgdk_pixbuf-2.0 -lgdk-3
 #include <stdlib.h>
 #include <string.h>
 #include "native.h"

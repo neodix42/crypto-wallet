@@ -57,7 +57,7 @@ class NoticeTests(unittest.TestCase):
             if arguments == ('go', 'env', 'GOROOT'):
                 return str(self.root / 'toolchain') + '\n'
             if arguments == ('go', 'version'):
-                return 'go version go1.27.3 linux/amd64\n'
+                return 'go version go1.27.4 linux/amd64\n'
             if arguments[:4] == ('go', 'list', '-deps', '-json'):
                 # Actual production package closure deliberately excludes an
                 # unshipped graph-only module with unavailable license source.
