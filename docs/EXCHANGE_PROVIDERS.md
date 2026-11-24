@@ -4,6 +4,11 @@ The Exchange selector chooses Bybit, Binance or KuCoin. Settings → Exchange st
 
 Selecting a disconnected service does not require API credentials. Settings shows that service's reviewed official endpoint, even when its saved credentials cannot be verified. A selection refusal identifies its state: `EXCHANGE_MAINNET_REQUIRED` requires the mainnet profile, `EXCHANGE_RECOVERY_REQUIRED` requires recording and confirming the wallet phrase, and `EXCHANGE_SELECTION_PENDING` requires checking and resolving the current service's original authorized, pending or uncertain operation. The existing API connection remains available for reconciliation; switching services cannot clear those records.
 
+Expired, unsubmitted approvals are cancelled when switching providers, in the
+same encrypted commit as the selection. They no longer block switching until
+restart. Live approvals and submitted, pending or uncertain operations retain
+their original safeguards and records.
+
 Connection uses the already unlocked, recovery-confirmed session and masked wallet input. Binance and Bybit require the API key and its matching secret. KuCoin additionally requires the API passphrase chosen when creating the key and its API key version, **2 or 3**, as shown by KuCoin. The API passphrase is distinct from the wallet storage password and BIP39 passphrase. Connecting does not ask for the app password again; funds operations and disconnect retain their separate password checks.
 
 Only reviewed, exact production HTTPS endpoints are accepted. The new providers initially support `https://api.binance.com` and `https://api.kucoin.com`; these are the global services. Binance.US, other Binance entities, KuCoin regional services, arbitrary URLs and futures endpoints are not interchangeable and are not silently selected. Existing documented Bybit regions remain available. Account eligibility and the service's regional requirements still apply.

@@ -55,6 +55,15 @@ type ExchangeConnection struct {
 func exchangeUnresolved(state string) bool {
 	return state == "SUBMITTING" || state == "PENDING" || state == "UNKNOWN"
 }
+
+// Every released POST signature is committed as SUBMITTING first. An intact
+// AUTHORIZED request whose consent has expired has therefore never released a
+// signature. Preserve submitted/uncertain records and inconsistent evidence.
+func expiredUnsignedExchangeAuthorization(operation vault.ExchangeOperation, now int64) bool {
+	return operation.State == "AUTHORIZED" && operation.CreatedAt > 0 && operation.ExpiresAt > operation.CreatedAt &&
+		operation.ExpiresAt-operation.CreatedAt <= 600 && operation.ExpiresAt <= now && operation.ExternalID == "" &&
+		operation.RejectionCode == 0 && operation.Digest != "" && operation.Digest == vault.ExchangeDigest(operation)
+}
 func (e *Engine) exchangeData() (*vault.ExchangeData, error) {
 	if !e.canAuthorize() {
 		return nil, ErrDenied
@@ -176,12 +185,22 @@ func (e *Engine) SelectExchange(provider string) error {
 	if x.Selected() == service.ID {
 		return nil
 	}
-	for _, operation := range x.Operations {
-		if exchangeUnresolved(operation.State) || operation.State == "AUTHORIZED" {
+	now := time.Now().Unix()
+	var expired []int
+	for index, operation := range x.Operations {
+		if exchangeUnresolved(operation.State) || operation.State == "AUTHORIZED" && !expiredUnsignedExchangeAuthorization(operation, now) {
 			return ipc.NewRequestError("EXCHANGE_SELECTION_PENDING")
+		}
+		if operation.State == "AUTHORIZED" {
+			expired = append(expired, index)
 		}
 	}
 	previous := x.SelectedProvider
+	// Preflight every operation before changing any record, then commit only
+	// the expired unsigned markers and the selected provider together.
+	for _, index := range expired {
+		x.Operations[index].State = "CANCELLED"
+	}
 	x.SelectedProvider = service.ID
 	if err = e.persist(); err != nil {
 		x.SelectedProvider = previous
