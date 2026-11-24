@@ -2929,8 +2929,9 @@ class WailsExchangeStepNavigation(unittest.TestCase):
 class WailsAccountLayout(unittest.TestCase):
     def setUp(self):
         tree=ast.parse((ROOT/'scripts/wails-wallet-test.py').read_text())
-        names=('account_overview_visible','address_phrase_bounds','action_row_targets','account_header_observation','table_refresh_target','wallet_child_tab_observation','public_tab_bands','utility_icon_targets','palette','public_icon_rectangles','public_label_boxes','account_add_target','public_tab_point','click_public_tab','click','tab_menu_targets','recipient_input_geometry','native_tab_menu_shortcut','observe_invalid_recipient_geometry')
-        self.scope={'appearance':{'theme':'light'},'re':re}
+        names=('account_overview_visible','address_phrase_bounds','action_row_targets','account_header_observation','table_refresh_target','wallet_child_tab_observation','public_tab_bands','utility_icon_targets','palette','public_icon_rectangles','public_label_boxes','account_add_target','public_tab_point','public_tab_crop_bounds','public_tab_ocr_rows','public_tab_static_rows','verify_public_tab_frame','click_public_tab','click','tab_menu_targets','recipient_input_geometry','native_tab_menu_shortcut','observe_invalid_recipient_geometry')
+        self.scope={'appearance':{'theme':'light'},'re':re,'io':io,'Image':Image,'ImageOps':ImageOps,
+                    'subprocess':SimpleNamespace(check_output=mock.Mock(return_value=b'header\n'),DEVNULL=subprocess.DEVNULL)}
         exec(compile(ast.Module(body=[n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name in names],type_ignores=[]),'account-layout-observations','exec'),self.scope)
         self.bounds=(80,32,1440,1036)
     def row(self,text,x,y,width=70):
@@ -3027,7 +3028,9 @@ class WailsAccountLayout(unittest.TestCase):
                                 geometry=mock.Mock(return_value=self.bounds),focus=mock.Mock(),click=mock.Mock(),park_pointer=mock.Mock())
         picture=self.picture([])
         capture=mock.Mock(side_effect=lambda **kwargs:(rows,picture,self.bounds) if kwargs.get('with_geometry') else rows)
+        temporary=tempfile.TemporaryDirectory(prefix='wallet-public-tab-diagnostic-');self.addCleanup(temporary.cleanup)
         self.scope.update(desktop=desktop,public_rows=capture,time=SimpleNamespace(monotonic=lambda:42,sleep=mock.Mock()),
+                          report={},REPORTS=pathlib.Path(temporary.name),args=SimpleNamespace(report_name='wails-test'),
                           PrivateWindowVisible=type('PrivateWindowVisible',(RuntimeError,),{}))
         return desktop,capture
     def account_words(self,yy,number='0',xx=150):
@@ -3065,6 +3068,69 @@ class WailsAccountLayout(unittest.TestCase):
             with self.subTest(changed=changed),self.assertRaisesRegex(RuntimeError,'Unexpected dialog|moved before input'):
                 self.scope['click']('Account 0',top=True)
             desktop.click.assert_not_called()
+            self.scope['subprocess'].check_output.assert_not_called()
+            self.assertEqual(list(self.scope['REPORTS'].iterdir()),[])
+    def tab_crop_tsv(self,number='0'):
+        # The group crop starts at (92,170); fourfold OCR includes a 12px border.
+        words=(('Account',244,72,300,72), (number,576,72,48,72))
+        return ('header\n'+''.join('\t'.join(['5','1','1','1','1',str(index),str(x),str(y),str(w),str(h),'99',word])+'\n'
+                                  for index,(word,x,y,w,h) in enumerate(words,1))).encode()
+    def test_same_public_frame_row_ocr_restores_exact_global_coordinates_and_owning_row(self):
+        self.scope['subprocess'].check_output.return_value=self.tab_crop_tsv()
+        picture=self.picture([])
+        rows=self.scope['public_tab_ocr_rows'](picture,self.bounds,'group')
+        self.assertEqual(self.scope['public_tab_point']('Account 0','group',rows,self.bounds),(197,194))
+        self.assertIsNone(self.scope['public_tab_point']('Account 0','root',rows,self.bounds))
+        call=self.scope['subprocess'].check_output.call_args
+        self.assertEqual(call.args[0],['tesseract','stdin','stdout','--psm','6','tsv'])
+        self.assertEqual(call.kwargs['timeout'],20)
+        with Image.open(io.BytesIO(call.kwargs['input'])) as image:self.assertEqual(image.size,(5688,204))
+    def test_crop_retry_requires_exact_spelling_and_never_aliases_letter_o_to_index_zero(self):
+        for number in ('0','O'):
+            desktop,_=self.tab_click_fixture(self.account_words(450))
+            self.scope['subprocess'].check_output.return_value=self.tab_crop_tsv(number)
+            if number=='0':
+                self.scope['click']('Account 0',top=True)
+                desktop.click.assert_called_once_with(197,194,button=1)
+                self.assertTrue(self.scope['report']['tabNavigationOCR'][0]['matched'])
+            else:
+                with self.assertRaisesRegex(RuntimeError,'native tab not found'):self.scope['click']('Account 0',top=True)
+                desktop.click.assert_not_called()
+                with Image.open(self.scope['REPORTS']/'wails-test-public-navigation.png') as image:self.assertEqual(image.size,(1440,187))
+    def test_modal_or_stale_window_after_crop_retry_prevents_input_and_failure_artifact(self):
+        for changed in ('private','geometry'):
+            desktop,_=self.tab_click_fixture(self.account_words(450))
+            self.scope['subprocess'].check_output.return_value=self.tab_crop_tsv()
+            if changed=='private':desktop.secret_window.side_effect=[False,True]
+            else:desktop.geometry.side_effect=[self.bounds,(81,32,1440,1036)]
+            with self.subTest(changed=changed),self.assertRaisesRegex(RuntimeError,'Unexpected dialog|moved before input'):
+                self.scope['click']('Account 0',top=True)
+            desktop.click.assert_not_called()
+            self.assertEqual(list(self.scope['REPORTS'].iterdir()),[])
+    def test_private_modal_before_failure_diagnostics_never_saves_navigation_pixels(self):
+        desktop,_=self.tab_click_fixture(self.account_words(450))
+        desktop.secret_window.side_effect=[False]*12+[True]
+        with self.assertRaisesRegex(RuntimeError,'Unexpected dialog'):
+            self.scope['click']('Account 0',top=True)
+        desktop.click.assert_not_called()
+        self.assertEqual(list(self.scope['REPORTS'].iterdir()),[])
+    def test_private_modal_or_moved_window_before_publication_discards_temporary_navigation_image(self):
+        for changed in ('private','geometry'):
+            desktop,_=self.tab_click_fixture(self.account_words(450))
+            if changed=='private':desktop.secret_window.side_effect=[False]*13+[True]
+            else:desktop.geometry.side_effect=[self.bounds]*13+[(81,32,1440,1036)]
+            with self.subTest(changed=changed),self.assertRaisesRegex(RuntimeError,'Unexpected dialog|moved before input'):
+                self.scope['click']('Account 0',top=True)
+            desktop.click.assert_not_called()
+            self.assertEqual(list(self.scope['REPORTS'].iterdir()),[])
+    def test_crop_rejects_unowned_image_and_diagnostics_retain_only_static_navigation_words(self):
+        for geometry in ((-1,32,1440,1036),(80,32,1600,1036),(80,32,1440,1200)):
+            with self.subTest(geometry=geometry),self.assertRaisesRegex(RuntimeError,'owned public capture'):
+                self.scope['public_tab_ocr_rows'](self.picture([]),geometry,'group')
+        self.scope['subprocess'].check_output.assert_not_called()
+        rows=self.account_words(185)+[self.row('PRIVATE-CANARY',300,185,120)]+self.account_words(450)
+        kept=self.scope['public_tab_static_rows'](rows,self.bounds)
+        self.assertEqual([item['word'] for item in kept],['Account','0'])
     def menu_fixture(self,duplicate=False):
         rows=[self.row('Rename',230,217,70),self.row('Delete',230,260,60)]
         if duplicate:rows += [self.row('Rename',330,217,70),self.row('Delete',330,260,60)]

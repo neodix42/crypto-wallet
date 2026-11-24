@@ -62,6 +62,7 @@ jobs:
             reports/wails-*-near-public-contract.png
             reports/wails-*-evm-public-contract.png
             reports/wails-*-main-row-public-controls.png
+            reports/wails-*-public-navigation.png
             reports/portable-*.json
             reports/go-only-build.json
             dist/portable-build-verification.json
