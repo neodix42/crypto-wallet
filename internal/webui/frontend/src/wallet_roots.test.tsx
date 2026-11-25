@@ -52,6 +52,57 @@ describe('wallet roots and deterministic account tabs', () => {
     expect(host.textContent).not.toContain('Imported account');
   });
 
+  it.each([
+    ['Main wallet', 'group/1', 'wallet/main-near-1', 'NEAR'],
+    ['Imported 1', 'group/2147483668', 'wallet/imported-btc-1', 'Bitcoin'],
+  ])('hides wallet child tabs on Exchange and restores %s navigation', async (rootTitle, groupID, walletID, walletTitle) => {
+    const state = layout(), emit = vi.fn();
+    state.Active = walletID; state.AccountGroupID = groupID;
+    const rootID = state.Pages!.find(page => page.ID === groupID)!.ParentID!;
+    await render(state, emit);
+    expect(host.querySelector('.root-tabs [aria-selected="true"]')!.textContent).toBe(rootTitle);
+    expect(host.querySelector('.account-tabs [aria-selected="true"]')!.textContent).toBe('Account 1');
+    expect(titles('.wallet-subtabs')).toEqual([walletTitle]);
+
+    await click(host.querySelector('.utility-navigation [aria-label="Exchange"]'));
+    expect(emit.mock.calls.at(-1)).toEqual(['tab', 'exchange']);
+    state.Active = 'exchange'; await render(state, emit);
+    expect(titles('.root-tabs')).toEqual(['Main wallet', 'Imported 1', 'Exchange']);
+    expect(host.querySelector('.root-tabs [aria-selected="true"]')!.textContent).toBe('Exchange');
+    expect(host.querySelector('.account-tabs')).toBeNull();
+    expect(host.querySelector('.wallet-subtabs')).toBeNull();
+    expect(host.querySelector('main')!.getAttribute('aria-label')).toBe('Exchange');
+
+    await click([...host.querySelectorAll('.root-tabs [role="tab"]')].find(tab => tab.textContent === rootTitle)!);
+    expect(emit.mock.calls.at(-1)).toEqual(['tab', rootID]);
+    state.Active = rootID; await render(state, emit);
+    expect(titles('.account-tabs')).toEqual(['Account 0', 'Account 1']);
+    expect(host.querySelector('.account-tabs [aria-selected="true"]')).toBeNull();
+    expect(host.querySelector('.wallet-subtabs')).toBeNull();
+    await click([...host.querySelectorAll('.account-tabs [role="tab"]')].find(tab => tab.textContent === 'Account 1')!);
+    expect(emit.mock.calls.at(-1)).toEqual(['tab', groupID]);
+    state.Active = groupID; await render(state, emit);
+    expect(host.querySelector('.account-tabs [aria-selected="true"]')!.textContent).toBe('Account 1');
+    expect(titles('.wallet-subtabs')).toEqual([walletTitle]);
+    await click(host.querySelector('.wallet-subtabs [role="tab"]'));
+    expect(emit.mock.calls.at(-1)).toEqual(['tab', walletID]);
+    state.Active = walletID; await render(state, emit);
+    expect(host.querySelector('.wallet-subtabs [aria-selected="true"]')!.textContent).toBe(walletTitle);
+
+    await click(host.querySelector('.exchange-tab [role="tab"]'));
+    expect(emit.mock.calls.at(-1)).toEqual(['tab', 'exchange']);
+    state.Active = 'exchange'; await render(state, emit);
+    expect(host.querySelector('.account-tabs')).toBeNull();
+    expect(host.querySelector('.wallet-subtabs')).toBeNull();
+    await click(host.querySelector('[aria-label="Close Exchange"]'));
+    expect(emit.mock.calls.at(-1)).toEqual(['tab', groupID]);
+    expect(host.querySelector('.exchange-tab')).toBeNull();
+    state.Active = groupID; await render(state, emit);
+    expect(host.querySelector('.root-tabs [aria-selected="true"]')!.textContent).toBe(rootTitle);
+    expect(host.querySelector('.account-tabs [aria-selected="true"]')!.textContent).toBe('Account 1');
+    expect(titles('.wallet-subtabs')).toEqual([walletTitle]);
+  });
+
   it('offers Import only in the top-right actions on account and utility pages', async () => {
     const state = layout(), emit = vi.fn();
     for (const Active of ['group/0', 'root/2147483648', 'settings']) {

@@ -2796,6 +2796,7 @@ def account_layout_campaign(secret,installation,home):
     passed("Confirmed Delete archives the exact child/parent, Show hidden restores its identity, and account creation skips the archived index")
     stage("Validate disconnected Exchange amounts and slippage without authentication or API effects")
     exchange_input_campaign()
+    click("Main wallet",top=True)
     click("Account 0",top=True);scroll_public(4,35)
     click("Base");wait(lambda:wallet_page_visible());scroll_public(4,35)
     rows=public_rows();report["walletActionRows"]["Base"]=action_row_targets(rows,("Send","Receive","Track new token","Refresh token discovery","Hide wallet"))

@@ -79,7 +79,15 @@ func exchangeConnectionSummary(raw json.RawMessage) string {
 		if !ok {
 			return "Exchange connection is unavailable."
 		}
-		return provider.Name + " is disconnected. " + status.Message
+		disconnected := provider.Name + " is disconnected."
+		message := strings.TrimSpace(status.Message)
+		if message == "" {
+			return disconnected
+		}
+		if strings.HasPrefix(message, disconnected) {
+			return message
+		}
+		return disconnected + " " + message
 	}
 	return "Connected to " + status.Endpoint + ". " + status.Message
 }

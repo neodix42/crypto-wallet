@@ -99,8 +99,14 @@ func TestNativeExchangeExactIOCApprovalDurableAuthorizationReplayAndRestart(t *t
 			if _, err = e.ExchangeAuth(request); err == nil {
 				t.Fatal("restart retried ambiguous native operation")
 			}
-			if e.SelectExchange("bybit") == nil {
-				t.Fatal("native unknown bypassed by provider selection")
+			if err = e.SelectExchange("bybit"); err != nil {
+				t.Fatal("native unknown blocked provider configuration", err)
+			}
+			if err = e.SelectExchange(provider); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = e.ExchangeAuth(request); err == nil {
+				t.Fatal("provider round-trip replayed ambiguous native operation")
 			}
 			if _, err = e.PrepareExchange(nativeExchangeSwap(account)); err == nil {
 				t.Fatal("ambiguous native operation replaced")

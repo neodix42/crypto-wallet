@@ -188,16 +188,15 @@ func (e *Engine) SelectExchange(provider string) error {
 	now := time.Now().Unix()
 	var expired []int
 	for index, operation := range x.Operations {
-		if exchangeUnresolved(operation.State) || operation.State == "AUTHORIZED" && !expiredUnsignedExchangeAuthorization(operation, now) {
-			return ipc.NewRequestError("EXCHANGE_SELECTION_PENDING")
-		}
-		if operation.State == "AUTHORIZED" {
+		if expiredUnsignedExchangeAuthorization(operation, now) {
 			expired = append(expired, index)
 		}
 	}
 	previous := x.SelectedProvider
-	// Preflight every operation before changing any record, then commit only
-	// the expired unsigned markers and the selected provider together.
+	// Selecting a configuration page does not resolve or replace a remote
+	// operation. Keep its original endpoint, credential identity and state so
+	// the user can return to that provider for reconciliation. Only provably
+	// expired unsigned approvals are cleaned up with this metadata change.
 	for _, index := range expired {
 		x.Operations[index].State = "CANCELLED"
 	}
@@ -206,6 +205,8 @@ func (e *Engine) SelectExchange(provider string) error {
 		x.SelectedProvider = previous
 		return err
 	}
+	// Navigation never carries an unused POST grant to another provider or
+	// revives it when the user returns to the original connection.
 	e.exchangeAuthorizations = nil
 	return nil
 }
@@ -217,7 +218,8 @@ func (e *Engine) ConnectExchangeProvider(provider, endpoint string) error {
 		return ErrDenied
 	}
 	for _, operation := range x.Operations {
-		if operation.State == "AUTHORIZED" {
+		operationProvider, known := exchange.ProviderForEndpoint(operation.Endpoint)
+		if known && operationProvider.ID == service.ID && operation.State == "AUTHORIZED" {
 			return ErrDenied
 		}
 	}
@@ -267,7 +269,8 @@ func (e *Engine) ConnectExchangeProvider(provider, endpoint string) error {
 		}
 	}()
 	for _, o := range x.Operations {
-		if exchangeUnresolved(o.State) && o.CredentialID != vault.ExchangeCredentialID(c) {
+		operationProvider, known := exchange.ProviderForEndpoint(o.Endpoint)
+		if known && operationProvider.ID == service.ID && exchangeUnresolved(o.State) && o.CredentialID != vault.ExchangeCredentialID(c) {
 			return ErrDenied
 		}
 	}
@@ -288,6 +291,9 @@ func (e *Engine) ConnectExchangeProvider(provider, endpoint string) error {
 	if err = e.persist(); err != nil {
 		return err
 	}
+	// Connecting can also select a different provider directly. It must not
+	// carry an unused write approval across that configuration change.
+	e.exchangeAuthorizations = nil
 	keep = true
 	return nil
 }

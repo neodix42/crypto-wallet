@@ -144,8 +144,8 @@ func ageSelectionAuthorization(t *testing.T, e *Engine, id string) vault.Exchang
 	return *old
 }
 
-func TestExchangeSelectionPreflightsAllRecordsBeforeExpiringAnyAuthorization(t *testing.T) {
-	for _, state := range []string{"AUTHORIZED", "SUBMITTING", "PENDING", "UNKNOWN", "remote-id", "invalid-digest"} {
+func TestExchangeSelectionPreservesOtherRecordsWhileExpiringUnsignedAuthorizations(t *testing.T) {
+	for _, state := range []string{"AUTHORIZED", "SUBMITTING", "PENDING", "UNKNOWN", "remote-id"} {
 		for _, first := range []bool{true, false} {
 			t.Run(state+"/expired-first="+strconv.FormatBool(first), func(t *testing.T) {
 				e, ui, account := exchangeEngine(t)
@@ -155,43 +155,86 @@ func TestExchangeSelectionPreflightsAllRecordsBeforeExpiringAnyAuthorization(t *
 				}
 				operation = authorizeExchange(t, e, ui, operation)
 				expired := ageSelectionAuthorization(t, e, operation.ID)
-				blocking := expired
-				blocking.ID = strings.Repeat("c", 32)
-				blocking.Payload = strings.Replace(blocking.Payload, expired.ID, blocking.ID, 1)
-				blocking.State = state
+				other := expired
+				other.ID = strings.Repeat("c", 32)
+				other.Payload = strings.Replace(other.Payload, expired.ID, other.ID, 1)
+				other.State = state
 				if state == "AUTHORIZED" {
-					blocking.CreatedAt, blocking.ExpiresAt = time.Now().Unix(), time.Now().Add(time.Minute).Unix()
+					other.CreatedAt, other.ExpiresAt = time.Now().Unix(), time.Now().Add(time.Minute).Unix()
 				} else if state == "remote-id" {
-					blocking.State, blocking.ExternalID = "AUTHORIZED", "original-remote-identity"
-				} else if state == "invalid-digest" {
-					blocking.State = "AUTHORIZED"
+					other.State, other.ExternalID = "AUTHORIZED", "original-remote-identity"
 				}
-				blocking.Digest = vault.ExchangeDigest(blocking)
-				if state == "invalid-digest" {
-					blocking.Digest = strings.Repeat("0", 64)
-				}
-				e.data.Exchange.Operations = []vault.ExchangeOperation{expired, blocking}
+				other.Digest = vault.ExchangeDigest(other)
+				e.data.Exchange.Operations = []vault.ExchangeOperation{expired, other}
 				if !first {
-					e.data.Exchange.Operations[0], e.data.Exchange.Operations[1] = blocking, expired
+					e.data.Exchange.Operations[0], e.data.Exchange.Operations[1] = other, expired
 				}
-				if state != "invalid-digest" {
-					if err := e.persist(); err != nil {
-						t.Fatal(err)
+				if err := e.persist(); err != nil {
+					t.Fatal(err)
+				}
+				if state == "AUTHORIZED" {
+					e.exchangeAuthorizations[other.ID] = other.Digest
+				}
+				want := *e.data.Exchange
+				want.SelectedProvider = "binance"
+				want.Operations = append([]vault.ExchangeOperation(nil), want.Operations...)
+				for index := range want.Operations {
+					if want.Operations[index].ID == expired.ID {
+						want.Operations[index].State = "CANCELLED"
 					}
 				}
-				before, _ := json.Marshal(e.data.Exchange)
-				ciphertext, _ := e.Files.Read("vault.lwv")
-				grant, _ := json.Marshal(e.exchangeAuthorizations)
-				if ipc.PublicErrorCode(e.SelectExchange("binance")) != "EXCHANGE_SELECTION_PENDING" {
-					t.Fatal("live, uncertain or inconsistent original operation allowed switching")
+				expected, _ := json.Marshal(want)
+				if err := e.SelectExchange("binance"); err != nil {
+					t.Fatal("original operation prevented metadata navigation", err)
 				}
 				after, _ := json.Marshal(e.data.Exchange)
-				afterCiphertext, _ := e.Files.Read("vault.lwv")
-				afterGrant, _ := json.Marshal(e.exchangeAuthorizations)
-				if !bytes.Equal(before, after) || !bytes.Equal(ciphertext, afterCiphertext) || !bytes.Equal(grant, afterGrant) {
-					t.Fatal("refused selection modified expired records, credentials, ciphertext or live grants")
+				if !bytes.Equal(expected, after) || len(e.exchangeAuthorizations) != 0 {
+					t.Fatal("selection changed credentials or original records, or retained a POST grant")
+				}
+				// Unlock independently cancels unsigned requests. Submitted or
+				// uncertain records must retain their exact original state.
+				for index := range want.Operations {
+					if want.Operations[index].State == "AUTHORIZED" {
+						want.Operations[index].State = "CANCELLED"
+					}
+				}
+				expected, _ = json.Marshal(want)
+				e.Lock()
+				ui.inputs = append(ui.inputs, input(syntheticPassword))
+				if err := e.Unlock(); err != nil {
+					t.Fatal(err)
+				}
+				durable, _ := json.Marshal(e.data.Exchange)
+				if !bytes.Equal(expected, durable) {
+					t.Fatal("selection or exact original records were not durable")
 				}
 			})
+		}
+	}
+}
+
+func TestExchangeSelectionMalformedDigestFailsClosedWithoutReplacingCiphertext(t *testing.T) {
+	e, ui, account := exchangeEngine(t)
+	operation, err := e.PrepareExchange(exchangeSwap(account))
+	if err != nil {
+		t.Fatal(err)
+	}
+	operation = authorizeExchange(t, e, ui, operation)
+	before := map[string][]byte{}
+	for _, name := range []string{"vault.lwv", "vault.previous.lwv"} {
+		before[name], err = e.Files.Read(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.data.Exchange.Operations[0].Digest = strings.Repeat("0", 64)
+	if err := e.SelectExchange("binance"); err == nil || e.data != nil || !e.persistFailed || len(e.exchangeAuthorizations) != 0 {
+		t.Fatal("malformed original approval survived a failed selection commit")
+	}
+	for name, ciphertext := range before {
+		after, err := e.Files.Read(name)
+		if err != nil || !bytes.Equal(ciphertext, after) {
+			t.Fatal("malformed selection corrupted a valid encrypted generation", name)
 		}
 	}
 }

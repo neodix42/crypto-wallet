@@ -1,15 +1,16 @@
 # Exchange providers
 
-The Exchange selector chooses Bybit, Binance or KuCoin. Settings → Exchange stores each service's credentials separately inside the existing encrypted wallet vault. Selecting a service changes the active connection; it does not transfer or exchange assets. Existing Bybit credentials and operation identities remain compatible. A pending or ambiguous funds operation prevents switching providers until its original result is reconciled.
+The Exchange selector chooses Bybit, Binance or KuCoin. Settings → Exchange stores each service's credentials separately inside the existing encrypted wallet vault. Selecting a service changes the active connection; it does not transfer or exchange assets. Existing Bybit credentials and operation identities remain compatible. Pending or ambiguous funds operations remain recorded under their original provider and do not block selecting or configuring another provider.
 
-Selecting a disconnected service does not require API credentials. Settings shows that service's reviewed official endpoint, even when its saved credentials cannot be verified. A selection refusal identifies its state: `EXCHANGE_MAINNET_REQUIRED` requires the mainnet profile, `EXCHANGE_RECOVERY_REQUIRED` requires recording and confirming the wallet phrase, and `EXCHANGE_SELECTION_PENDING` requires checking and resolving the current service's original authorized, pending or uncertain operation. The existing API connection remains available for reconciliation; switching services cannot clear those records.
+Selecting a disconnected service does not require API credentials. Settings shows that service's reviewed official endpoint, even when its saved credentials cannot be verified. `EXCHANGE_MAINNET_REQUIRED` requires the mainnet profile, and `EXCHANGE_RECOVERY_REQUIRED` requires recording and confirming the wallet phrase. Switching services preserves every original submitted, pending or uncertain record. Disconnect removes only the selected service's credentials and cancels its unsigned approvals; it leaves uncertain history intact. To reconcile that history after disconnecting, return to the original service and reconnect its exact original endpoint and credentials. Another service's history cannot block setting up its own API connection; replacing credentials for an unresolved operation on the same service remains guarded.
 
 Opening Exchange settings or selecting a provider reads local configuration, so a rejected Bybit key cannot block configuring Binance or KuCoin. Configured credentials remain unverified until **Refresh connection** or an explicit connection check succeeds. The coordinator's `exchangeSettings` request and selection acknowledgement expose only that local metadata and keep `connected` false. `exchangeStatus` still verifies the selected service remotely; connection, payment and trading checks keep their existing credential and authorization requirements.
 
 Expired, unsubmitted approvals are cancelled when switching providers, in the
 same encrypted commit as the selection. They no longer block switching until
 restart. Live approvals and submitted, pending or uncertain operations retain
-their original safeguards and records.
+their original safeguards and records. Switching providers revokes unused write
+authorizations; returning to a provider never revives them.
 
 Connection uses the already unlocked, recovery-confirmed session and masked wallet input. Binance and Bybit require the API key and its matching secret. KuCoin additionally requires the API passphrase chosen when creating the key and its API key version, **2 or 3**, as shown by KuCoin. The API passphrase is distinct from the wallet storage password and BIP39 passphrase. Connecting does not ask for the app password again; funds operations and disconnect retain their separate password checks.
 

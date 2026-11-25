@@ -9,7 +9,6 @@ import (
 
 	"localwallet/internal/chains/evm"
 	"localwallet/internal/exchange/bybit"
-	"localwallet/internal/ipc"
 	"localwallet/internal/model"
 	"localwallet/internal/vault"
 )
@@ -90,20 +89,13 @@ func TestExchangeProvidersKeepIndependentEncryptedCredentialsAndRestoreSelection
 	}
 }
 
-func TestExchangeProviderSelectionCannotBypassUnresolvedOriginalOperation(t *testing.T) {
+func TestExchangeProviderSelectionPreservesUnresolvedOriginalOperationAndRejectsReplay(t *testing.T) {
 	e, u, account := exchangeEngine(t)
 	operation, err := e.PrepareExchange(exchangeSwap(account))
 	if err != nil {
 		t.Fatal(err)
 	}
 	operation = authorizeExchange(t, e, u, operation)
-	beforeSelection, _ := e.Files.Read("vault.lwv")
-	if ipc.PublicErrorCode(e.SelectExchange("binance")) != "EXCHANGE_SELECTION_PENDING" {
-		t.Fatal("authorized operation allowed provider switch")
-	}
-	if after, _ := e.Files.Read("vault.lwv"); !bytes.Equal(beforeSelection, after) || e.data.Exchange.Selected() != "bybit" {
-		t.Fatal("refused selection changed the original encrypted connection")
-	}
 	if e.ConnectExchangeProvider("bybit", "https://api.bybit.com") == nil {
 		t.Fatal("credential reconnect bypassed outstanding authorization")
 	}
@@ -116,12 +108,23 @@ func TestExchangeProviderSelectionCannotBypassUnresolvedOriginalOperation(t *tes
 				t.Fatal(err)
 			}
 		}
-		beforeSelection, _ = e.Files.Read("vault.lwv")
-		if ipc.PublicErrorCode(e.SelectExchange("kucoin")) != "EXCHANGE_SELECTION_PENDING" {
-			t.Fatal("unresolved original identity bypassed by changing service")
+		original, err := e.ExchangeOperation(operation.ID)
+		if err != nil {
+			t.Fatal(err)
 		}
-		if after, _ := e.Files.Read("vault.lwv"); !bytes.Equal(beforeSelection, after) || e.data.Exchange.Selected() != "bybit" {
-			t.Fatal("refused selection changed a pending original operation or connection")
+		credentials, _ := json.Marshal(e.data.Exchange.Credentials)
+		for _, provider := range []string{"kucoin", "binance", "bybit"} {
+			if err := e.SelectExchange(provider); err != nil {
+				t.Fatal("original unresolved operation blocked configuration navigation", err)
+			}
+			stored, err := e.ExchangeOperation(operation.ID)
+			afterCredentials, _ := json.Marshal(e.data.Exchange.Credentials)
+			if err != nil || stored != original || !bytes.Equal(credentials, afterCredentials) || len(e.data.Exchange.Operations) != 1 {
+				t.Fatal("provider navigation changed the original operation or credentials")
+			}
+			if auth, err := e.ExchangeAuth(exchangeRequest(operation)); err == nil || auth.Signature != "" {
+				t.Fatal("provider navigation allowed original write replay")
+			}
 		}
 	}
 	if err = e.UpdateExchange(operation.ID, "CONFIRMED", "original_remote_id"); err != nil {
