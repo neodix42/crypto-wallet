@@ -2505,6 +2505,7 @@ def exchange_tab_campaign():
         raise RuntimeError("Exchange tab was not beside the wallet names")
     click("Exchange",top=True)
     wait(lambda:public_tab_point("Exchange","root"))
+    click("Main wallet",top=True)
     click("Account 0",top=True);wait(account_overview_visible)
     point=wait(lambda:public_tab_point("Exchange","root"))
     desktop.click(*point);desktop.park_pointer()
@@ -3358,6 +3359,7 @@ def appearance_campaign(installation, home, secret):
     observe_appearance("Restored Light/18 through actual settings")
     exchange_tab_campaign()
     exchange_wizard_draft_campaign()
+    click("Main wallet",top=True)
     click("Account 0",top=True)
 
 def ethereum_tokens(expected_address=None):
