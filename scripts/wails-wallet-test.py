@@ -798,7 +798,7 @@ def account_overview_headers(rows):
     matches=[]
     for network in address_phrase_bounds("Network",rows):
         for native in address_phrase_bounds("Native balance",rows):
-            for usd in address_phrase_bounds("USD balance",rows):
+            for usd in address_phrase_bounds("In USD",rows):
                 for receive in address_phrase_bounds("Receive address",rows):
                     boxes=(network,native,usd,receive)
                     if (all(left[2]<right[0] for left,right in zip(boxes,boxes[1:]))
@@ -846,6 +846,10 @@ def public_icon_rectangles(picture,region,disabled=False):
                 for l in ls:
                     for r in rs:
                         if not 26<=r-l<=64 or abs(l+r-2*cx)>2:continue
+                        # Adjacent address fields/buttons can supply unrelated
+                        # vertical borders around this center. Both horizontal
+                        # edges must span this candidate's own rounded corners.
+                        if not all(outlined(xx,py) for xx in (l+8,cx,r-8) for py in (yy,lower)):continue
                         samples=((l+6,yy+6),(r-6,yy+6),(l+6,lower-6),(r-6,lower-6))
                         if any(all(near(xx,py,color) for xx,py in samples) for color in fills):
                             found.add((l,yy,r,lower))
@@ -888,7 +892,19 @@ def address_icon_target(rows,picture,geometry,action="copy"):
         controls={((rect[0]+rect[2])//2,(rect[1]+rect[3])//2):rect for rect in enabled+disabled}
         aligned=[rect for rect in controls.values() if rect[0]>label[2] and abs((rect[1]+rect[3])//2-cy)<=12]
         if len(aligned)==2:
-            pair=address_action_pair(aligned)
+            try:pair=address_action_pair(aligned)
+            except RuntimeError:
+                if "report" in globals():
+                    failure={"window":list(geometry),"label":list(label),"aligned":[list(rect) for rect in aligned],"enabled":[list(rect) for rect in enabled],"disabled":[list(rect) for rect in disabled],"action":action}
+                    report["addressIconPairFailure"]=failure
+                    if "REPORTS" in globals() and "args" in globals():
+                        # This helper is used only on atomic-guarded public
+                        # wallet captures, never private prompt images.
+                        bounds=(x,max(y,label[1]-40),x+w,min(y+h,label[3]+60))
+                        path=REPORTS/(args.report_name+"-public-address-row-failure.png")
+                        picture.crop(bounds).save(path)
+                        failure.update(artifact=path.name,sha256=hashlib.sha256(path.read_bytes()).hexdigest(),publicCrop=list(bounds))
+                raise
             chosen=pair[0 if action=="copy" else 1]
             if chosen in enabled and chosen not in disabled:matches.append(chosen)
     if len(matches)!=1:
@@ -1574,6 +1590,7 @@ def clipboard_campaign(expected_address,secret):
     selected_address_copy("overview",expected_address)
     click("Ethereum")
     wait(lambda:wallet_page_visible())
+    stage("Copy actual Ethereum wallet-header address from its measured Copy/QR pair")
     if request_receive_copy()!=expected_address:
         raise RuntimeError("Wallet copy button changed its independently known address")
     selected_address_copy("wallet",expected_address)
@@ -1835,6 +1852,18 @@ def verify_window_icon():
     finally:
         desktop.ungrab_server()
 
+def longest_network_label_bounds(rows,left,right,row_top):
+    # The full reviewed adapter name must actually fit in the Network column;
+    # a visible HyperCore prefix cannot certify an ellipsized/hidden suffix.
+    matches=address_phrase_bounds("HyperCore Mainnet spot",rows)
+    for prefix in address_phrase_bounds("HyperCore Mainnet",rows):
+        for row in rows:
+            if row[11].lower()!="spot":continue
+            xx,yy,ww,hh=(int(row[index]) for index in (6,7,8,9))
+            if ww>0 and 8<=hh<=36 and 0<=xx-prefix[2]<=max(40,(prefix[3]-prefix[1])*3) and abs(yy+hh//2-(prefix[1]+prefix[3])//2)<=6:
+                matches.append((prefix[0],min(prefix[1],yy),xx+ww,max(prefix[3],yy+hh)))
+    return [box for box in matches if left<=box[0]<box[2]<=right and abs(box[1]-row_top)<=6 and box[3]-box[1]<=36]
+
 def overview_layout():
     stage("Verify complete default 18px overview without vertical scrolling")
     expected={"ethereum","near","hyperevm","hypercore","aptos","base","arbitrum","ton","bitcoin"}
@@ -1847,11 +1876,20 @@ def overview_layout():
         if len(headers)!=1:
             if len(samples)<64:samples.append({"window":list(bounds),"headerCount":len(headers),"complete":False})
             return None
+        columns=account_overview_headers(rows)
+        if len(columns)!=1:
+            if len(samples)<64:samples.append({"window":list(bounds),"headerCount":1,"columnHeaderCount":len(columns),"complete":False})
+            return None
+        # The native balance includes its currency ticker (for example NEAR).
+        # Bind complete network labels to their measured column, so a ticker
+        # can neither add a tenth row nor replace a missing actual wallet.
+        left,right=columns[0][0][0]-8,columns[0][1][0]-8
         top=int(headers[0][7])+int(headers[0][9])
-        candidates=[r for r in rows if r[11].lower() in expected and x+20<int(r[6])<x+400 and top<int(r[7])<y+h-45]
+        candidates=[r for r in rows if r[11].lower() in expected and left<=int(r[6])<int(r[6])+int(r[8])<=right and top<int(r[7])<y+h-45]
         found={r[11].lower():int(r[7]) for r in candidates}
-        complete=set(found)==expected and len(candidates)==len(expected)
-        if len(samples)<64:samples.append({"window":list(bounds),"headerCount":1,"rows":dict(found),"rowCount":len(candidates),"complete":complete})
+        longest=longest_network_label_bounds(rows,left,right,found["hypercore"]) if "hypercore" in found else []
+        complete=set(found)==expected and len(candidates)==len(expected) and len(longest)==1
+        if len(samples)<64:samples.append({"window":list(bounds),"headerCount":1,"networkColumn":[left,right],"longestNetworkLabel":[list(box) for box in longest],"candidates":[{"network":r[11].lower(),"box":[int(r[index]) for index in (6,7,8,9)]} for r in candidates],"rows":dict(found),"rowCount":len(candidates),"complete":complete})
         return (found,bounds) if complete else None
     previous=None
     stable=0

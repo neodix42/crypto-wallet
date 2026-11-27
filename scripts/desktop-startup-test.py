@@ -34,7 +34,7 @@ if not CURRENT_UI:
 
 
 def wallet_header_fixture(y=500,x=160):
-    cells=(('Network',0,80),('Native',100,50),('balance',155,55),('USD',220,35),('balance',260,55),('Receive',340,75),('address',425,80))
+    cells=(('Network',0,80),('Native',100,50),('balance',155,55),('In',220,20),('USD',250,35),('Receive',340,75),('address',425,80))
     return [['5','1','1','1','1','1',str(x+offset),str(y),str(width),'18','99',text] for text,offset,width in cells]
 
 class StartupDiagnostics(unittest.TestCase):
@@ -1396,7 +1396,7 @@ class WailsNearNavigation(unittest.TestCase):
                 for i,word in enumerate(words.split())]
 
     def overview(self):
-        return self.row('Network Native balance USD balance Receive address',590,3)+self.row('NEAR',650,2)
+        return self.row('Network Native balance In USD Receive address',590,3)+self.row('NEAR',650,2)
 
     def wallet(self,network='NEAR'):
         return (self.row(network+' mainnet · '+network,280,1)+self.row('Receive address',400,2)
@@ -2999,6 +2999,12 @@ class WailsIconControls(unittest.TestCase):
                 with self.subTest(theme=theme,rect=rect):
                     actual=self.scope['public_icon_rectangles'](self.picture([rect]),(800,250,1200,680))
                     self.assertEqual(actual,[rect])
+    def test_neighboring_address_field_cannot_widen_copy_into_the_qr_button(self):
+        rows=[self.word('Receive',159,385,75),self.word('address',244,385,65)]
+        field=(140,365,1354,421);copy=(1365,379,1406,420);qr=(1417,379,1458,420)
+        picture=self.picture([field,copy,qr])
+        self.assertEqual(self.scope['address_icon_target'](rows,picture,self.geometry),((1385,399),copy))
+        self.assertEqual(self.scope['address_icon_target'](rows,picture,self.geometry,'qr'),((1437,399),qr))
     def test_fill_only_and_clipped_or_overwide_controls_cannot_supply_a_target(self):
         colors=self.scope['palette']()
         picture=self.picture([(1010,280,1151,321)])
@@ -3247,7 +3253,7 @@ class WailsExchangeStepNavigation(unittest.TestCase):
 class WailsAccountLayout(unittest.TestCase):
     def setUp(self):
         tree=ast.parse((ROOT/'scripts/wails-wallet-test.py').read_text())
-        names=('account_overview_headers','account_overview_visible','address_phrase_bounds','action_row_targets','account_header_observation','table_refresh_target','wallet_child_tab_observation','public_tab_bands','utility_icon_targets','palette','public_icon_rectangles','public_label_boxes','account_add_target','public_tab_point','public_tab_crop_bounds','public_tab_ocr_rows','public_tab_static_rows','verify_public_tab_frame','click_public_tab','show_account_zero_overview','click','overview_layout','wait','tab_menu_targets','recipient_input_geometry','native_tab_menu_shortcut','observe_invalid_recipient_geometry')
+        names=('account_overview_headers','account_overview_visible','address_phrase_bounds','longest_network_label_bounds','action_row_targets','account_header_observation','table_refresh_target','wallet_child_tab_observation','public_tab_bands','utility_icon_targets','palette','public_icon_rectangles','public_label_boxes','account_add_target','public_tab_point','public_tab_crop_bounds','public_tab_ocr_rows','public_tab_static_rows','verify_public_tab_frame','click_public_tab','show_account_zero_overview','click','overview_layout','wait','tab_menu_targets','recipient_input_geometry','native_tab_menu_shortcut','observe_invalid_recipient_geometry')
         self.scope={'appearance':{'theme':'light','fontSize':18},'re':re,'io':io,'Image':Image,'ImageOps':ImageOps,
                     'subprocess':SimpleNamespace(check_output=mock.Mock(return_value=b'header\n'),DEVNULL=subprocess.DEVNULL)}
         exec(compile(ast.Module(body=[n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name in names],type_ignores=[]),'account-layout-observations','exec'),self.scope)
@@ -3266,12 +3272,20 @@ class WailsAccountLayout(unittest.TestCase):
         for rows in (headers+headers,headers[1:],[self.row('Account',150,300),self.row('group',230,300)],
                      [self.row(r[11],int(r[6]),int(r[7])+(40 if r[11]=='Receive' else 0),int(r[8])) for r in headers]):
             with self.subTest(rows=rows):self.assertFalse(self.scope['account_overview_visible'](rows))
+    def test_overview_requires_the_exact_in_usd_heading(self):
+        rows=self.headers();self.assertTrue(self.scope['account_overview_visible'](rows))
+        next(row for row in rows if row[11]=='In')[11]='USD'
+        next(row for row in reversed(rows) if row[11]=='USD')[11]='balance'
+        self.assertFalse(self.scope['account_overview_visible'](rows))
     def overview_frame(self,top=350,geometry=None,kind=None):
         names=['Ethereum','Base','HyperEVM','HyperCore','NEAR','Aptos','Arbitrum','TON','Bitcoin']
         if kind=='missing':names=names[:-1]
         if kind=='changed':names[-1]='Decred'
-        rows=[self.row('Network',150,300,90)]+[self.row(name,150,top+index*60,100) for index,name in enumerate(names)]
-        if kind=='duplicate':rows.append(self.row('Ethereum',150,top+12,100))
+        headers=wallet_header_fixture(300,150)
+        for header in headers[1:]:header[6]=str(int(header[6])+200)
+        rows=headers+[self.row(name,150,top+index*60,90) for index,name in enumerate(names)]
+        rows += [self.row('Mainnet',250,top+3*60,75),self.row('spot',335,top+3*60,40)]
+        if kind=='duplicate':rows.append(self.row('Ethereum',150,top+12,90))
         if kind=='duplicate-header':rows.append(self.row('Network',300,300,90))
         return rows,None,geometry or self.bounds
     def overview_scope(self,frames):
@@ -3293,6 +3307,39 @@ class WailsAccountLayout(unittest.TestCase):
         self.assertEqual(len(calls),5)
         self.assertTrue(self.scope['report']['overviewLayout']['wheelStable'])
         self.assertEqual(set(self.scope['report']['overviewWheelPositions']['delta'].values()),{0})
+    def test_native_currency_ticker_never_adds_or_replaces_an_actual_network_row(self):
+        rows,picture,bounds=self.overview_frame()
+        rows=rows+[self.row('NEAR',500,590,65)]
+        self.overview_scope([(rows,picture,bounds)]*4);self.scope['overview_layout']()
+        self.assertEqual(self.scope['report']['overviewPositionSamples'][0]['rowCount'],9)
+        self.assertTrue(self.scope['report']['overviewPositionSamples'][0]['complete'])
+        missing=[row for row in rows if row[11]!='NEAR' or int(row[6])!=150]
+        _,wheels=self.overview_scope([(missing,picture,bounds)])
+        with self.assertRaisesRegex(RuntimeError,'bounded deadline'):self.scope['overview_layout']()
+        self.assertEqual(wheels,[]);self.scope['passed'].assert_not_called()
+    def test_a_network_word_crossing_into_native_balance_cannot_supply_a_row(self):
+        rows,picture,bounds=self.overview_frame()
+        rows=[list(row) for row in rows]
+        next(row for row in rows if row[11]=='NEAR')[8]='320'
+        _,wheels=self.overview_scope([(rows,picture,bounds)])
+        with self.assertRaisesRegex(RuntimeError,'bounded deadline'):self.scope['overview_layout']()
+        self.assertEqual(wheels,[])
+    def test_full_longest_network_name_must_be_unique_unclipped_and_on_its_actual_row(self):
+        rows,picture,bounds=self.overview_frame()
+        hypercore=next(row for row in rows if row[11]=='HyperCore')
+        matched=self.scope['longest_network_label_bounds'](rows,142,442,int(hypercore[7]))
+        self.assertEqual(matched,[(150,530,375,548)])
+        for fault in ('missing','truncated','other-row','cross-column','duplicate'):
+            changed=[list(row) for row in rows];spot=next(row for row in changed if row[11]=='spot')
+            if fault=='missing':changed.remove(spot)
+            elif fault=='truncated':spot[11]='spo…'
+            elif fault=='other-row':spot[7]=str(int(spot[7])+30)
+            elif fault=='cross-column':spot[6]='430'
+            else:changed.append(list(spot))
+            _,wheels=self.overview_scope([(changed,picture,bounds)])
+            with self.subTest(fault=fault),self.assertRaisesRegex(RuntimeError,'bounded deadline'):
+                self.scope['overview_layout']()
+            self.assertEqual(wheels,[]);self.scope['passed'].assert_not_called()
     def test_genuine_post_wheel_motion_or_window_movement_still_fails(self):
         for after in (self.overview_frame(330),self.overview_frame(350,geometry=(81,32,1440,1036))):
             self.overview_scope([self.overview_frame()]*3+[after])
