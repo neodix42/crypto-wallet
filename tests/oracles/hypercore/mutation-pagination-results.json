@@ -11,13 +11,13 @@
     "test": "TestTP041CoreHistoryCursorBindingAndProviderChanges",
     "status": "PASS",
     "result": "KILLED",
-    "sourceSHA256": "3740d848498dfd337e7f5dfcbed038883cc40086826beed9b430b32a25c0aa2c"
+    "sourceSHA256": "e589f0a5ccbfdbda204ed55bc0b3f246a38ff7f22fb38a50def88fe43bc8ec1a"
   },
   {
     "mutant": "CORE_IGNORE_EXTRA_FEE_EFFECT",
     "test": "TestTP060CoreReconcileTraversesBothLedgersAndRejectsExtraEffects",
     "status": "PASS",
     "result": "KILLED",
-    "sourceSHA256": "07953904ef1e6854afb304acb0e8a589fab8053c36475fc637878ee5a7b7eeaf"
+    "sourceSHA256": "a0eb3771b6fa7147bca94cf2d4d314f34b761d591642e7172ddf5622bab11cb1"
   }
 ]

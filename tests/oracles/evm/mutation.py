@@ -20,8 +20,10 @@ for name,file,before,after,pkg,test in mutants:
     with tempfile.TemporaryDirectory(prefix='localwallet-chain-mutant-') as tmp:
         target=Path(tmp)
         for module in ['go.mod','go.sum']:shutil.copy(root/module,target/module)
-        for directory in ['internal/model','internal/chains/evm','internal/chains/hypercore']:
+        for directory in ['internal/model','internal/chains/chainutil','internal/strictjson','internal/amount','internal/ipc','internal/chains/evm','internal/chains/hypercore']:
             shutil.copytree(root/directory,target/directory)
+        (target/'third_party/wails').mkdir(parents=True)
+        shutil.copyfile(root/'third_party/wails/go.mod',target/'third_party/wails/go.mod')
         for directory in ['tests/oracles/evm','tests/oracles/hypercore']:
             (target/directory).mkdir(parents=True)
             for fixture in (root/directory).glob('*.json'):

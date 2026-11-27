@@ -23,7 +23,7 @@ MUTANTS=[
  ('PROMOTED_IMPORTED_METADATA_OVERRIDES_DEFAULT','tokens.go','if !IsPromotedDefault(token) {','if true {',PROMOTION),
  ('PROMOTED_DEFAULT_IMPORT_REAPPROVED','tokens.go','if IsPromotedDefault(token) {','if false && IsPromotedDefault(token) {',PROMOTION),
 ]
-FOLDERS=['internal/chains/evm','internal/chains/chainutil','internal/model','internal/strictjson','internal/amount']
+FOLDERS=['internal/chains/evm','internal/chains/chainutil','internal/model','internal/strictjson','internal/amount','internal/ipc']
 def source_hashes():
  hashes={}
  for folder in FOLDERS:

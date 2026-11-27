@@ -30,11 +30,12 @@ MUTANTS = [
      'if false && (e != nil || !strings.HasPrefix(implementationCode, "0x") || len(bytes) == 0 || crypto.Keccak256Hash(bytes).Hex() != arbImplementationHash) {',
      "TestCanonicalARBRejectsProxyUpgradeOrChangedImplementation"),
 ]
+FOLDERS = ["internal/chains/evm", "internal/chains/chainutil", "internal/model", "internal/strictjson", "internal/amount", "internal/ipc"]
 
 
 def sources():
     result = {}
-    for folder in ["internal/chains/evm", "internal/chains/chainutil", "internal/model", "internal/strictjson", "internal/amount"]:
+    for folder in FOLDERS:
         for path in sorted((ROOT / folder).glob("*.go")):
             result[str(path.relative_to(ROOT))] = hashlib.sha256(path.read_bytes()).hexdigest()
     for name in ["go.mod", "go.sum", "tests/oracles/evm/arbitrum-runtime.json", "tests/oracles/evm/fixtures.json"]:
@@ -49,7 +50,7 @@ for name, filename, original, changed, test in MUTANTS:
         target = Path(temporary)
         for filename_root in ["go.mod", "go.sum"]:
             shutil.copyfile(ROOT / filename_root, target / filename_root)
-        for folder in ["internal/chains/evm", "internal/chains/chainutil", "internal/model", "internal/strictjson", "internal/amount"]:
+        for folder in FOLDERS:
             shutil.copytree(ROOT / folder, target / folder)
         (target / "third_party/wails").mkdir(parents=True)
         shutil.copyfile(ROOT / "third_party/wails/go.mod", target / "third_party/wails/go.mod")

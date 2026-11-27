@@ -23,8 +23,10 @@ for name, file, before, after, test in mutants:
         target = Path(temporary)
         for module in ('go.mod', 'go.sum'):
             shutil.copy2(root / module, target / module)
-        for directory in ('internal/model', 'internal/chains/evm', 'internal/chains/hypercore'):
+        for directory in ('internal/model', 'internal/chains/chainutil', 'internal/strictjson', 'internal/amount', 'internal/ipc', 'internal/chains/evm', 'internal/chains/hypercore'):
             shutil.copytree(root / directory, target / directory)
+        (target / 'third_party/wails').mkdir(parents=True)
+        shutil.copyfile(root / 'third_party/wails/go.mod', target / 'third_party/wails/go.mod')
         fixtures = target / 'tests/oracles/hypercore'
         fixtures.mkdir(parents=True)
         shutil.copy2(root / 'tests/oracles/hypercore/fixtures.json', fixtures / 'fixtures.json')
