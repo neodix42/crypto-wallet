@@ -674,7 +674,13 @@ func (e *Engine) AuthorizeExchange(id string) (vault.ExchangeOperation, error) {
 		return vault.ExchangeOperation{}, err
 	}
 	service, _ := exchange.ProviderForEndpoint(o.Endpoint)
-	accepted := e.UI.Confirm("Authorize exact "+service.Name+" operation", summary)
+	accepted := true
+	// The explicit own-account transfer action uses the current unlocked
+	// session. Its exact durable operation and one-use POST grant still pass
+	// every check below; other actions retain their confirmation dialog.
+	if !bybitOwnAccountTransfer(*o) {
+		accepted = e.UI.Confirm("Authorize exact "+service.Name+" operation", summary)
+	}
 	if !current() {
 		return vault.ExchangeOperation{}, ErrDenied
 	}

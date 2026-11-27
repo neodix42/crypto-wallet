@@ -65,14 +65,20 @@ func TestBybitSessionRemoteActionsKeepExactConfirmationAndOneUseWithoutPassword(
 			if _, err = e.ExchangeAuth(exchangeRequest(op)); err == nil {
 				t.Fatal("preparation authorized a debit without confirmation")
 			}
+			confirms := 1
+			if kind == "transfer" || kind == "return" {
+				confirms = 0
+			}
 			op, err = e.AuthorizeExchange(op.ID)
-			if err != nil || op.State != "AUTHORIZED" || u.inputCalls != 0 || u.confirmCalls != 1 || len(original.inputs) != 0 {
+			if err != nil || op.State != "AUTHORIZED" || u.inputCalls != 0 || u.confirmCalls != confirms || len(original.inputs) != 0 {
 				t.Fatal("Bybit action requested its password or lost exact confirmation", err)
 			}
-			summary := original.summaries[len(original.summaries)-1]
-			for _, exact := range []string{op.ID, op.Endpoint, account.Address, "GRAM", "Only this new operation is authorized."} {
-				if !strings.Contains(summary, exact) {
-					t.Fatal("current-session approval omitted exact authority", exact)
+			if confirms != 0 {
+				summary := original.summaries[len(original.summaries)-1]
+				for _, exact := range []string{op.ID, op.Endpoint, account.Address, "GRAM", "Only this new operation is authorized."} {
+					if !strings.Contains(summary, exact) {
+						t.Fatal("current-session approval omitted exact authority", exact)
+					}
 				}
 			}
 			request := exchangeRequest(op)
@@ -94,7 +100,7 @@ func TestBybitSessionRemoteConsentRejectsClosedChangedAndCancelledAuthority(t *t
 	for _, scenario := range []string{"cancel", "lock", "recovery", "owner", "generation", "credential", "endpoint", "provider", "exchange", "expires", "state", "payload", "persist"} {
 		t.Run(scenario, func(t *testing.T) {
 			e, original, account := currentFundsGRAMEngine(t)
-			op, err := e.PrepareExchangeCurrentFunds(currentFundsGRAMIntent(account, "transfer"))
+			op, err := e.PrepareExchangeCurrentFunds(currentFundsGRAMIntent(account, "withdraw"))
 			if err != nil {
 				t.Fatal(err)
 			}

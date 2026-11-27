@@ -38,7 +38,7 @@ mode.add_argument("--ton-only", action="store_true", help="Actual offline TON co
 mode.add_argument("--history-layout-only", action="store_true", help="Actual offline transaction-table headers, header utility icons, Info/Refresh controls, Settings Networks RPC cancellation and acknowledged exchange selection on a disposable public profile; no credentials or funds")
 mode.add_argument("--arbitrum-copy-only", action="store_true", help="Targeted repeated Arbitrum receive-copy diagnostics after disposable public-fixture import; no spending or public RPC")
 mode.add_argument("--appearance-only", action="store_true", help="Targeted actual appearance persistence, Enter unlock and private Bybit credential layout; cancels custody confirmation without connecting")
-mode.add_argument("--exchange-only", action="store_true", help="Actual disconnected five-step Bybit stablecoin summaries, independent selectors and amount validation using a disposable public fixture; no credentials or funds")
+mode.add_argument("--exchange-only", action="store_true", help="Actual disconnected five-step Bybit full asset-inventory headers, independent reviewed selectors and amount validation using a disposable public fixture; no credentials or funds")
 mode.add_argument("--recovery-layout-only", action="store_true", help="Targeted actual 24-word authenticated backup, initial Copy phrase visibility and small-workarea layout after public-fixture import")
 mode.add_argument("--main-row-copy-only", action="store_true", help="Targeted actual main-account Ethereum row icon and direct address copy using a public disposable phrase; no wallet opening, RPC service or payment")
 mode.add_argument("--account-layout-only", action="store_true", help="Actual account/header/wallet-child-tab layout and recipient/amount validation on a disposable public profile; no funding, successful RPC response or approval")
@@ -74,7 +74,7 @@ if args.appearance_only:
     report["scope"]="Targeted actual Light/18 px defaults, selected Settings tabs, Dark/24 px rendering and persistence after graceful restart, Enter-only unlock, and private two-field Bybit/footer layout. Disposable public fixture and API canaries only; custody confirmation is cancelled before encrypted credentials or any Bybit observation. No private pixels or values are retained."
     report["notRun"].append("Generated-root setup, backup and exact nine-wallet address comparison (appearance-only mode)")
 if args.exchange_only:
-    report["scope"]="Actual uninstrumented offline X11 Bybit wizard on a disposable public phrase: all five steps show USDT/USDC Funding and Unified columns; independent stablecoin transfer/withdraw selectors, invalid drafts and free navigation are exercised. No API credential, successful exchange response, balance, route or payment is fabricated."
+    report["scope"]="Actual uninstrumented offline X11 Bybit wizard on a disposable public phrase: all five steps show the full asset-inventory column headers with an explicit disconnected state; independent reviewed USDT/USDC transfer/withdraw selectors, invalid drafts and free navigation are exercised. Authenticated asset rows are not observed or fabricated. No API credential, successful exchange response, balance, route or payment is fabricated."
     report["notRun"].extend(["Authenticated exchange balances, transfers, orders and withdrawals", "Generated-root all-wallet recovery (targeted Exchange mode)"])
 if args.main_row_copy_only:
     report["scope"]="Targeted actual Ethereum main-account copy icon, measured public button geometry and direct native copying of the displayed public address using the disposable abandon/about phrase. The Copy icon must keep the account overview open, avoid wallet confirmation and copy the exact independent fixture address. Its separate QR icon opens the Go-owned address dialog; one Close action and Escape both dismiss without errors or clipboard changes. No RPC response, private phrase or transaction is mocked."
@@ -2816,17 +2816,13 @@ def exchange_step_target(number,rows,geometry,diagnostics=None):
         return found
     owned=(x,y,x+w,y+h-31)
     titles=phrases(("bybit","exchange"),owned)
-    funding=phrases(("funding","available"),owned)
-    unified=phrases(("unified","available"),owned)
-    # Every page starts with the same stablecoin table. Source-network fields
-    # exist only where relevant and cannot anchor independent transfer pages.
-    headers=[(left[0],min(left[1],right[1]),right[2],max(left[3],right[3]))
-             for left in funding for right in unified
-             if left[2]<right[0] and abs((left[1]+left[3])-(right[1]+right[3]))<=12]
-    if len(titles)!=1 or len(headers)!=1:
+    guidance=phrases(("connect","your","bybit","account","in","settings"),owned)
+    # Navigation remains above the exact disconnected guidance on every page.
+    # The complete inventory is below action controls and cannot anchor tabs.
+    if len(titles)!=1 or len(guidance)!=1:
         raise RuntimeError("Exchange navigation anchors were not uniquely visible")
-    title,header=titles[0],headers[0]
-    region=(x+12,title[3]+2,x+w-12,header[1]-2)
+    title,boundary=titles[0],guidance[0]
+    region=(x+12,title[3]+2,x+w-12,boundary[1]-2)
     if not 30<=region[3]-region[1]<=300:
         raise RuntimeError("Exchange navigation band was incomplete or ambiguous")
     matches=phrases(labels[number],region)
@@ -2860,10 +2856,110 @@ def exchange_public_field(label):
         scroll_public(5,2)
     raise RuntimeError("Exchange field did not fit the owned public viewport: "+label)
 
+def exchange_inventory_headers(rows,geometry):
+    x,y,w,h=geometry
+    if min(x,y)<0 or min(w,h)<200 or x+w>1600 or y+h>1100:
+        raise RuntimeError("Exchange inventory exceeds the owned public display")
+    labels=("Asset","Funding balance","Unified balance","Network","Deposit","Withdrawal")
+    columns=[[box for box in public_label_boxes(label,rows)
+              if x+12<box[0]<box[2]<x+w-12 and y+77<box[1]<box[3]<y+h-31]
+             for label in labels]
+    matches=[]
+    for anchor in columns[1]:
+        center=(anchor[1]+anchor[3])/2
+        same_row=[[box for box in column if abs((box[1]+box[3])/2-center)<=6] for column in columns]
+        if any(len(column)!=1 for column in same_row):continue
+        selected=[column[0] for column in same_row]
+        if any(left[2]>=right[0] for left,right in zip(selected,selected[1:])):continue
+        matches.append(selected)
+    if len(matches)!=1:return None
+    return matches[0]
+
+def observe_exchange_inventory(number):
+    # Read only the real disconnected table. There are no authenticated asset
+    # rows in this campaign; headers and explicit unavailability are the proof.
+    scroll_public(4,35)
+    for _ in range(8):
+        rows,_,geometry=public_rows(with_geometry=True)
+        headers=exchange_inventory_headers(rows,geometry)
+        x,y,w,h=geometry
+        guidance=[box for box in public_label_boxes("Connect Bybit to read Funding and Unified assets and their networks",rows)
+                  if x+12<box[0]<box[2]<x+w-12 and y+77<box[1]<box[3]<y+h-31
+                  and headers and 0<headers[0][1]-box[3]<=300]
+        if headers and len(guidance)==1:
+            if desktop.secret_window():raise PrivateWindowVisible("Private dialog appeared during Exchange inventory observation")
+            if desktop.geometry(desktop.wait("CryptoWallet")[0])!=geometry:
+                raise RuntimeError("Exchange window moved during inventory observation")
+            report.setdefault("exchangeInventoryObservations",[]).append({"step":number,"window":list(geometry),"headers":[list(box) for box in headers],"disconnectedGuidance":list(guidance[0]),"disconnectedStateExplicit":True,"authenticatedRowsObserved":False})
+            return
+        scroll_public(5,2)
+    raise RuntimeError("Exchange full asset-inventory headers and disconnected guidance did not fit the owned viewport")
+
+def exchange_return_visibility(kind,rows,geometry):
+    x,y,w,h=geometry
+    if min(x,y)<0 or min(w,h)<200 or x+w>1600 or y+h>1100:
+        raise RuntimeError("Exchange return exceeds the owned public display")
+    def owned(box):return x+12<box[0]<box[2]<x+w-12 and y+201<box[1]<box[3]<y+h-31
+    if kind=="root":
+        add=[box for box in public_label_boxes("Add deterministic account",rows) if owned(box)]
+        recover=[box for box in public_label_boxes("Recover deterministic accounts",rows) if owned(box)]
+        # Recover has a heading and a separate action. Both must be visible;
+        # an isolated heading does not establish the usable root controls.
+        if len(add)!=1 or len(recover)!=2:return None
+        return {"add":list(add[0]),"recover":list(max(recover,key=lambda box:box[1]))}
+    if kind!="overview":raise RuntimeError("Unknown Exchange return destination")
+    columns=[boxes for boxes in account_overview_headers(rows) if all(owned(box) for box in boxes)]
+    if len(columns)!=1:return None
+    columns=columns[0]
+    left,right=columns[0][0]-8,columns[1][0]-8
+    expected={"ethereum","near","hyperevm","hypercore","aptos","base","arbitrum","ton","bitcoin"}
+    networks=[row for row in rows if row[11].lower() in expected
+              and left<=int(row[6])<int(row[6])+int(row[8])<=right
+              and columns[0][3]<int(row[7])<int(row[7])+int(row[9])<y+h-45]
+    if len(networks)!=9 or {row[11].lower() for row in networks}!=expected:return None
+    return {"headers":[list(box) for box in columns],"visibleNetworks":9}
+
+def observe_exchange_return(kind):
+    def ready():
+        rows,_,geometry=public_rows(with_geometry=True)
+        observed=exchange_return_visibility(kind,rows,geometry)
+        if observed is None:return None
+        if desktop.secret_window():raise PrivateWindowVisible("Private dialog appeared during Exchange return observation")
+        if desktop.geometry(desktop.wait("CryptoWallet")[0])!=geometry:
+            raise RuntimeError("Wallet window moved during Exchange return observation")
+        return observed
+    return wait(ready)
+
+def exchange_scroll_return_campaign():
+    observations=[]
+    for attempt in range(3):
+        stage("Scroll Exchange inventory before wallet return "+str(attempt+1))
+        click("Exchange",top=True)
+        # Reopening an already active Exchange page correctly preserves its
+        # scroll. Prepare its header before seeking inventory; root/account
+        # returns below must recover their own position without this helper.
+        scroll_public(4,35)
+        wait(lambda:"Bybit Exchange" in text())
+        observe_exchange_inventory(3)
+        scroll_public(5,8)
+        rows=public_rows()
+        if public_label_boxes("Bybit Exchange",rows):
+            raise RuntimeError("Exchange page was not vertically displaced before return regression")
+        stage("Return to Main wallet without scrolling "+str(attempt+1))
+        click("Main wallet",top=True)
+        root=observe_exchange_return("root")
+        stage("Return to Account 0 without scrolling "+str(attempt+1))
+        click("Account 0",top=True)
+        overview=observe_exchange_return("overview")
+        observations.append({"attempt":attempt+1,"rootControls":root,"overview":overview,"manualScrollAfterNavigation":False,"credentialsOrPayments":False})
+    report["exchangeScrollReturns"]=observations
+    passed("Three scrolled Exchange roundtrips show Main wallet controls and all nine Account 0 networks immediately without corrective scrolling")
+
 def exchange_wizard_draft_campaign():
-    stage("Locate the disconnected Bybit deposit page and stablecoin overview")
+    stage("Locate the disconnected Bybit Exchange heading and guidance")
     click("Exchange",top=True);scroll_public(4,35)
     wait(lambda:"Bybit Exchange" in text() and "Connect your Bybit account in Settings" in text())
+    stage("Locate the disconnected Deposit action and source selectors")
     wait(lambda:"Deposit to Funding" in text() and "Asset to deposit" in text())
     choose_public_option("Network / source account",0)
     choose_public_option("Asset to deposit",0)
@@ -2884,23 +2980,22 @@ def exchange_wizard_draft_campaign():
     wait(lambda:"Enter a positive ETH amount" not in text())
     if "Bybit deposit address:" in text():raise RuntimeError("Disconnected wizard invented an exchange deposit address")
     navigation=[]
-    stablecoin_pages=[]
+    inventory_pages=[]
     stablecoin_selections=[]
     for number,heading in ((3,"Swap on Spot"),(2,"Move Funding to Unified"),(4,"Move Unified to Funding"),(5,"Withdraw to wallet"),(1,"Deposit to Funding")):
-        stage("Inspect stablecoin funds and selectors in Exchange step "+str(number))
+        stage("Inspect full asset inventory and reviewed selectors in Exchange step "+str(number))
         scroll_public(4,35)
         click_exchange_step(number,heading)
         if desktop.secret_window():raise RuntimeError("Exchange step navigation requested private approval")
         visible=text()
         if "Refresh Bybit status" in visible or number in (2,4) and "Refresh Funding / Unified balances" in visible:
             raise RuntimeError("Removed duplicate wizard refresh control remains visible")
-        if any(label not in visible for label in ("Funding available","Unified available","USDT","USDC")):
-            raise RuntimeError("Exchange page omitted its stablecoin Funding/Unified summary")
-        stablecoin_pages.append(number)
         if number in (2,4,5):
             label="Asset to withdraw" if number==5 else "Asset to move"
             amount="Total withdrawal debit" if number==5 else "Amount to move"
             for index,coin in ((1,"USDT"),(2,"USDC")):
+                scroll_public(4,35)
+                exchange_public_field(label)
                 choose_public_option(label,index)
                 exchange_public_field(amount)
                 wait(lambda:amount+" ("+coin+")" in text())
@@ -2911,9 +3006,13 @@ def exchange_wizard_draft_campaign():
                 wait(lambda:"Withdrawal requests have not been loaded yet" in text())
                 report["exchangeWithdrawalHistoryUI"]={"recentRequestsSection":True,"disconnectedStateExplicit":True,"providerRecordsOrBalancesFabricated":False,"liveWhitelistAndRequestStatus":"NOT_RUN"}
             scroll_public(4,35)
+        stage("Inspect the disconnected full asset-inventory table in Exchange step "+str(number))
+        observe_exchange_inventory(number)
+        inventory_pages.append(number)
+        scroll_public(4,35)
         navigation.append(number)
     if "Connect your Bybit account in Settings" not in text():raise RuntimeError("Disconnected navigation invented an authenticated exchange session")
-    report["exchangeWizardDraft"]={"sequentialSteps":5,"initialStep":"Deposit to Funding","freelySelectableSteps":True,"navigationSequence":navigation,"networkAndAssetSelectors":True,"stablecoinSummarySteps":stablecoin_pages,"independentStablecoinSelections":stablecoin_selections,"removedManualRefreshControls":True,"automaticDepositGuidance":True,"malformedAmountsRejected":["-1","1e3","0","NaN"],"credentialsOrPayments":False,"liveAddressRead":"NOT_RUN"}
+    report["exchangeWizardDraft"]={"sequentialSteps":5,"initialStep":"Deposit to Funding","freelySelectableSteps":True,"navigationSequence":navigation,"networkAndAssetSelectors":True,"fullAssetInventorySteps":inventory_pages,"authenticatedInventoryRows":"NOT_RUN","independentStablecoinSelections":stablecoin_selections,"removedManualRefreshControls":True,"automaticDepositGuidance":True,"malformedAmountsRejected":["-1","1e3","0","NaN"],"credentialsOrPayments":False,"liveAddressRead":"NOT_RUN"}
     passed("Actual disconnected Exchange steps navigate freely, validate deposit drafts and create no address, approval or payment")
 
 def exchange_input_campaign():
@@ -2940,6 +3039,7 @@ def exchange_input_campaign():
     if desktop.secret_window():raise RuntimeError("Disconnected Exchange validation opened a credential or payment dialog")
     report["exchangeDraftValidation"]={"provider":"Bybit","disconnected":True,"malformedAmountsRejected":["-1","1e3","0","NaN"],"slippageBoundsVisible":True,"positiveDraftClearsSyntaxError":True,"preparedOrSent":False}
     passed("Disconnected Exchange rejects malformed/zero spend drafts and out-of-range slippage inline, without an API credential or payment dialog")
+    exchange_scroll_return_campaign()
 
 def account_layout_campaign(secret,installation,home):
     stage("Inspect account overview without the removed group selector")

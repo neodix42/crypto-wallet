@@ -2,7 +2,6 @@ package signer
 
 import (
 	"encoding/json"
-	"strings"
 	"testing"
 
 	"localwallet/internal/exchange/bybit"
@@ -22,29 +21,23 @@ func TestExchangeUnifiedReturnApprovalIsExactDurableAndDoesNotAuthorizeWithdrawa
 	if _, err = e.ExchangeAuth(exchangeRequest(op)); err == nil {
 		t.Fatal("navigation or unsigned preparation authorized return transfer")
 	}
-	ui.approve = false
-	if _, err = e.AuthorizeExchange(op.ID); err == nil {
-		t.Fatal("reverse transfer bypassed its exact confirmation")
+	if err = e.CancelExchange(op.ID); err != nil {
+		t.Fatal("explicit unsigned cancellation failed", err)
 	}
 	cancelledID := op.ID
 	stored, err := e.ExchangeOperation(cancelledID)
 	if err != nil || stored.State != "CANCELLED" {
-		t.Fatal("declined confirmation left a reverse transfer authorized", err)
+		t.Fatal("explicit cancellation left a reverse transfer authorized", err)
 	}
-	ui.approve = true
+	ui.approve = false // An own-account transfer must never consult Confirm.
 	op, err = e.PrepareExchange(intent)
 	if err != nil || op.ID == cancelledID || json.Unmarshal([]byte(op.Payload), &request) != nil || request.TransferID != exchangeUUID(op.ID) {
 		t.Fatal("new explicit reverse transfer reused failed approval authority", err)
 	}
+	confirmations := len(ui.summaries)
 	op = authorizeExchange(t, e, ui, op)
-	if len(ui.summaries) == 0 {
-		t.Fatal("reverse transfer omitted exact approval")
-	}
-	summary := ui.summaries[len(ui.summaries)-1]
-	for _, required := range []string{"0.123456789012345678 ETH", "From account: UNIFIED", "To account: FUND", "does not place a trade"} {
-		if !strings.Contains(summary, required) {
-			t.Fatal("reverse transfer approval omitted its exact effect", required)
-		}
+	if len(ui.summaries) != confirmations {
+		t.Fatal("reverse own-account transfer opened a confirmation dialog")
 	}
 	if _, err = e.ExchangeAuth(exchangeRequest(op)); err != nil {
 		t.Fatal(err)

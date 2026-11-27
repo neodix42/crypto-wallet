@@ -111,6 +111,8 @@ type exchangeBalance struct {
 	Coin          string `json:"coin"`
 	Available     string `json:"available"`
 	WalletBalance string `json:"walletBalance"`
+	memberID      string
+	accountID     string
 }
 type exchangeQuote struct {
 	Provider           string            `json:"provider"`
@@ -149,18 +151,19 @@ type exchangeResult struct {
 	ReportedFee    string            `json:"reportedFee,omitempty"`
 }
 type exchangeIntent struct {
-	WizardID        string                   `json:"wizardId,omitempty"`
-	Kind            string                   `json:"kind"`
-	AccountID       string                   `json:"accountId"`
-	AssetID         string                   `json:"assetId"`
-	Order           *bybit.SpotOrder         `json:"order,omitempty"`
-	Transfer        *bybit.TransferRequest   `json:"transfer,omitempty"`
-	Withdrawal      *bybit.WithdrawalRequest `json:"withdrawal,omitempty"`
-	LastPrice       string                   `json:"lastPrice,omitempty"`
-	Fee             string                   `json:"fee,omitempty"`
-	FeeCoin         string                   `json:"feeCoin,omitempty"`
-	ChainType       string                   `json:"chainType,omitempty"`
-	ContractAddress string                   `json:"contractAddress,omitempty"`
+	WizardID            string                   `json:"wizardId,omitempty"`
+	Kind                string                   `json:"kind"`
+	AccountID           string                   `json:"accountId"`
+	AssetID             string                   `json:"assetId"`
+	Order               *bybit.SpotOrder         `json:"order,omitempty"`
+	Transfer            *bybit.TransferRequest   `json:"transfer,omitempty"`
+	Withdrawal          *bybit.WithdrawalRequest `json:"withdrawal,omitempty"`
+	LastPrice           string                   `json:"lastPrice,omitempty"`
+	Fee                 string                   `json:"fee,omitempty"`
+	FeeCoin             string                   `json:"feeCoin,omitempty"`
+	ChainType           string                   `json:"chainType,omitempty"`
+	ContractAddress     string                   `json:"contractAddress,omitempty"`
+	transferObservation *exchangeTransferObservation
 }
 
 var errExchange = errors.New("exchange request unavailable or invalid; inspect original operation before retrying")
@@ -776,7 +779,7 @@ func exchangeBalances(ctx context.Context, client exchangeAPI, coins ...string) 
 			if err != nil {
 				return nil, err
 			}
-			out = append(out, exchangeBalance{AccountType: kind, Coin: coin, Available: safe, WalletBalance: b.Balance.WalletBalance})
+			out = append(out, exchangeBalance{AccountType: kind, Coin: coin, Available: safe, WalletBalance: b.Balance.WalletBalance, memberID: b.MemberID, accountID: b.AccountID})
 		}
 	}
 	return out, nil
@@ -1116,7 +1119,7 @@ func (c *core) ensureExchangeFunds(epoch uint64, client exchangeAPI, info bybit.
 		return nil, errExchange
 	}
 	transfer := bybit.TransferRequest{Coin: coin, Amount: difference, FromAccountType: from, ToAccountType: target}
-	result, err := c.executeExchangeAt(epoch, client, exchangeIntent{Kind: "transfer", AccountID: accountID, AssetID: assetID, Transfer: &transfer, Fee: "0", FeeCoin: coin})
+	result, err := c.executeExchangeAt(epoch, client, exchangeIntent{Kind: "transfer", AccountID: accountID, AssetID: assetID, Transfer: &transfer, Fee: "0", FeeCoin: coin, transferObservation: ownTransferObservation(epoch, client, info, balances)})
 	if err != nil {
 		return nil, err
 	}
@@ -1440,6 +1443,9 @@ func (c *core) executeExchangeCurrentFundsAt(epoch uint64, client exchangeAPI, i
 }
 
 func (c *core) executeExchangeModeAt(epoch uint64, client exchangeAPI, intent exchangeIntent, currentFunds bool) (exchangeResult, error) {
+	if err := c.verifyOwnBybitTransferAt(epoch, client, intent); err != nil {
+		return exchangeResult{}, err
+	}
 	prepareMethod := "exchangePrepare"
 	if currentFunds {
 		prepareMethod = "exchangePrepareCurrentFunds"

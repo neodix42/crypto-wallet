@@ -93,7 +93,7 @@ func TestExchangeInventoryIncludesUnsupportedHoldingsAndExactAvailableWithoutWri
 	api.metadata["XYZ"] = bybit.Coin{Coin: "XYZ", Chains: []bybit.Chain{{Chain: "EXTERNAL", ChainType: "Unsupported ledger", ChainDeposit: "1", ChainWithdraw: "1"}}}
 	page := inventoryCall(t, c, "")
 	rows := inventoryRowsByCoin(page)
-	if page.Total != 4 || len(rows) != 4 || page.NextCursor != "" || page.ObservedAt == "" || page.LedgerObservedAt == "" {
+	if page.Total != 5 || len(rows) != 5 || page.NextCursor != "" || page.ObservedAt == "" || page.LedgerObservedAt == "" {
 		t.Fatal(page)
 	}
 	if rows["ETH"].Funding.Available != "1.2" || rows["ETH"].Funding.WalletBalance != "1.234567891234567891" || rows["ETH"].Unified.Available != "2.000000000000000001" || rows["ETH"].Unified.AvailableKind != "transferable" {
@@ -104,6 +104,9 @@ func TestExchangeInventoryIncludesUnsupportedHoldingsAndExactAvailableWithoutWri
 	}
 	if rows["USDT"].Funding.Available != "0" || rows["USDT"].Unified.State != "not-reported" || rows["DEBT"].Unified.WalletBalance != "-1" || rows["DEBT"].Unified.Available != "" {
 		t.Fatal("unknown/zero/debt confused", rows)
+	}
+	if rows["EMPTY"].Funding.Available != "0" || rows["EMPTY"].Funding.State != "observed" || rows["EMPTY"].Unified.Available != "" || rows["EMPTY"].Unified.State != "not-reported" {
+		t.Fatal("provider-reported zero asset was omitted or missing pool invented", rows["EMPTY"])
 	}
 	if len(rows["ETH"].Networks[0].OwnedRoutes) != 1 || rows["ETH"].Networks[0].OwnedRoutes[0].AccountID != "exchange-account" {
 		t.Fatal("exact owned route missing", rows["ETH"])

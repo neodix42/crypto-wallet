@@ -184,7 +184,7 @@ func (c *core) exchangeWizardAt(message ipc.Message, epoch uint64) (any, error) 
 			return nil, ipc.NewRequestError("EXCHANGE_FUNDING_INSUFFICIENT")
 		}
 		request := bybit.TransferRequest{Coin: asset.Symbol, Amount: string(in.Amount), FromAccountType: "FUND", ToAccountType: "UNIFIED"}
-		return c.executeExchangeAt(epoch, client, exchangeIntent{WizardID: w.ID, Kind: "transfer", AccountID: w.SourceAccount, AssetID: w.SourceAsset, Transfer: &request, Fee: "0", FeeCoin: asset.Symbol})
+		return c.executeExchangeAt(epoch, client, exchangeIntent{WizardID: w.ID, Kind: "transfer", AccountID: w.SourceAccount, AssetID: w.SourceAsset, Transfer: &request, Fee: "0", FeeCoin: asset.Symbol, transferObservation: ownTransferObservation(epoch, client, info, check.Balances)})
 	}
 	return nil, errExchange
 }

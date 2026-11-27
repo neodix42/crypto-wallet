@@ -139,18 +139,6 @@ func inventoryReadCode(stage string, err error) string {
 	return publicRequestErrorCode(exchangeReadFailure(stage, err))
 }
 
-func inventoryNonzero(value string) bool {
-	if value == "" {
-		return false
-	}
-	for _, digit := range value {
-		if digit >= '1' && digit <= '9' {
-			return true
-		}
-	}
-	return false
-}
-
 func inventoryPool(value bybit.InventoryBalance) exchangeInventoryPool {
 	pool := exchangeInventoryPool{State: "observed", WalletBalance: value.WalletBalance, Equity: value.Equity, BorrowAmount: value.BorrowAmount, SpotBorrow: value.SpotBorrow}
 	if value.TransferKnown {
@@ -251,12 +239,6 @@ func (c *core) enumerateExchangeInventory(ctx context.Context, epoch uint64, cli
 		}
 	}
 	for _, row := range rows {
-		meaningful := func(pool exchangeInventoryPool) bool {
-			return inventoryNonzero(pool.WalletBalance) || inventoryNonzero(pool.Available) || inventoryNonzero(pool.Equity) || inventoryNonzero(pool.BorrowAmount) || inventoryNonzero(pool.SpotBorrow)
-		}
-		if row.Coin != "USDT" && row.Coin != "USDC" && !meaningful(row.Funding) && !meaningful(row.Unified) {
-			continue
-		}
 		cache.rows = append(cache.rows, *row)
 	}
 	sort.Slice(cache.rows, func(i, j int) bool { return cache.rows[i].Coin < cache.rows[j].Coin })
@@ -339,7 +321,7 @@ func (c *core) exchangeInventoryAt(epoch uint64, body []byte) (exchangeInventory
 }
 
 func (c *core) exchangeInventoryPageAt(ctx context.Context, epoch uint64, client exchangeAPI, api exchangeInventoryAPI, status exchangePrivateStatus, cache *exchangeInventoryCache, offset int) (exchangeInventoryPage, error) {
-	page := exchangeInventoryPage{Provider: status.Provider, State: "observed", Coverage: "nonzero Funding and Unified venue ledger holdings and liabilities; network catalogue is not deposit origin or execution authority", LedgerObservedAt: cache.created.UTC().Format(time.RFC3339Nano), FundingState: "observed", UnifiedState: "observed", FundingError: cache.fundingError, UnifiedError: cache.unifiedError, Total: len(cache.rows), Rows: []exchangeInventoryRow{}}
+	page := exchangeInventoryPage{Provider: status.Provider, State: "observed", Coverage: "all explicitly reported Funding assets and Unified holdings/liabilities (Unified enumeration normally omits zero assets); absent amounts remain unknown; network catalogue is not deposit origin or execution authority", LedgerObservedAt: cache.created.UTC().Format(time.RFC3339Nano), FundingState: "observed", UnifiedState: "observed", FundingError: cache.fundingError, UnifiedError: cache.unifiedError, Total: len(cache.rows), Rows: []exchangeInventoryRow{}}
 	if cache.fundingError != "" {
 		page.FundingState, page.State = "unknown", "partial"
 	}

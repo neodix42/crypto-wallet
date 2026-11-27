@@ -86,8 +86,13 @@ func TestCurrentFundsAllowsDistinctApprovedGRAMActionsWithoutWaitingForOldOutcom
 				if _, err = e.ExchangeAuth(exchangeRequest(op)); err == nil {
 					t.Fatal("preparation authorized a new debit without password", kind)
 				}
+				confirmations := len(ui.summaries)
 				op = authorizeExchange(t, e, ui, op)
-				if !strings.Contains(ui.summaries[len(ui.summaries)-1], "Only this new operation is authorized") {
+				if kind == "transfer" || kind == "return" {
+					if len(ui.summaries) != confirmations {
+						t.Fatal("own-account transfer opened a confirmation dialog")
+					}
+				} else if !strings.Contains(ui.summaries[len(ui.summaries)-1], "Only this new operation is authorized") {
 					t.Fatal("current request approval retained old wait policy")
 				}
 				request := exchangeRequest(op)
@@ -171,7 +176,11 @@ func TestCurrentFundsStillRequiresExactSessionPolicyAndCurrentGeneration(t *test
 		t.Run(scenario, func(t *testing.T) {
 			e, ui, account := currentFundsGRAMEngine(t)
 			old := currentFundsOldUnknown(t, e, ui, account, "UNKNOWN")
-			op, err := e.PrepareExchangeCurrentFunds(currentFundsGRAMIntent(account, "transfer"))
+			kind := "transfer"
+			if scenario == "cancel" || scenario == "generation-confirm" || scenario == "recovery-confirm" || scenario == "credential" {
+				kind = "withdraw"
+			}
+			op, err := e.PrepareExchangeCurrentFunds(currentFundsGRAMIntent(account, kind))
 			if err != nil {
 				t.Fatal(err)
 			}

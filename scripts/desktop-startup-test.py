@@ -3267,7 +3267,7 @@ class WailsIconControls(unittest.TestCase):
 class WailsExchangeStepNavigation(unittest.TestCase):
     def setUp(self):
         tree=ast.parse((ROOT/'scripts/wails-wallet-test.py').read_text())
-        names=('exchange_step_target','click_exchange_step','exchange_public_field')
+        names=('exchange_step_target','click_exchange_step','exchange_public_field','public_label_boxes','exchange_inventory_headers','observe_exchange_inventory','account_overview_headers','address_phrase_bounds','exchange_return_visibility','observe_exchange_return','exchange_scroll_return_campaign')
         self.scope={'re':re}
         exec(compile(ast.Module(body=[n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name in names],type_ignores=[]),'exchange-step-navigation','exec'),self.scope)
         self.bounds=(80,32,1440,1036)
@@ -3275,7 +3275,7 @@ class WailsExchangeStepNavigation(unittest.TestCase):
         return ['5','1','1','1','1','1',str(x),str(y),str(width),'22','99',text]
     def fixture(self,separator='→'):
         rows=[self.row('Bybit',140,240,65),self.row('Exchange',218,240,120),
-              self.row('Asset',140,420,70),self.row('Funding',400,420,90),self.row('available',500,420,100),self.row('Unified',925,420,90),self.row('available',1025,420,100),
+              self.row('Connect',140,420,80),self.row('your',230,420,50),self.row('Bybit',290,420,65),self.row('account',365,420,90),self.row('in',465,420,25),self.row('Settings',500,420,100),
               self.row('Deposit',180,320,90),self.row('Funding',400,320,90),self.row(separator,496,320,20),self.row('Unified',525,320,90),
               self.row('Swap',725,320,70),self.row('Unified',925,320,90),self.row(separator,1021,320,20),self.row('Funding',1050,320,90),
               self.row('Withdraw',1270,320,110)]
@@ -3322,7 +3322,7 @@ class WailsExchangeStepNavigation(unittest.TestCase):
             if mode=='foreign':rows += [self.row('Unified',925,320,90),self.row('Trade',1018,320,27),self.row('Funding',1050,320,90)]
             if mode=='wrapped':rows += [self.row('Unified',925,320,90),self.row('Funding',1050,355,90)]
             if mode=='distant':rows += [self.row('Unified',925,320,90),self.row('Funding',1350,320,90)]
-            # A correct economic heading below the balance table is never navigation.
+            # A correct economic heading below the guidance is never navigation.
             rows += [self.row('Move',140,500,60),self.row('Unified',210,500,90),self.row('Funding',335,500,90)]
             with self.subTest(mode=mode),self.assertRaisesRegex(RuntimeError,'direction was not uniquely'):
                 self.target(4,rows)
@@ -3335,9 +3335,9 @@ class WailsExchangeStepNavigation(unittest.TestCase):
                 self.target(4 if len(extra)==2 else 3,rows+extra)
     def test_anchors_must_be_unique_complete_ordered_and_inside_owned_geometry(self):
         rows=self.fixture()
-        for bad in ([r for r in rows if r[11]!='Bybit'],[r for r in rows if r[11]!='available'],
+        for bad in ([r for r in rows if r[11]!='Bybit'],[r for r in rows if r[11]!='Settings'],
                     rows+[self.row('Bybit',140,200,65),self.row('Exchange',218,200,120)],
-                    rows+[self.row('Funding',400,465,90),self.row('available',500,465,100),self.row('Unified',925,465,90),self.row('available',1025,465,100)]):
+                    rows+[self.row(r[11],int(r[6]),465,int(r[8])) for r in rows if int(r[7])==420]):
             with self.subTest(rows=len(bad)),self.assertRaisesRegex(RuntimeError,'anchors were not uniquely'):
                 self.target(4,bad)
         for index,value in ((7,'200'),(6,'10')):
@@ -3367,6 +3367,126 @@ class WailsExchangeStepNavigation(unittest.TestCase):
         clicks.assert_not_called();desktop.geometry.return_value=self.bounds;desktop.secret_window.return_value=True
         with self.assertRaisesRegex(RuntimeError,'Private dialog'):self.scope['click_exchange_step'](4,'Move Unified to Funding')
         clicks.assert_not_called()
+    def inventory_fixture(self,y=700):
+        return [self.row('Asset',140,y,65),self.row('Funding',300,y,90),self.row('balance',400,y,80),
+                self.row('Unified',560,y,90),self.row('balance',660,y,80),self.row('Network',820,y,100),
+                self.row('Deposit',1050,y,90),self.row('Withdrawal',1250,y,130)]
+    def test_inventory_requires_all_six_complete_ordered_same_baseline_columns(self):
+        rows=self.inventory_fixture()
+        headers=self.scope['exchange_inventory_headers'](rows,self.bounds)
+        self.assertEqual(len(headers),6)
+        self.assertEqual(headers[1],(300,700,480,722))
+        self.assertEqual(headers[-1],(1250,700,1380,722))
+        for bad in ([r for r in rows if r[11]!='Withdrawal'],
+                    rows+[self.row('Deposit',1170,700,75)],
+                    rows+self.inventory_fixture(760),
+                    [self.row(r[11],int(r[6]),740 if r[11]=='Network' else int(r[7]),int(r[8])) for r in rows],
+                    [self.row('available' if r[11]=='balance' else r[11],int(r[6]),int(r[7]),int(r[8])) for r in rows],
+                    [self.row(r[11],1500 if r[11]=='Withdrawal' else int(r[6]),int(r[7]),int(r[8])) for r in rows]):
+            with self.subTest(rows=bad):self.assertIsNone(self.scope['exchange_inventory_headers'](bad,self.bounds))
+        with self.assertRaisesRegex(RuntimeError,'owned public display'):
+            self.scope['exchange_inventory_headers'](rows,(80,32,1600,1100))
+    def test_inventory_ignores_other_action_and_navigation_labels_off_its_baseline(self):
+        rows=self.fixture()+self.inventory_fixture()+[self.row('Asset',140,550),self.row('Deposit',1050,900)]
+        self.assertEqual(len(self.scope['exchange_inventory_headers'](rows,self.bounds)),6)
+    def observation_scope(self,frames):
+        desktop=SimpleNamespace(wait=mock.Mock(return_value=(7,'CryptoWallet')),secret_window=mock.Mock(return_value=False),geometry=mock.Mock(return_value=self.bounds))
+        self.scope.update(public_rows=mock.Mock(side_effect=frames),scroll_public=mock.Mock(),desktop=desktop,PrivateWindowVisible=RuntimeError,report={})
+        return desktop
+    def disconnected_inventory_frame(self):
+        guidance=[];left=140
+        for word in 'Connect Bybit to read Funding and Unified assets and their networks.'.split():
+            width=len(word)*9;guidance.append(self.row(word,left,630,width));left+=width+10
+        return self.inventory_fixture()+guidance,object(),self.bounds
+    def test_inventory_observation_scrolls_and_records_only_static_disconnected_evidence(self):
+        self.observation_scope([([],object(),self.bounds),self.disconnected_inventory_frame()])
+        self.scope['observe_exchange_inventory'](3)
+        self.assertEqual(self.scope['scroll_public'].call_args_list,[mock.call(4,35),mock.call(5,2)])
+        observed=self.scope['report']['exchangeInventoryObservations'][0]
+        self.assertEqual(observed['step'],3)
+        self.assertTrue(observed['disconnectedStateExplicit'])
+        self.assertFalse(observed['authenticatedRowsObserved'])
+        self.assertNotIn('Connect',str(observed))
+    def test_inventory_observation_requires_disconnected_guidance_and_keeps_bounds_private_guards(self):
+        self.observation_scope([(self.inventory_fixture(),object(),self.bounds)]*8)
+        with self.assertRaisesRegex(RuntimeError,'did not fit'):self.scope['observe_exchange_inventory'](5)
+        self.assertNotIn('exchangeInventoryObservations',self.scope['report'])
+        for mode in ('private','moved','capture-private'):
+            desktop=self.observation_scope([self.disconnected_inventory_frame()])
+            if mode=='private':desktop.secret_window.return_value=True
+            elif mode=='moved':desktop.geometry.return_value=(81,32,1440,1036)
+            else:self.scope['public_rows'].side_effect=RuntimeError('private pixels refused')
+            with self.subTest(mode=mode),self.assertRaisesRegex(RuntimeError,'Private dialog|moved|private pixels'):
+                self.scope['observe_exchange_inventory'](2)
+            self.assertNotIn('exchangeInventoryObservations',self.scope['report'])
+    def test_inventory_disconnected_state_requires_one_complete_owned_nearby_phrase(self):
+        for mode in ('outside','split','duplicate','remote'):
+            rows,picture,bounds=self.disconnected_inventory_frame()
+            guidance=[list(row) for row in rows if int(row[7])==630]
+            rows=[row for row in rows if int(row[7])!=630]
+            if mode=='outside':
+                for row in guidance:row[6]=str(int(row[6])-200)
+            elif mode=='split':guidance[3][7]='670'
+            elif mode=='duplicate':rows += [list(row) for row in guidance]
+            else:
+                for row in guidance:row[7]='300'
+            rows += guidance
+            self.observation_scope([(rows,picture,bounds)]*8)
+            with self.subTest(mode=mode),self.assertRaisesRegex(RuntimeError,'did not fit'):
+                self.scope['observe_exchange_inventory'](4)
+            self.assertNotIn('exchangeInventoryObservations',self.scope['report'])
+    def root_return_fixture(self):
+        rows=[]
+        for label,y in (('Add deterministic account',330),('Recover deterministic accounts',420),('Recover deterministic accounts',520)):
+            left=140
+            for word in label.split():
+                width=len(word)*9;rows.append(self.row(word,left,y,width));left+=width+10
+        return rows
+    def overview_return_fixture(self):
+        headers=wallet_header_fixture(300,140)
+        names=('Ethereum','NEAR','HyperEVM','HyperCore','Aptos','Base','Arbitrum','TON','Bitcoin')
+        return headers+[self.row(name,145,380+index*50,75) for index,name in enumerate(names)]
+    def test_exchange_return_needs_visible_root_actions_and_all_nine_owned_network_rows(self):
+        observe=self.scope['exchange_return_visibility']
+        root=self.root_return_fixture();overview=self.overview_return_fixture()
+        self.assertIn('recover',observe('root',root,self.bounds))
+        self.assertEqual(observe('overview',overview,self.bounds)['visibleNetworks'],9)
+        self.assertIsNone(observe('root',root[:6],self.bounds))
+        self.assertIsNone(observe('overview',wallet_header_fixture(300,140),self.bounds))
+        missing=[row for row in overview if row[11]!='NEAR']+[self.row('NEAR',650,430,75)]
+        self.assertIsNone(observe('overview',missing,self.bounds))
+        for rows in ([self.row(r[11],int(r[6]),int(r[7])+700,int(r[8])) for r in root],overview+[self.row('NEAR',145,900,75)]):
+            self.assertIsNone(observe('root' if rows[0][11]=='Add' else 'overview',rows,self.bounds))
+    def test_exchange_return_observation_rechecks_private_and_window_geometry(self):
+        rows=self.root_return_fixture()
+        desktop=self.observation_scope([(rows,object(),self.bounds)])
+        self.scope['wait']=lambda condition:condition()
+        self.assertIn('add',self.scope['observe_exchange_return']('root'))
+        for mode in ('private','moved'):
+            desktop=self.observation_scope([(rows,object(),self.bounds)])
+            if mode=='private':desktop.secret_window.return_value=True
+            else:desktop.geometry.return_value=(81,32,1440,1036)
+            with self.subTest(mode=mode),self.assertRaisesRegex(RuntimeError,'Private dialog|moved'):
+                self.scope['observe_exchange_return']('root')
+    def test_three_exchange_scroll_roundtrips_never_scroll_after_root_or_group_navigation(self):
+        events=[]
+        def returned(kind):events.append(('observed',kind));return {'visibleNetworks':9} if kind=='overview' else {'add':[],'recover':[]}
+        self.scope.update(stage=mock.Mock(),click=lambda label,**kw:events.append(('click',label)),
+                          wait=lambda condition:self.assertTrue(condition()),text=lambda:'Bybit Exchange',
+                          observe_exchange_inventory=lambda number:events.append(('inventory',number)),
+                          scroll_public=lambda button,count:events.append(('scroll',button,count)),
+                          public_rows=lambda:[],observe_exchange_return=returned,report={},passed=mock.Mock())
+        self.scope['exchange_scroll_return_campaign']()
+        self.assertEqual(len(self.scope['report']['exchangeScrollReturns']),3)
+        for index,event in enumerate(events):
+            if event==('click','Exchange'):self.assertEqual(events[index+1],('scroll',4,35))
+            if event==('click','Main wallet'):self.assertEqual(events[index+1],('observed','root'))
+            if event==('click','Account 0'):self.assertEqual(events[index+1],('observed','overview'))
+        self.assertEqual(events.count(('scroll',4,35)),3)
+        self.assertEqual(events.count(('scroll',5,8)),3)
+        events.clear();self.scope['public_rows']=lambda:[self.row('Bybit',140,240,65),self.row('Exchange',218,240,120)]
+        with self.assertRaisesRegex(RuntimeError,'not vertically displaced'):self.scope['exchange_scroll_return_campaign']()
+        self.assertNotIn(('click','Main wallet'),events)
 
 class WailsAccountLayout(unittest.TestCase):
     def setUp(self):

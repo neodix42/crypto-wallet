@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PublicApp } from './PublicApp';
 import { node, view } from './test-fixtures';
-import type { Node, View, WalletEvent } from './types';
+import type { Node, Page, View, WalletEvent } from './types';
 
 let root: Root | undefined;
 let host: HTMLDivElement;
@@ -15,31 +15,37 @@ function group(kind: 'row' | 'column', id: string, children: Node[]): Node {
   return { ...node(kind, id), Children: children };
 }
 
-function exchangeView(): View {
+const amountFields = ['freeDepositAmount', 'freeMoveAmount', 'freeTradeAmount', 'freeReturnAmount', 'freeWithdrawAmount'];
+
+function exchangeView(step = 1): View {
   const state = view();
   const account = node('combo', 'field/freeAccount', 'Network / source account', 'bitcoin-mainnet:0');
   account.Options = [{ ID: 'ethereum-mainnet:0', Text: 'Ethereum · Account 0' }, { ID: 'bitcoin-mainnet:0', Text: 'Bitcoin · Account 0' }];
   const asset = node('combo', 'field/freeAsset', 'Asset to deposit', 'bitcoin-mainnet:BTC');
   asset.Options = [{ ID: 'bitcoin-mainnet:BTC', Text: 'BTC' }];
-  const amount = node('entry', 'field/freeDepositAmount', 'Deposit amount (BTC)', '1');
+  const amount = node('entry', 'field/' + amountFields[step - 1], 'Amount (BTC)', '1');
   amount.InputMode = 'decimal';
   const steps = group('row', 'exchangeSteps', ['Deposit', 'Funding → Unified', 'Swap', 'Unified → Funding', 'Withdraw'].map((text, index) => node('button', `wizardStep/${index + 1}`, text)));
-  steps.Value = '1';
+  steps.Value = String(step);
   const deposit = node('button', 'freeDeposit', 'Deposit');
   deposit.Disabled = true;
   state.Active = 'exchange';
   state.Pages = [{ ID: 'exchange', Title: 'Bybit Exchange', Nodes: [
     node('heading', '', 'Bybit Exchange'), steps,
-    group('column', 'freeStablecoinBalances', [
-      group('row', '', ['Asset', 'Funding available', 'Unified available'].map(text => node('label', '', text))),
-      group('row', '', [node('label', '', 'USDT'), node('label', 'fundUSDT', '2'), node('label', '', '3')]),
-      group('row', '', [node('label', '', 'USDC'), node('label', '', '4'), node('label', '', '5')]),
-    ]),
     group('column', 'freeAutomaticObservations', [node('label', 'freeAutomaticStatus'), node('label', 'freeAutomaticDeposit', 'Reading the selected Bybit deposit address…')]),
-    group('row', 'freeSourceSelection', [account, asset]),
+    ...([1, 3].includes(step) ? [group('row', 'freeSourceSelection', [account, asset])] : []),
     node('label', 'freeSourceUnavailable'),
     node('label', 'freeWalletAvailable', 'Wallet available: 0.75 BTC'),
     group('column', 'freeDepositObservation', []), amount, deposit,
+    group('column', 'freeExchangeInventory', [
+      node('label', 'freeInventoryStatus', 'Assets held in Bybit Funding and Unified.'),
+      group('column', 'freeExchangeInventoryTable', [
+        group('row', '', ['Asset', 'Funding balance', 'Unified balance', 'Network', 'Deposit', 'Withdrawal'].map(text => node('label', '', text))),
+        group('row', 'freeInventory/BTC/0', [node('label', '', 'BTC'), node('label', 'fundBTC', '0.75'), node('label', 'unifiedBTC', '0.25'), node('label', '', 'Bitcoin Mainnet'), node('label', '', 'Available'), node('label', '', 'Available')]),
+        group('row', 'freeInventory/ETH/0', [node('label', '', 'ETH'), node('label', 'fundETH', '1.5'), node('label', 'unifiedETH', '2.5'), node('label', '', 'Ethereum Mainnet'), node('label', '', 'Available'), node('label', '', 'Available')]),
+        group('row', 'freeInventory/USDT/0', [node('label', '', 'USDT'), node('label', 'fundUSDT', '2'), node('label', '', '3'), node('label', '', 'Ethereum Mainnet'), node('label', '', 'Available'), node('label', '', 'Available')]),
+      ]),
+    ]),
   ] }];
   return state;
 }
@@ -55,6 +61,16 @@ function find(state: View, id: string): Node {
   const found = walk(state.Pages![0].Nodes!);
   if (!found) throw new Error(`Missing test node ${id}`);
   return found;
+}
+
+function walletNavigationView(active: string): View {
+  const state = exchangeView(), networks = ['Ethereum', 'Base', 'Arbitrum', 'BNB Chain', 'HyperCore Mainnet spot', 'NEAR', 'Solana', 'TON', 'Bitcoin'];
+  const main: Page = { ID: 'root/0', Title: 'Main wallet', Nodes: [node('heading', '', 'Main wallet'), node('button', 'addWalletAccount/0', 'Add deterministic account'), node('heading', '', 'Recover deterministic accounts'), group('row', 'rootRecovery/0', [node('entry', 'field/recoverFrom/0', 'Recover indexes from', '0'), node('entry', 'field/recoverCount/0', 'Number of indexes', '10'), node('button', 'recoverWalletAccounts/0', 'Recover deterministic accounts')])] };
+  const account: Page = { ID: 'group/0', Title: 'Account 0', ParentID: 'root/0', Nodes: [node('label', 'networkCount', '9 networks'), node('label', 'portfolioValuation', 'Balance: unavailable'), node('button', 'refresh', 'Refresh wallet state'), ...networks.map((name, index) => group('row', 'open/owned-' + index, [node('button', 'open/owned-' + index, name), node('label', '', 'Unknown'), node('label', 'usdBalance/owned-' + index, 'Unavailable', 'unavailable'), node('address', '', '', 'public-owned-address-' + index), group('row', '', [node('button', 'copyReceive/owned-' + index, 'Copy address', 'public-owned-address-' + index), node('button', 'receive/owned-' + index, 'Show receive QR code')])]))] };
+  state.Pages![0].Title = 'Exchange';
+  state.Pages = [main, account, ...state.Pages!];
+  state.AccountGroupID = 'group/0'; state.Active = active;
+  return state;
 }
 
 async function mount(state: View) {
@@ -96,6 +112,96 @@ afterEach(async () => {
 });
 
 describe('Exchange read-only refresh continuity', () => {
+  it.each(['root/0', 'group/0'])('restores all main-wallet content through full PublicApp Exchange transitions from %s', async initial => {
+    let state = walletNavigationView(initial);
+    await mount(state);
+    const click = async (target: Element | null) => {
+      expect(target).not.toBeNull();
+      await act(async () => { (target as HTMLElement).click(); });
+    };
+    const show = async (active: string) => { state = await update(state, next => { next.Active = active; }); };
+    const assertMainRoot = () => {
+      expect(host.querySelector('main')!.getAttribute('aria-label')).toBe('Main wallet');
+      expect(host.querySelector('main [data-action="addWalletAccount/0"]')!.textContent).toBe('Add deterministic account');
+      expect(host.querySelector('main [data-action="recoverWalletAccounts/0"]')!.textContent).toBe('Recover deterministic accounts');
+      expect(host.querySelectorAll('main input')).toHaveLength(2);
+      expect([...host.querySelectorAll('.account-tabs [role="tab"]')].map(tab => tab.textContent)).toEqual(['Account 0']);
+      expect([host.querySelector('main')!.scrollTop, host.querySelector('main')!.scrollLeft]).toEqual([0, 0]);
+    };
+    const assertAccount = () => {
+      expect(host.querySelector('main')!.getAttribute('aria-label')).toBe('Account 0');
+      expect(host.querySelectorAll('table.wallet-table tbody tr')).toHaveLength(9);
+      expect([...host.querySelectorAll('.network-name button')].map(button => button.textContent)).toEqual(['Ethereum', 'Base', 'Arbitrum', 'BNB Chain', 'HyperCore Mainnet spot', 'NEAR', 'Solana', 'TON', 'Bitcoin']);
+      expect(host.querySelectorAll('.wallet-address-actions .icon-button')).toHaveLength(18);
+      expect(host.querySelector('thead')!.textContent).toContain('In USD');
+      expect(host.querySelector('.account-tabs [aria-selected="true"]')!.textContent).toBe('Account 0');
+      expect([host.querySelector('main')!.scrollTop, host.querySelector('main')!.scrollLeft]).toEqual([0, 0]);
+    };
+    if (initial === 'root/0') assertMainRoot(); else assertAccount();
+    await click(host.querySelector('.utility-navigation [aria-label="Exchange"]'));
+    expect(sent.at(-1)).toEqual({ ID: 'tab', Value: 'exchange' });
+    await show('exchange');
+    expect(host.querySelector('main table[aria-label="Bybit assets and networks"]')).not.toBeNull();
+    expect(host.querySelector('.account-tabs')).toBeNull();
+    const workspace = host.querySelector('main')!;
+    workspace.scrollTop = 1400; workspace.scrollLeft = 83;
+    // A real async inventory push supplies fresh JSON for every page, including
+    // the temporarily hidden root/account pages; neither may lose its nodes.
+    state = await update(state, next => { next.Pages!.find(page => page.ID === 'exchange')!.Nodes!.push(node('label', 'latestInventory', 'Refreshed public inventory observation')); });
+    expect([workspace.scrollTop, workspace.scrollLeft]).toEqual([1400, 83]);
+    await click([...host.querySelectorAll('.root-tabs [role="tab"]')].find(tab => tab.textContent === 'Main wallet')!);
+    expect(sent.at(-1)).toEqual({ ID: 'tab', Value: 'root/0' });
+    await show('root/0'); assertMainRoot();
+    await click(host.querySelector('.account-tabs [role="tab"]'));
+    expect(sent.at(-1)).toEqual({ ID: 'tab', Value: 'group/0' });
+    await show('group/0'); assertAccount();
+    await click(host.querySelector('.exchange-tab [role="tab"]'));
+    expect(sent.at(-1)).toEqual({ ID: 'tab', Value: 'exchange' });
+    await show('exchange');
+    workspace.scrollTop = 700; workspace.scrollLeft = 21;
+    await click(host.querySelector('[aria-label="Close Exchange"]'));
+    expect(sent.at(-1)).toEqual({ ID: 'tab', Value: 'group/0' });
+    await show('group/0'); assertAccount();
+    await click(host.querySelector('[data-action="open/owned-0"]'));
+    expect(sent.at(-1)).toEqual({ ID: 'open/owned-0', Value: '' });
+    expect(host.querySelector('main')!.textContent).not.toContain('Refreshed public inventory observation');
+  });
+
+  it.each([1, 2, 3, 4, 5])('shows full nonstablecoin Funding/Unified inventory on step %i while refreshing only observations around its focused draft', async step => {
+    let state = exchangeView(step);
+    await mount(state);
+    const field = 'field/' + amountFields[step - 1];
+    const input = host.querySelector<HTMLInputElement>(`[id="wallet-${field}"]`)!;
+    const main = host.querySelector('main')!;
+    const table = host.querySelector('table[aria-label="Bybit assets and networks"]')!;
+    const inventoryScroll = host.querySelector<HTMLElement>('.exchange-inventory-wrap')!;
+    expect([...table.querySelectorAll('tbody th[scope="row"]')].map(cell => cell.textContent)).toEqual(['BTC', 'ETH', 'USDT']);
+    expect(table.querySelector('tbody tr:nth-child(1) td:nth-child(2)')!.textContent).toBe('0.75');
+    expect(table.querySelector('tbody tr:nth-child(2) td:nth-child(3)')!.textContent).toBe('2.5');
+    expect(host.querySelector('table[aria-label="Bybit available stablecoin funds"]')).toBeNull();
+    expect(host.querySelector('[aria-current="step"]')!.textContent).toContain(String(step));
+    const draft = `${step}.125`;
+    await type(input, draft);
+    input.setSelectionRange(2, 2); main.scrollTop = 211; inventoryScroll.scrollTop = 75;
+    state = await update(state, next => {
+      find(next, 'fundBTC').Text = '0.5';
+      find(next, 'unifiedETH').Text = '3.25';
+      find(next, 'freeInventoryStatus').Text = 'Fresh Bybit Funding and Unified observations.';
+    });
+    expect(host.querySelector(`[id="wallet-${field}"]`)).toBe(input);
+    expect(document.activeElement).toBe(input);
+    expect(input.value).toBe(draft);
+    expect([input.selectionStart, input.selectionEnd]).toEqual([2, 2]);
+    expect(host.querySelector('main')).toBe(main); expect(main.scrollTop).toBe(211);
+    expect(host.querySelector('table[aria-label="Bybit assets and networks"]')).toBe(table);
+    expect(host.querySelector('.exchange-inventory-wrap')).toBe(inventoryScroll); expect(inventoryScroll.scrollTop).toBe(75);
+    expect(table.querySelector('tbody tr:nth-child(1) td:nth-child(2)')!.textContent).toBe('0.5');
+    expect(table.querySelector('tbody tr:nth-child(2) td:nth-child(3)')!.textContent).toBe('3.25');
+    const source = host.querySelector<HTMLSelectElement>('[id="wallet-field/freeAccount"]');
+    if (source) expect(source.value).toBe('bitcoin-mainnet:0');
+    expect(sent.filter(event => event.ID !== 'activity')).toEqual([{ ID: field, Value: draft }]);
+  });
+
   it.each(['0.12500', ''])('updates observations while retaining the focused %j draft, selection, caret and scroll', async draft => {
     let state = exchangeView();
     await mount(state);
@@ -108,7 +214,7 @@ describe('Exchange read-only refresh continuity', () => {
     amount.setSelectionRange(caret, caret);
     main.scrollTop = 287; main.scrollLeft = 13;
     const controls = [amount, account, asset];
-    const observations = [...main.querySelectorAll('.exchange-balances-wrap, .content-card > .node-column')];
+    const observations = [...main.querySelectorAll('.exchange-inventory-wrap, .content-card > .node-column')];
     const changed: MutationRecord[] = [];
     const observer = new MutationObserver(records => changed.push(...records));
     observer.observe(main, { subtree: true, attributes: true, characterData: true, childList: true });

@@ -40,8 +40,17 @@ func freeChoiceForCoin(t *testing.T, a *App, coin string) freeOwnedAsset {
 	return freeOwnedAsset{}
 }
 
-func TestFreeStablecoinsRemainVisibleOnAllFiveIndependentPages(t *testing.T) {
+func TestFreeAllReportedAssetsRemainVisibleOnAllFiveIndependentPages(t *testing.T) {
 	a, _, backend, source := stablecoinFreeFixture(t)
+	autoStatus(t, a)
+	connection, _, _ := a.freeTrackingStatus()
+	observed := nativeInventoryPage("USDT", "USDC", "ZEN", "BTC", "VENUECOIN")
+	observed.Rows[0].Funding.WalletBalance = "0"
+	observed.Rows[0].Funding.Available = "0"
+	observed.Rows[0].Unified = freeInventoryPool{State: "observed", WalletBalance: "12.5"}
+	observed.Rows[1].Funding.WalletBalance = "8.125"
+	observed.Rows[1].Unified = freeInventoryPool{State: "observed", WalletBalance: "9.5"}
+	a.freeData().inventory = &freeExchangeInventory{page: &observed, connection: connection}
 	backend.handler = func(_ uint64, method string, _, _ any) error {
 		t.Error("navigation acquired backend authority", method)
 		return errors.New("unexpected navigation call")
@@ -49,17 +58,20 @@ func TestFreeStablecoinsRemainVisibleOnAllFiveIndependentPages(t *testing.T) {
 	for _, step := range []string{"1", "2", "3", "4", "5"} {
 		a.event(webui.Event{ID: "wizardStep/" + step})
 		page := a.exchangePage()
-		summary, ok := findNode(page, "freeStablecoinBalances")
-		if !ok || summary.Kind != "column" || len(summary.Children) != 3 {
-			t.Fatal("compact stablecoin overview missing", step, summary)
+		summary, ok := findNode(page, "freeExchangeInventoryTable")
+		if !ok || summary.Kind != "column" || len(summary.Children) != 6 {
+			t.Fatal("complete reported-asset inventory missing", step, summary)
 		}
-		for _, expected := range []string{"Funding available", "Unified available", "USDT", "USDC", "12.5", "8.125", "9.5"} {
+		for _, expected := range []string{"Funding balance", "Unified balance", "USDT", "USDC", "ZEN", "BTC", "VENUECOIN", "12.5", "8.125", "9.5"} {
 			if !strings.Contains(viewText(summary), expected) {
-				t.Fatal("verified stablecoin balance missing", step, expected)
+				t.Fatal("reported asset balance missing", step, expected)
 			}
 		}
-		if summary.Children[1].Children[1].Text != "0" {
+		if !strings.HasPrefix(summary.Children[1].Children[1].Text, "0 ·") {
 			t.Fatal("observed zero was converted to unknown", summary)
+		}
+		if _, found := findNode(page, "freeStablecoinBalances"); found {
+			t.Fatal("superseded two-coin table remains visible")
 		}
 		if _, ok := findNode(page, "freeRefreshBalances"); !ok {
 			t.Fatal("current pools cannot be refreshed on this page", step)
@@ -68,9 +80,9 @@ func TestFreeStablecoinsRemainVisibleOnAllFiveIndependentPages(t *testing.T) {
 			t.Fatal("visiting a custody page changed the deposit descriptor")
 		}
 	}
-	a.freeData().balances = []wizardBalance{}
-	if summary := a.freeStablecoinBalances(); strings.Count(viewText(summary), "Not yet verified") != 4 {
-		t.Fatal("unknown stablecoins became zero", summary)
+	a.freeData().inventory.page = nil
+	if summary, _ := findNode(a.exchangePage(), "freeExchangeInventoryTable"); len(summary.Children) != 1 {
+		t.Fatal("unobserved assets were fabricated", summary)
 	}
 }
 
@@ -264,7 +276,7 @@ func TestFreeStablecoinAutomaticRefreshIsReadOnlyAndDiscardsStaleObservations(t 
 			if change == "generation" && !a.state.Locked {
 				t.Fatal("generation change did not invalidate the session")
 			}
-			if change == "error" && (len(u.balances) != 0 || !strings.Contains(viewText(a.freeStablecoinBalances()), "Not yet verified")) {
+			if change == "error" && (len(u.balances) != 0 || wizardAvailable(a.freeBalances(), "UNIFIED", "USDC") != "") {
 				t.Fatal("failed overview retained spendable or zero balance")
 			}
 		})

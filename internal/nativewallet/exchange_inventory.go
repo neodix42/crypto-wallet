@@ -96,7 +96,7 @@ type freeExchangeInventory struct {
 }
 
 func (a *App) nextFreeInventory() bool {
-	if a.wizard == nil || (a.wizard.viewStep != 0 && a.wizard.viewStep != 1 && a.wizard.viewStep != 5) {
+	if a.wizard == nil || a.wizard.viewStep < 0 || a.wizard.viewStep > 5 {
 		return false
 	}
 	u := a.freeData()
@@ -233,7 +233,7 @@ func (a *App) freeInventoryNodes(step int, disabled bool) []webui.Node {
 		p := r.page
 		status = "Assets " + strconv.Itoa(r.offset+1) + "–" + strconv.Itoa(r.offset+len(p.Rows)) + " of " + strconv.Itoa(p.Total) + ". Balances observed " + inventoryTime(p.LedgerObservedAt) + "; networks observed " + inventoryTime(p.ObservedAt) + "."
 		if p.Total == 0 {
-			status = "No nonzero Funding or Unified holdings were reported."
+			status = "No Funding or Unified assets were reported."
 			if p.State != "observed" {
 				status = "Funding and Unified holdings could not be fully retrieved."
 			}

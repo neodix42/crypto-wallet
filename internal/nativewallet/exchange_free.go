@@ -220,22 +220,6 @@ func (a *App) freeRefreshTransferDrafts() {
 	}
 }
 
-func (a *App) freeStablecoinBalances() webui.Node {
-	rows := []webui.Node{row(label("Asset"), label("Funding available"), label("Unified available"))}
-	for _, coin := range []string{"USDT", "USDC"} {
-		values := []webui.Node{label(coin)}
-		for _, kind := range []string{"FUND", "UNIFIED"} {
-			value := wizardAvailable(a.freeBalances(), kind, coin)
-			if _, err := exchangeInputAtomic(value); err != nil {
-				value = "Not yet verified"
-			}
-			values = append(values, label(value))
-		}
-		rows = append(rows, row(values...))
-	}
-	return webui.Node{Kind: "column", ID: "freeStablecoinBalances", Children: rows}
-}
-
 func (a *App) freeExchangeField(key string) bool {
 	if !strings.HasPrefix(key, "free") {
 		return false
@@ -456,7 +440,7 @@ func (a *App) freeExchangePage(step int, disabled bool) []webui.Node {
 	if step == 1 {
 		assetLabel = "Asset to deposit"
 	}
-	nodes := []webui.Node{a.freeStablecoinBalances(), a.button("freeRefreshBalances", "Refresh balances", disabled || !sourceOK || a.busy)}
+	nodes := []webui.Node{a.button("freeRefreshBalances", "Refresh balances", disabled || !sourceOK || a.busy)}
 	nodes = append(nodes, a.freeAutomaticReadNodes()...)
 	if step == 1 || step == 3 {
 		selection := row(a.combo("freeAccount", "Network / source account", accounts), a.combo("freeAsset", assetLabel, assets))
@@ -603,9 +587,7 @@ func (a *App) freeExchangePage(step int, disabled bool) []webui.Node {
 		}
 		nodes = append(nodes, field, a.button("freeWithdraw", "Withdraw", blocked || !valid || a.freeWithdrawalBlocked(d)))
 	}
-	if step == 1 || step == 5 {
-		nodes = append(nodes, a.freeInventoryNodes(step, disabled)...)
-	}
+	nodes = append(nodes, a.freeInventoryNodes(step, disabled)...)
 	if step == 5 {
 		nodes = append(nodes, a.freeWithdrawalHistoryNodes(disabled)...)
 	}
@@ -918,6 +900,9 @@ func (a *App) freeWork(title string, writing bool, fn func(uint64) (freeExchange
 				message += " Saved exchange details could not be refreshed (" + ipc.ClassifyErrorCode(reloadError) + "). The returned result and original operation ID are retained."
 			}
 			a.notice(message)
+			if update.result.Kind == "transfer" && (update.result.Stage == 2 || update.result.Stage == 4) {
+				a.freeTransferResultDialog(update.result.wizardResult, message)
+			}
 		}
 	})
 }

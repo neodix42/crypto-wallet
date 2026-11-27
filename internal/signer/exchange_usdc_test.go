@@ -1,6 +1,7 @@
 package signer
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -95,9 +96,11 @@ func TestUSDCPrepareRestrictsBaseQuoteFeesAndFunding(t *testing.T) {
 	if err != nil {
 		t.Fatal("USDC funding denied", err)
 	}
+	prepared, confirmations := op, len(ui.summaries)
 	op = authorizeExchange(t, e, ui, op)
-	if !strings.Contains(ui.summaries[len(ui.summaries)-1], "123.45 USDC") {
-		t.Fatal("funding approval hid exact USDC quantity")
+	var request bybit.TransferRequest
+	if json.Unmarshal([]byte(op.Payload), &request) != nil || op.ID != prepared.ID || op.Digest != prepared.Digest || op.Payload != prepared.Payload || request.TransferID != exchangeUUID(op.ID) || request.Coin != "USDC" || request.Amount != "123.45" || request.FromAccountType != "FUND" || request.ToAccountType != "UNIFIED" || len(ui.summaries) != confirmations {
+		t.Fatal("session funding changed exact USDC authority or requested confirmation")
 	}
 	if _, err := e.SignExchangeRequest(exchangeRequest(op)); err != nil {
 		t.Fatal(err)
