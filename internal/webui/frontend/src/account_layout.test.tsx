@@ -34,7 +34,9 @@ describe('account-owned wallet navigation and controls', () => {
     const wallet = row('base-0'), emit = vi.fn(), page = account(0, 1, [wallet]);
     wallet.Children![1].Text = '1.2346 ETH'; wallet.Children![1].Tooltip = 'Full balance: 1.23456789123456789 ETH';
     const usd = wallet.Children![2]; usd.Value = 'loading'; usd.Text = 'Loading…'; usd.Tooltip = 'Waiting for fresh prices.';
-    await render(<PublicContent page={page} emit={emit}/>);
+    // Each IPC view owns new JSON; later fixture edits cannot mutate the
+    // already-rendered observation retained by the public-node memoization.
+    await render(<PublicContent page={structuredClone(page)} emit={emit}/>);
     expect([...host.querySelectorAll('thead th')].map(cell => cell.textContent)).toEqual(['Network', 'Native balance', 'In USD', 'Receive address', '']);
     expect(host.querySelector('tbody tr')!.children).toHaveLength(5);
     expect(host.querySelector('[aria-label="Fetching USD balance"]')).not.toBeNull();
@@ -44,14 +46,14 @@ describe('account-owned wallet navigation and controls', () => {
     await click(qr); await click(copy);
     expect(emit.mock.calls).toEqual([['receive/base-0'], ['copyReceive/base-0', '0x' + '1'.repeat(40)]]);
     usd.Value = 'partial'; usd.Text = '$12.34 (partial)'; usd.Tooltip = 'USDC included; ZEN price unavailable.';
-    await render(<PublicContent page={page} emit={emit}/>);
+    await render(<PublicContent page={structuredClone(page)} emit={emit}/>);
     expect(host.querySelector('.wallet-usd-balance.partial')!.textContent).toBe('$12.34 (partial)');
     expect(host.querySelector('.wallet-usd-balance')!.getAttribute('title')).toBe(usd.Tooltip);
     expect(host.querySelector('[aria-label="Fetching USD balance"]')).toBeNull();
-    usd.Value = 'ready'; usd.Text = '$15.67'; await render(<PublicContent page={page} emit={emit}/>);
+    usd.Value = 'ready'; usd.Text = '$15.67'; await render(<PublicContent page={structuredClone(page)} emit={emit}/>);
     expect(host.querySelector('.wallet-usd-balance.ready')!.textContent).toBe('$15.67');
     const actions = wallet.Children![4].Children!; actions[1].Disabled = true;
-    await render(<PublicContent page={page} emit={emit}/>); await click(host.querySelector('[aria-label="Show receive QR code"]'));
+    await render(<PublicContent page={structuredClone(page)} emit={emit}/>); await click(host.querySelector('[aria-label="Show receive QR code"]'));
     expect(emit).toHaveBeenCalledTimes(2);
   });
   it('retains complete network names and exact values beside separate address actions at supported font sizes', async () => {

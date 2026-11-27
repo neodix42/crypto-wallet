@@ -98,20 +98,22 @@ func (a *App) nextFreeAutomaticRead() bool {
 	} else {
 		r.statusAt = now
 	}
-	epoch, generation, revision, view := a.epoch, a.core.Generation(), a.exchangeRevision, w.viewStep
+	epoch, generation, revision, view := a.epoch, a.core.Generation(), u.readRevision, w.viewStep
 	priorStatus := string(a.exchange)
 	var priorWizard exchange.WizardState
 	hadWizard := w.state != nil
 	if hadWizard {
 		priorWizard = *w.state
 	}
+	ctx, cancel := a.freeReadContext("deposit")
 	a.render()
 	go func() {
+		defer cancel()
 		var preview wizardDepositPreview
 		var raw json.RawMessage
 		var err error
 		if kind == "deposit" {
-			err = a.callAt(generation, "exchangeDepositPreview", map[string]string{"accountId": account.ID, "assetId": asset.ID}, &preview)
+			err = a.callExchangeRead(ctx, generation, "exchangeDepositPreview", map[string]string{"accountId": account.ID, "assetId": asset.ID}, &preview)
 		} else {
 			err = a.callAt(generation, "exchangeStatus", struct{}{}, &raw)
 		}
@@ -135,7 +137,7 @@ func (a *App) nextFreeAutomaticRead() bool {
 				a.lock()
 				return
 			}
-			if a.state.Locked || a.busy || a.background || !a.state.RecoveryConfirmed || a.active != "exchange" || a.wizard != w || w.free != u || u.automatic != r || w.viewStep != view || a.exchangeRevision != revision || a.freeAutomaticIdentity() != identity || string(a.exchange) != priorStatus {
+			if a.state.Locked || a.busy || a.background || !a.state.RecoveryConfirmed || a.active != "exchange" || a.wizard != w || w.free != u || u.automatic != r || w.viewStep != view || u.readRevision != revision || a.freeAutomaticIdentity() != identity || string(a.exchange) != priorStatus {
 				stale()
 				return
 			}
@@ -149,6 +151,9 @@ func (a *App) nextFreeAutomaticRead() bool {
 				if err != nil {
 					u.preview = nil
 					r.depositReason = safeError(err)
+					if ipc.ClassifyErrorCode(err) == "EXCHANGE_DEPOSIT_ROUTE_UNAVAILABLE" {
+						r.depositReason = "Bybit does not report a unique supported deposit route for " + asset.Symbol + " on " + a.network(account.Network).Name + " matching this exact asset. Check the asset's available networks below."
+					}
 				} else {
 					u.preview, r.depositReason = &preview, ""
 				}
@@ -220,12 +225,15 @@ func (a *App) freeAutomaticReadNodes() []webui.Node {
 	statusScope.account, statusScope.asset = "", ""
 	statusCurrent := r != nil && r.statusScope == statusScope
 	depositCurrent := r != nil && r.depositScope == identity
-	var nodes []webui.Node
+	status := node("label", "freeAutomaticStatus", "", "")
+	deposit := node("label", "freeAutomaticDeposit", "", "")
+	group := node("column", "freeAutomaticObservations", "", "")
+	group.Children = []webui.Node{status, deposit}
 	if statusCurrent && r.statusReason != "" {
-		nodes = append(nodes, node("label", "freeAutomaticStatus", "Bybit connection could not be refreshed. "+r.statusReason+" Checking again automatically.", ""))
+		group.Children[0].Text = "Bybit connection could not be refreshed. " + r.statusReason + " Checking again automatically."
 	}
 	if a.exchangeWizardData().viewStep > 1 {
-		return nodes
+		return []webui.Node{group}
 	}
 	message := "The selected deposit address loads automatically."
 	connection, _, valid := a.freeTrackingStatus()
@@ -238,7 +246,8 @@ func (a *App) freeAutomaticReadNodes() []webui.Node {
 	} else if depositCurrent && r.depositReason != "" {
 		message = "Deposit address unavailable. " + r.depositReason + " Checking again automatically."
 	} else if a.freePreviewCurrent() {
-		return nodes
+		return []webui.Node{group}
 	}
-	return append(nodes, node("label", "freeAutomaticDeposit", message, ""))
+	group.Children[1].Text = message
+	return []webui.Node{group}
 }

@@ -220,28 +220,36 @@ func (c *Client) coinInfo(ctx context.Context, coin string, depositOnly bool) (C
 	seen := map[string]bool{}
 	validCount := 0
 	for _, rawChain := range shape.Rows[0].Chains {
-		// A network identifier must remain unambiguous, including on an invalid
-		// row. Other malformed fields are local to that network; USDT commonly
-		// has many unrelated networks in the same authenticated response.
+		// A missing service identifier cannot authorize a request. Preserve its
+		// independent identity evidence so route matching can still reject a
+		// possible competing network while ignoring a provably foreign row.
 		var identity struct {
-			Chain           string          `json:"chain"`
+			Chain           json.RawMessage `json:"chain"`
 			ChainType       json.RawMessage `json:"chainType"`
 			ContractAddress json.RawMessage `json:"contractAddress"`
 		}
-		if json.Unmarshal(rawChain, &identity) != nil || !required(rawChain, "chain") || !identifier(identity.Chain, 40) {
-			return Coin{}, &CoinMetadataError{Field: "IDENTITY"}
+		var name string
+		if json.Unmarshal(rawChain, &identity) != nil || !required(rawChain, "chain") || json.Unmarshal(identity.Chain, &name) != nil || !identifier(name, 40) {
+			result.UnidentifiedChains = append(result.UnidentifiedChains, unidentifiedChain(identity.ChainType, identity.ContractAddress))
+			continue
 		}
-		if seen[identity.Chain] {
+		if seen[name] {
 			return Coin{}, &CoinMetadataError{Field: "DUPLICATE_CHAIN"}
 		}
-		seen[identity.Chain] = true
+		seen[name] = true
 		var chain Chain
-		if json.Unmarshal(rawChain, &chain) != nil {
+		var decodeErr error
+		if depositOnly {
+			chain, decodeErr = depositChain(rawChain)
+		} else {
+			decodeErr = json.Unmarshal(rawChain, &chain)
+		}
+		if decodeErr != nil {
 			// Retain independently decoded route identity for ambiguity checks.
 			// A malformed alternate route must not make a competing valid row
 			// win by losing its matching label/contract. No limits or flags from
 			// the partial decode can authorize a deposit or withdrawal.
-			chain = Chain{Chain: identity.Chain}
+			chain = Chain{Chain: name}
 			if json.Unmarshal(identity.ChainType, &chain.ChainType) != nil || !boundedText(chain.ChainType, 120, false) {
 				chain.ChainType = ""
 			}
@@ -249,7 +257,7 @@ func (c *Client) coinInfo(ctx context.Context, coin string, depositOnly bool) (C
 				chain.ContractAddress = ""
 			}
 			result.Chains = append(result.Chains, chain)
-			result.InvalidChains[identity.Chain] = "IDENTITY"
+			result.InvalidChains[name] = "IDENTITY"
 			continue
 		}
 		result.Chains = append(result.Chains, chain)
@@ -280,7 +288,11 @@ func (c *Client) coinInfo(ctx context.Context, coin string, depositOnly bool) (C
 		}
 	}
 	if validCount == 0 {
-		return Coin{}, &CoinMetadataError{Field: result.InvalidChains[result.Chains[0].Chain]}
+		field := "IDENTITY"
+		if len(result.Chains) != 0 {
+			field = result.InvalidChains[result.Chains[0].Chain]
+		}
+		return Coin{}, &CoinMetadataError{Field: field}
 	}
 	return result, nil
 }

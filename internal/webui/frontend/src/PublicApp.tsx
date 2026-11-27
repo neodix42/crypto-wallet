@@ -1,10 +1,11 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react';
+import { memo, useCallback, useEffect, useId, useRef, useState, type ReactElement, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react';
 import type { ErrorNotice, Node, Page, View, WalletEvent } from './types';
 import { applyAppearance, inputWithinLimit, isAssetTable, isWalletRow, validView } from './protocol';
 import { DialogHost } from './Dialog';
 import { appendErrorNotice } from './error_notices';
 import { ExplorerLink, TransactionTable } from './TransactionTable';
 import { AddressBookIcon, CopyIcon, ExchangeIcon, InfoIcon, LockIcon, Mark, PlusIcon, QRIcon, RefreshIcon, SaveAddressIcon, SettingsIcon } from './icons';
+import { samePublicNode } from './public_nodes';
 
 type Emit = (id: string, value?: string) => void;
 const publicFieldLimit = 4096;
@@ -60,6 +61,22 @@ function isStablecoinBalanceTable(node: Node): boolean {
 function StablecoinBalances({ node }: { node: Node }) {
   const [head, ...rows] = node.Children!;
   return <div className="exchange-balances-wrap"><table className="exchange-balances" aria-label="Bybit available stablecoin funds"><thead><tr>{head.Children!.map((cell, index) => <th key={index} scope="col">{cell.Text}</th>)}</tr></thead><tbody>{rows.map((row, index) => <tr key={row.ID || index}>{row.Children!.map((cell, column) => column === 0 ? <th key={column} scope="row">{cell.Text}</th> : <td key={column} title={cell.Tooltip}>{cell.Text}</td>)}</tr>)}</tbody></table></div>;
+}
+
+function isExchangeInventoryTable(node: Node): boolean {
+  const rows = node.Children || [], headers = ['Asset', 'Funding balance', 'Unified balance', 'Network', 'Deposit', 'Withdrawal'];
+  if (node.ID !== 'freeExchangeInventoryTable' || !rows.length || !rows.every(row => row.Kind === 'row' && row.Children?.length === headers.length && row.Children.every(cell => cell.Kind === 'label' && !cell.Children?.length && !cell.Options?.length))) return false;
+  if (!rows[0].Children!.every((cell, index) => cell.Text === headers[index])) return false;
+  const seen = new Set<string>();
+  return rows.slice(1).every(row => {
+    if (!row.ID.startsWith('freeInventory/') || seen.has(row.ID)) return false;
+    seen.add(row.ID); return true;
+  });
+}
+
+function ExchangeInventory({ node }: { node: Node }) {
+  const [head, ...rows] = node.Children!;
+  return <div className="exchange-inventory-wrap" role="region" aria-label="Bybit assets and networks" tabIndex={0}><table className="exchange-inventory" aria-label="Bybit assets and networks"><caption>Bybit assets and networks</caption><thead><tr>{head.Children!.map((cell, index) => <th key={index} scope="col">{cell.Text}</th>)}</tr></thead><tbody>{rows.map(row => <tr key={row.ID}>{row.Children!.map((cell, column) => column === 0 ? <th key={column} scope="row" title={cell.Tooltip || undefined}>{cell.Text}</th> : <td key={column} title={cell.Tooltip || undefined}>{cell.Text}</td>)}</tr>)}</tbody></table></div>;
 }
 
 function isWithdrawalRequestsTable(node: Node): boolean {
@@ -164,7 +181,7 @@ function ExchangeSteps({ node, emit }: { node: Node; emit: Emit }) {
   })}</ol>;
 }
 
-export function PublicNode({ node, emit }: { node: Node; emit: Emit }) {
+function PublicNodeView({ node, emit }: { node: Node; emit: Emit }): ReactElement | null {
   const children = () => (node.Children || []).map((child, index) => <PublicNode key={child.ID || `${child.Kind}-${index}`} node={child} emit={emit}/>);
   switch (node.Kind) {
     case 'heading': return <h2 className="node-heading" title={node.Tooltip}>{node.Text}</h2>;
@@ -172,7 +189,7 @@ export function PublicNode({ node, emit }: { node: Node; emit: Emit }) {
     case 'separator': return <hr/>;
     case 'transactionTable': return <TransactionTable node={node}/>;
     case 'explorer': return <ExplorerLink node={node}/>;
-    case 'column': return node.ID.startsWith('bookComposer/') ? <>{children()}</> : isAssetTable(node) ? <AssetTable node={node} emit={emit}/> : isStablecoinBalanceTable(node) ? <StablecoinBalances node={node}/> : isWithdrawalRequestsTable(node) ? <WithdrawalRequests node={node}/> : <div className="node-column">{children()}</div>;
+    case 'column': return node.ID.startsWith('bookComposer/') ? <>{children()}</> : isAssetTable(node) ? <AssetTable node={node} emit={emit}/> : isExchangeInventoryTable(node) ? <ExchangeInventory node={node}/> : isStablecoinBalanceTable(node) ? <StablecoinBalances node={node}/> : isWithdrawalRequestsTable(node) ? <WithdrawalRequests node={node}/> : <div className="node-column">{children()}</div>;
     case 'row': {
       if (node.ID === 'exchangeSteps') return <ExchangeSteps node={node} emit={emit}/>;
       if (node.ID.startsWith('walletSections/') || node.ID === 'settingsSections') return <nav className="wallet-sections" role="tablist" aria-label={node.Text}>{(node.Children || []).map(child => <button key={child.ID} type="button" role="tab" aria-selected={child.Text === node.Value} className={child.Text === node.Value ? 'selected' : ''} disabled={child.Disabled} data-action={child.ID} onClick={() => emit(child.ID)}>{child.Text}</button>)}</nav>;
@@ -211,6 +228,8 @@ export function PublicNode({ node, emit }: { node: Node; emit: Emit }) {
     }
   }
 }
+
+export const PublicNode = memo(PublicNodeView, (before, after) => before.emit === after.emit && samePublicNode(before.node, after.node));
 
 function findPublicNode(nodes: Node[] | null | undefined, id: string): Node | undefined {
   for (const node of nodes || []) {
@@ -374,17 +393,17 @@ export function PublicApp() {
   const [localErrors, setLocalErrors] = useState<ErrorNotice[]>([]), nextError = useRef(0);
   const queue = useRef(Promise.resolve()), clipboardQueue = useRef(Promise.resolve()), live = useRef(true), currentView = useRef(blank), copyRequest = useRef(0);
   const copyTarget = useRef<{ ID: string; Value: string; page: string } | null>(null);
-  const copyable = (ID: string, Value: string, state = currentView.current) => {
+  const copyable = useCallback((ID: string, Value: string, state = currentView.current) => {
     const pages = state.Pages || [], page = pages.find(page => page.ID === state.Active) || pages[0];
     const matches = (nodes: Node[]): boolean => nodes.some(node => node.Kind === 'button' && node.ID === ID && !node.Disabled && node.Value === Value || matches(node.Children || []));
     return !!Value && matches(page?.Nodes || []);
-  };
-  const reportClientError = (message: string, operation = 'Wallet action', code = 'REQUEST_FAILED') => {
+  }, []);
+  const reportClientError = useCallback((message: string, operation = 'Wallet action', code = 'REQUEST_FAILED') => {
     const notice = { ID: 'client-' + ++nextError.current, Title: 'Operation failed', Operation: operation, Code: code, Message: message };
     setLocalErrors(queue => appendErrorNotice(queue, notice));
-  };
-  const copyFeedback = (message: string) => { setStatus(message); setCopyFeedbackRevision(revision => revision + 1); };
-  const emit: Emit = (ID, Value = '') => {
+  }, []);
+  const copyFeedback = useCallback((message: string) => { setStatus(message); setCopyFeedbackRevision(revision => revision + 1); }, []);
+  const emit = useCallback<Emit>((ID, Value = '') => {
     if (ID.startsWith('copyReceive/')) {
       const request = ++copyRequest.current, page = currentView.current.Active;
       if (!copyable(ID, Value)) { copyTarget.current = null; reportClientError('Could not copy address. Try again. The displayed address is no longer available as the current copy target.', 'Copy receiving address', 'COPY_TARGET_CHANGED'); return; }
@@ -415,7 +434,7 @@ export function PublicApp() {
       if (ID === 'ackError' && currentView.current.ErrorNotice?.ID !== Value) return;
       if (await bridge.Event(event) !== true && ID !== 'activity' && !(ID === 'ackError' && currentView.current.ErrorNotice?.ID !== Value)) throw new Error('Unavailable');
     }).catch(() => { if (live.current && ID !== 'activity' && !(ID === 'ackError' && currentView.current.ErrorNotice?.ID !== Value)) reportClientError('Request failed. Check wallet state before retrying. The wallet rejected this action or became unavailable before completion.', ID === 'ackError' ? 'Acknowledge error' : 'Wallet action', 'WALLET_REQUEST_FAILED'); });
-  };
+  }, [copyable, copyFeedback, reportClientError]);
   useEffect(() => {
     live.current = true; applyAppearance();
     let disposed = false, pushed = false;

@@ -1,0 +1,295 @@
+package nativewallet
+
+import (
+	"context"
+	"strconv"
+	"strings"
+	"time"
+
+	"localwallet/internal/ipc"
+	"localwallet/internal/webui"
+)
+
+type exchangeReadBackend interface {
+	CallExchangeReadAt(context.Context, uint64, string, any, any) error
+}
+
+// Only public observations use this transport. Approval and execution always
+// keep the foreground request lifecycle and their original operation identity.
+func (a *App) callExchangeRead(ctx context.Context, generation uint64, method string, body, out any) error {
+	if reader, ok := a.core.(exchangeReadBackend); ok {
+		return reader.CallExchangeReadAt(ctx, generation, method, body, out)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return a.callAt(generation, method, body, out)
+}
+
+func (a *App) freeReadContext(kind string) (context.Context, context.CancelFunc) {
+	u := a.freeData()
+	if u.readCancels == nil {
+		u.readCancels = map[string]context.CancelFunc{}
+	}
+	if old := u.readCancels[kind]; old != nil {
+		old()
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	u.readCancels[kind] = cancel
+	return ctx, cancel
+}
+
+func (a *App) stopFreeObservationReads() {
+	if a.wizard == nil || a.wizard.free == nil {
+		return
+	}
+	u := a.wizard.free
+	for key, cancel := range u.readCancels {
+		cancel()
+		delete(u.readCancels, key)
+	}
+	u.balanceSerial++
+	u.balanceChecking = false
+	if r := u.automatic; r != nil {
+		r.serial++
+		r.checking, r.kind = false, ""
+	}
+	if r := u.inventory; r != nil {
+		r.serial++
+		r.checking = false
+		if r.page == nil {
+			r.checkedAt = time.Time{}
+		}
+	}
+}
+
+type freeInventoryPool struct {
+	State, WalletBalance, Available, AvailableKind, Error string
+}
+type freeInventoryNetwork struct {
+	Chain, ChainType, ContractAddress, State, Error string
+	DepositEnabled, WithdrawEnabled                 bool
+}
+type freeInventoryRow struct {
+	Coin                       string
+	Funding, Unified           freeInventoryPool
+	NetworkState, NetworkError string
+	Networks                   []freeInventoryNetwork
+}
+type freeInventoryPage struct {
+	Provider, State, Coverage, ObservedAt, LedgerObservedAt string
+	FundingState, FundingError, UnifiedState, UnifiedError  string
+	Rows                                                    []freeInventoryRow
+	Total                                                   int
+	Cursor, NextCursor                                      string
+	Limited                                                 bool
+}
+type freeExchangeInventory struct {
+	page           *freeInventoryPage
+	connection     freeTrackingConnection
+	checking       bool
+	serial         uint64
+	checkedAt      time.Time
+	reason, cursor string
+	previous       []string
+	offset         int
+}
+
+func (a *App) nextFreeInventory() bool {
+	if a.wizard == nil || (a.wizard.viewStep != 0 && a.wizard.viewStep != 1 && a.wizard.viewStep != 5) {
+		return false
+	}
+	u := a.freeData()
+	connection, _, valid := a.freeTrackingStatus()
+	if u.inventory != nil && valid && u.inventory.connection == connection && (u.inventory.checking || !u.inventory.checkedAt.IsZero() && time.Since(u.inventory.checkedAt) < time.Minute) {
+		return false
+	}
+	return a.startFreeInventory(false, false)
+}
+
+func (a *App) startFreeInventory(more, user bool) bool {
+	u := a.freeData()
+	if u.inventory == nil {
+		u.inventory = &freeExchangeInventory{}
+	}
+	r := u.inventory
+	cursor, mode := "", "refresh"
+	if more {
+		if r.page == nil || r.page.NextCursor == "" {
+			return false
+		}
+		cursor, mode = r.page.NextCursor, "next"
+	} else if !user && r.cursor != "" && r.page != nil {
+		cursor, mode = r.cursor, "same"
+	}
+	return a.readFreeInventory(cursor, mode, user)
+}
+
+func (a *App) readFreeInventory(cursor, mode string, user bool) bool {
+	if a.closed || a.state.Locked || !a.state.RecoveryConfirmed || a.busy || a.background || a.active != "exchange" || a.selectedExchangeProvider().ID != "bybit" {
+		return false
+	}
+	connection, _, valid := a.freeTrackingStatus()
+	if !valid || !connection.Connected || connection.Provider != "bybit" {
+		return false
+	}
+	u := a.freeData()
+	if u.inventory == nil {
+		u.inventory = &freeExchangeInventory{}
+	}
+	r := u.inventory
+	if r.checking {
+		return false
+	}
+	if r.connection != connection {
+		r.page, r.previous, r.cursor, r.offset = nil, nil, "", 0
+		r.connection = connection
+		cursor, mode = "", "refresh"
+	}
+	r.checking, r.checkedAt = true, time.Now()
+	r.serial++
+	serial, epoch, generation := r.serial, a.epoch, a.core.Generation()
+	revision, view := u.readRevision, a.wizard.viewStep
+	identity := a.freeAutomaticIdentity()
+	ctx, cancel := a.freeReadContext("inventory")
+	a.render()
+	go func() {
+		defer cancel()
+		var page freeInventoryPage
+		err := a.callExchangeRead(ctx, generation, "exchangeInventory", map[string]string{"cursor": cursor}, &page)
+		a.ui.Dispatch(func() {
+			if r.serial != serial {
+				return
+			}
+			r.checking = false
+			if a.closed || a.epoch != epoch || a.wizard == nil || a.wizard.free != u || u.inventory != r {
+				return
+			}
+			if a.core.Generation() != generation {
+				a.lock()
+				return
+			}
+			current, _, currentValid := a.freeTrackingStatus()
+			if !currentValid || current != connection || a.active != "exchange" || a.busy || a.background || a.state.Locked || !a.state.RecoveryConfirmed || a.selectedExchangeProvider().ID != "bybit" || u.readRevision != revision || a.wizard.viewStep != view || a.freeAutomaticIdentity() != identity {
+				r.checkedAt = time.Time{}
+				return
+			}
+			if err == nil && (page.Provider != "bybit" || page.Rows == nil || len(page.Rows) > 32 || page.Total < len(page.Rows) || page.Total > 8192 || len(page.Cursor) > 64 || len(page.NextCursor) > 64) {
+				err = ipc.NewRequestError("PROVIDER_INVALID_RESPONSE")
+			}
+			if err != nil {
+				r.reason = safeError(err)
+				if user {
+					a.reportError("Reading Bybit assets and networks", err)
+				}
+			} else {
+				switch mode {
+				case "next":
+					r.previous = append(r.previous, r.cursor)
+					r.offset += len(r.page.Rows)
+				case "previous":
+					r.previous = r.previous[:len(r.previous)-1]
+					r.offset -= len(page.Rows)
+				case "same":
+				default:
+					r.previous, r.offset = nil, 0
+				}
+				r.page, r.cursor, r.reason = &page, page.Cursor, ""
+			}
+			a.render()
+		})
+	}()
+	return true
+}
+
+func inventoryPoolText(pool freeInventoryPool) string {
+	if pool.State == "not-reported" {
+		return "Not reported"
+	}
+	if pool.State != "observed" || pool.WalletBalance == "" {
+		return "Unavailable"
+	}
+	text := pool.WalletBalance
+	if pool.AvailableKind == "transferable" && pool.Available != "" {
+		return text + " · transferable " + pool.Available
+	}
+	return text + " · transferable unknown"
+}
+
+func (a *App) freeInventoryNodes(step int, disabled bool) []webui.Node {
+	u := a.freeData()
+	r := u.inventory
+	connection, _, valid := a.freeTrackingStatus()
+	current := valid && connection.Connected && r != nil && r.connection == connection
+	status := "All held assets in Funding and Unified load automatically."
+	if !valid || !connection.Connected {
+		status = "Connect Bybit to read Funding and Unified assets and their networks."
+	}
+	if current && r.checking {
+		status = "Reading Bybit assets and networks…"
+	}
+	table := webui.Node{Kind: "column", ID: "freeExchangeInventoryTable", Children: []webui.Node{row(label("Asset"), label("Funding balance"), label("Unified balance"), label("Network"), label("Deposit"), label("Withdrawal"))}}
+	if current && r.page != nil {
+		p := r.page
+		status = "Assets " + strconv.Itoa(r.offset+1) + "–" + strconv.Itoa(r.offset+len(p.Rows)) + " of " + strconv.Itoa(p.Total) + ". Balances observed " + inventoryTime(p.LedgerObservedAt) + "; networks observed " + inventoryTime(p.ObservedAt) + "."
+		if p.Total == 0 {
+			status = "No nonzero Funding or Unified holdings were reported."
+			if p.State != "observed" {
+				status = "Funding and Unified holdings could not be fully retrieved."
+			}
+		}
+		if p.State != "observed" {
+			status += " Some balances or networks are unavailable; unknown values are not zero."
+		}
+		if p.Limited {
+			status += " Some owned-wallet route links could not be enumerated."
+		}
+		for _, asset := range p.Rows {
+			networks := asset.Networks
+			if len(networks) == 0 {
+				networks = []freeInventoryNetwork{{State: "unknown"}}
+			}
+			for index, network := range networks {
+				name := network.ChainType
+				if name == "" {
+					name = network.Chain
+				}
+				if name == "" {
+					name = "Network unavailable"
+				}
+				if network.Chain != "" && !strings.EqualFold(network.Chain, name) {
+					name += " (" + network.Chain + ")"
+				}
+				deposit, withdraw := "Unavailable", "Unavailable"
+				if network.State == "observed" {
+					deposit, withdraw = "Suspended", "Suspended"
+					if network.DepositEnabled {
+						deposit = "Available"
+					}
+					if network.WithdrawEnabled {
+						withdraw = "Available"
+					}
+				}
+				line := row(label(asset.Coin), label(inventoryPoolText(asset.Funding)), label(inventoryPoolText(asset.Unified)), label(name), label(deposit), label(withdraw))
+				line.ID = "freeInventory/" + asset.Coin + "/" + strconv.Itoa(index)
+				line.Children[3].Tooltip = network.ContractAddress
+				table.Children = append(table.Children, line)
+			}
+		}
+	}
+	if current && r.reason != "" {
+		status += " Refresh failed. " + r.reason
+	}
+	refresh := a.button("freeRefreshInventory", "Refresh assets and networks", disabled || a.busy || !valid || !connection.Connected || current && r.checking)
+	previous := a.button("freePreviousInventory", "Previous assets", disabled || a.busy || !current || r.checking || len(r.previous) == 0)
+	more := a.button("freeMoreInventory", "More assets", disabled || a.busy || !current || r.checking || r.page == nil || r.page.NextCursor == "")
+	group := webui.Node{Kind: "column", ID: "freeExchangeInventory", Children: []webui.Node{node("label", "freeInventoryStatus", status, ""), label("Venue balances are held by Bybit. Networks below are current deposit and withdrawal options; they do not identify where those balances originated. Transfers and withdrawals require fresh available-funds checks."), table, row(refresh, previous, more)}}
+	return []webui.Node{group}
+}
+
+func inventoryTime(value string) string {
+	if t, err := time.Parse(time.RFC3339Nano, value); err == nil {
+		return t.Local().Format("15:04:05")
+	}
+	return "at an unknown time"
+}

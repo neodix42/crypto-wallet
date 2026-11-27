@@ -25,7 +25,7 @@ func nativeRoute(network, symbol string) (model.Account, model.Asset) {
 }
 
 func TestExchangeRoutesUseActualWalletRegistryIdentities(t *testing.T) {
-	labels := map[string]string{"ethereum-mainnet": "Ethereum", "base-mainnet": "Base", "hyperevm-mainnet": "HyperEVM", "near-mainnet": "NEAR", "aptos-mainnet": "APTOS", "ton-mainnet": "TON"}
+	labels := map[string]string{"ethereum-mainnet": "Ethereum", "base-mainnet": "Base", "hyperevm-mainnet": "HyperEVM", "near-mainnet": "NEAR", "aptos-mainnet": "APTOS", "ton-mainnet": "TON", "bitcoin-mainnet": "Bitcoin"}
 	seen := map[string]bool{}
 	for _, adapter := range chains.All() {
 		for _, network := range adapter.Networks() {
@@ -47,7 +47,11 @@ func TestExchangeRoutesUseActualWalletRegistryIdentities(t *testing.T) {
 					}
 					continue
 				}
-				if err := ValidateRoute(model.Account{Network: network.ID}, asset, "ETH", label, asset.Contract); err != nil {
+				chain := "ETH"
+				if network.ID == "bitcoin-mainnet" {
+					chain = "BTC"
+				}
+				if err := ValidateRoute(model.Account{Network: network.ID}, asset, chain, label, asset.Contract); err != nil {
 					t.Fatalf("actual registered wallet asset rejected: %s %v", asset.ID, err)
 				}
 			}
@@ -60,6 +64,143 @@ func TestExchangeRoutesUseActualWalletRegistryIdentities(t *testing.T) {
 	asset.ID = "ton-mainnet:native"
 	if ValidateRoute(account, asset, "TON", "TON", "") == nil {
 		t.Fatal("unregistered TON asset admitted")
+	}
+}
+
+func registeredRouteAsset(t *testing.T, networkID, symbol string) (model.Account, model.Asset) {
+	t.Helper()
+	for _, adapter := range chains.All() {
+		for _, network := range adapter.Networks() {
+			if network.ID != networkID {
+				continue
+			}
+			for _, asset := range network.Assets {
+				if asset.Symbol == symbol {
+					return model.Account{Network: networkID, Family: network.Family}, asset
+				}
+			}
+		}
+	}
+	t.Fatal("missing registered route asset", networkID, symbol)
+	return model.Account{}, model.Asset{}
+}
+
+func TestBybitBaseZENMainnetAliasKeepsExactServiceAndFullContractBinding(t *testing.T) {
+	account, asset := registeredRouteAsset(t, "base-mainnet", "ZEN")
+	chain := bybit.Chain{Chain: "BASE", ChainType: "Base Mainnet", ContractAddress: asset.Contract, ChainDeposit: "1", ChainWithdraw: "1"}
+	coin := bybit.Coin{Coin: "ZEN", Chains: []bybit.Chain{chain}}
+	if got, err := MatchRoute(account, asset, coin); err != nil || got != chain {
+		t.Fatal("reviewed exact Base ZEN route rejected", err)
+	}
+	for _, change := range []func(*bybit.Chain){
+		func(row *bybit.Chain) { row.Chain = "ETH" },
+		func(row *bybit.Chain) { row.Chain = "8453" },
+		func(row *bybit.Chain) { row.ChainType = "Horizen" },
+		func(row *bybit.Chain) { row.ChainType = "Base Sepolia" },
+		func(row *bybit.Chain) { row.ContractAddress = "" },
+		func(row *bybit.Chain) { row.ContractAddress = asset.Contract[len(asset.Contract)-6:] },
+		func(row *bybit.Chain) { row.ContractAddress = publicUSDTContract },
+	} {
+		bad := chain
+		change(&bad)
+		if _, err := MatchRoute(account, asset, bybit.Coin{Coin: "ZEN", Chains: []bybit.Chain{bad}}); err == nil {
+			t.Fatal("alias authorized another service chain, ledger or token", bad)
+		}
+	}
+	for _, provider := range []string{"binance", "kucoin"} {
+		if ValidateProviderRoute(provider, account, asset, chain.Chain, chain.ChainType, chain.ContractAddress) == nil {
+			t.Fatal("Bybit alias broadened another provider", provider)
+		}
+	}
+	coin.Chains = append(coin.Chains, bybit.Chain{Chain: "ALTERNATE_BASE", ChainType: "Base", ContractAddress: asset.Contract})
+	if _, err := MatchRoute(account, asset, coin); !errors.Is(err, ErrRoute) {
+		t.Fatal("alias hid another matching Base route", err)
+	}
+}
+
+func TestBybitUSDTDoesNotInventBaseRouteFromAnotherSupportedLedger(t *testing.T) {
+	base, baseUSDT := registeredRouteAsset(t, "base-mainnet", "USDT")
+	ethereum, ethereumUSDT := registeredRouteAsset(t, "ethereum-mainnet", "USDT")
+	coin := bybit.Coin{Coin: "USDT", Chains: []bybit.Chain{{Chain: "ETH", ChainType: "Ethereum", ContractAddress: ethereumUSDT.Contract, ChainDeposit: "1", ChainWithdraw: "1"}}}
+	if _, err := MatchRoute(ethereum, ethereumUSDT, coin); err != nil {
+		t.Fatal("reported Ethereum USDT route rejected", err)
+	}
+	if _, err := MatchRoute(base, baseUSDT, coin); !errors.Is(err, ErrRoute) {
+		t.Fatal("missing Base USDT route synthesized from ticker or EVM address compatibility", err)
+	}
+}
+
+func TestBybitBitcoinRouteRequiresRegisteredNativeIdentityAndExactChain(t *testing.T) {
+	account, asset := registeredRouteAsset(t, "bitcoin-mainnet", "BTC")
+	for _, label := range []string{"Bitcoin", "BTC"} {
+		coin := bybit.Coin{Coin: "BTC", Chains: []bybit.Chain{{Chain: "BTC", ChainType: label, ChainDeposit: "1", ChainWithdraw: "1"}}}
+		if _, err := MatchRoute(account, asset, coin); err != nil {
+			t.Fatal("registered native Bitcoin route rejected", label, err)
+		}
+	}
+	for _, row := range []struct{ chain, label, contract string }{
+		{"LIGHTNING", "Bitcoin", ""}, {"BTC", "Lightning", ""}, {"ETH", "Bitcoin", ""}, {"BTC", "Ethereum", ""},
+		{"BTC", "Bitcoin", publicUSDTContract}, {"btc", "Bitcoin", ""},
+	} {
+		if ValidateRoute(account, asset, row.chain, row.label, row.contract) == nil {
+			t.Fatal("another service/ledger/token was accepted as native BTC", row)
+		}
+	}
+	for _, change := range []func(*model.Asset){
+		func(asset *model.Asset) { asset.ID = "bitcoin-mainnet:native" },
+		func(asset *model.Asset) { asset.Symbol = "WBTC" },
+		func(asset *model.Asset) { asset.Decimals = 18 },
+		func(asset *model.Asset) { asset.Contract = publicUSDTContract },
+	} {
+		bad := asset
+		change(&bad)
+		if ValidateRoute(account, bad, "BTC", "Bitcoin", "") == nil {
+			t.Fatal("unregistered Bitcoin asset descriptor accepted", bad)
+		}
+	}
+	account.Network = "bitcoin-testnet"
+	asset.ID = "bitcoin-testnet:BTC"
+	if ValidateRoute(account, asset, "BTC", "Bitcoin", "") == nil {
+		t.Fatal("mainnet service accepted a Bitcoin testnet wallet")
+	}
+}
+
+func TestUnidentifiedMetadataRowsBlockPossibleMatchesButNotProvenForeignIdentity(t *testing.T) {
+	for _, selection := range []struct{ network, symbol, chain, label string }{
+		{"base-mainnet", "ZEN", "BASE", "Base Mainnet"},
+		{"ethereum-mainnet", "USDT", "ETH", "Ethereum"},
+		{"bitcoin-mainnet", "BTC", "BTC", "Bitcoin"},
+	} {
+		account, asset := registeredRouteAsset(t, selection.network, selection.symbol)
+		foreignLabel := "TON"
+		for _, test := range []struct {
+			name    string
+			row     bybit.UnidentifiedChain
+			allowed bool
+		}{
+			{"foreign-ledger", bybit.UnidentifiedChain{ChainType: foreignLabel, ChainTypeKnown: true}, true},
+			{"foreign-contract", bybit.UnidentifiedChain{ContractAddress: "0x1111111111111111111111111111111111111111", ContractKnown: true}, true},
+			{"same-ledger-and-contract", bybit.UnidentifiedChain{ChainType: selection.label, ChainTypeKnown: true, ContractAddress: asset.Contract, ContractKnown: true}, false},
+			{"same-ledger-unknown-contract", bybit.UnidentifiedChain{ChainType: selection.label, ChainTypeKnown: true}, false},
+			{"same-contract-unknown-ledger", bybit.UnidentifiedChain{ContractAddress: asset.Contract, ContractKnown: true}, false},
+			{"unknown-ledger-and-contract", bybit.UnidentifiedChain{}, false},
+			{"unrecognized-ledger", bybit.UnidentifiedChain{ChainType: "Unreviewed network alias", ChainTypeKnown: true}, false},
+		} {
+			t.Run(selection.symbol+"/"+test.name, func(t *testing.T) {
+				coin := bybit.Coin{Coin: asset.Symbol, Chains: []bybit.Chain{{Chain: selection.chain, ChainType: selection.label, ContractAddress: asset.Contract, ChainDeposit: "1", ChainWithdraw: "1"}}, UnidentifiedChains: []bybit.UnidentifiedChain{test.row}}
+				got, err := MatchRoute(account, asset, coin)
+				if test.allowed {
+					if err != nil || got != coin.Chains[0] {
+						t.Fatal("provably foreign malformed row poisoned verified route", err)
+					}
+				} else {
+					var typed *bybit.CoinMetadataError
+					if !errors.As(err, &typed) || typed.Field != "IDENTITY" || got != (bybit.Chain{}) {
+						t.Fatal("uncertain or matching unidentified row became route authority", err)
+					}
+				}
+			})
+		}
 	}
 }
 

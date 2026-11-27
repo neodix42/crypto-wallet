@@ -62,7 +62,7 @@ func TestFreeAutomaticDepositReadIsSelectedReadOnlyAndNonblocking(t *testing.T) 
 }
 
 func TestFreeAutomaticDepositDropsEveryStaleContext(t *testing.T) {
-	for _, change := range []string{"source", "asset", "revision", "draft", "view", "provider", "region", "endpoint", "key", "raw-status", "profile", "free-state", "generation", "busy", "background", "locked", "closed", "inactive"} {
+	for _, change := range []string{"source", "asset", "revision", "view", "provider", "region", "endpoint", "key", "raw-status", "profile", "free-state", "generation", "busy", "background", "locked", "closed", "inactive"} {
 		t.Run(change, func(t *testing.T) {
 			a, ui, backend, source, saved := automaticNativeFixture(t)
 			u := a.freeData()
@@ -82,9 +82,7 @@ func TestFreeAutomaticDepositDropsEveryStaleContext(t *testing.T) {
 			case "asset":
 				a.fields["freeAsset"] = source.Network + ":usdt"
 			case "revision":
-				a.exchangeRevision++
-			case "draft":
-				a.event(webui.Event{ID: "field/freeDepositAmount", Value: "2.5"})
+				a.freeData().readRevision++
 			case "view":
 				a.wizard.viewStep = 3
 			case "provider":
@@ -121,7 +119,7 @@ func TestFreeAutomaticDepositDropsEveryStaleContext(t *testing.T) {
 				a.active = "group/0"
 			}
 			callback()
-			if u.preview != nil || change == "draft" && a.fields["freeDepositAmount"] != "2.5" {
+			if u.preview != nil {
 				t.Fatal("stale destination observation replaced the current selected context", change)
 			}
 		})

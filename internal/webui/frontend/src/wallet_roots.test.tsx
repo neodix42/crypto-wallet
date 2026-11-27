@@ -8,7 +8,8 @@ import { node, view } from './test-fixtures';
 import type { Page, View } from './types';
 
 let root: Root | undefined, host: HTMLDivElement;
-async function render(state: View, emit = vi.fn()) { await act(async () => { if (!root) root = createRoot(host); root.render(<WalletShell view={state} status="" emit={emit}/>); }); }
+// Match immutable IPC snapshots rather than mutate props held by a prior view.
+async function render(state: View, emit = vi.fn()) { await act(async () => { if (!root) root = createRoot(host); root.render(<WalletShell view={structuredClone(state)} status="" emit={emit}/>); }); }
 async function click(element: Element | null) { expect(element).not.toBeNull(); await act(async () => { element!.dispatchEvent(new MouseEvent('click', { bubbles: true })); }); }
 function rootPage(id: string, title: string): Page {
   return { ID: `root/${id}`, Title: title, Nodes: [node('heading', '', title), node('button', 'lock', 'Lock wallet'), node('entry', `field/recoverFrom/${id}`, 'Recover indexes from', '0'), node('button', `recoverWalletAccounts/${id}`, 'Recover deterministic accounts')] };

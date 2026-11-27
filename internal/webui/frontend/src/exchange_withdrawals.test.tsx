@@ -50,11 +50,13 @@ it.each(['pending', 'success', 'rejected', 'failed', 'cancelled', 'unknown', 're
 
 it('escapes complete provider-facing details and replaces an older state instead of retaining success', async () => {
   const table = requests(), emit = vi.fn(); table.Children![1].Children![5].Text = 'success';
-  await act(async () => root.render(<PublicNode node={table} emit={emit}/>));
+  // Coordinator pushes are separate immutable observations, including the
+  // old status whose details are currently open.
+  await act(async () => root.render(<PublicNode node={structuredClone(table)} emit={emit}/>));
   await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Withdrawal status information"]')!.click());
   table.Children![1].Children![5].Text = 'unknown';
   table.Children![1].Children![5].Tooltip = 'Raw status: <script>public-canary</script>\nReason: ' + 'Complete public reason. '.repeat(100);
-  await act(async () => root.render(<PublicNode node={table} emit={emit}/>));
+  await act(async () => root.render(<PublicNode node={structuredClone(table)} emit={emit}/>));
   expect(host.querySelector('[role="note"]')).toBeNull(); expect(host.querySelector('tbody td:nth-child(6)')!.textContent).toBe('unknown');
   await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Withdrawal status information"]')!.click());
   expect(host.querySelector('[role="note"]')!.textContent).toBe(table.Children![1].Children![5].Tooltip);

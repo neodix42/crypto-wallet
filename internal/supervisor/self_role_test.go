@@ -49,11 +49,22 @@ func TestMain(m *testing.M) {
 			if channel.Accept(message) != nil {
 				return
 			}
-			if message.Method == "nearStakingPortfolio" {
+			if message.Method == "nearStakingPortfolio" || exchangeReadMethod(message.Method) {
 				var request struct{ UnexpectedFrame string }
 				_ = json.Unmarshal(message.Body, &request)
 				if request.UnexpectedFrame != "" {
-					message.Method, message.Body = request.UnexpectedFrame, []byte(`null`)
+					frame := message
+					frame.Method, frame.Body = request.UnexpectedFrame, []byte(`null`)
+					if frame.Method == "activity" {
+						frame.Body = []byte(`{}`)
+					} else if frame.Method == "prompt" {
+						promptCounter++
+						frame.Body, _ = json.Marshal(uiprompt.Prompt{ID: fmt.Sprintf("%032x", promptCounter), Kind: "input", Title: "Public forbidden read prompt", Labels: []string{"Public fixture value"}})
+					}
+					if channel.Write(frame) != nil {
+						return
+					}
+					message.Body = []byte(`{"OK":true}`)
 					if channel.Write(message) != nil {
 						return
 					}

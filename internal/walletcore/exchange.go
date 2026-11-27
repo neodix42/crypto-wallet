@@ -451,6 +451,8 @@ func (c *core) exchangeProviderStatusAt(epoch uint64, status exchangePrivateStat
 }
 func (c *core) exchangeAt(message ipc.Message, epoch uint64) (any, error) {
 	switch message.Method {
+	case "exchangeInventory":
+		return c.exchangeInventoryAt(epoch, message.Body)
 	case "exchangeWithdrawals", "exchangeWithdrawalAddressStatus":
 		return c.exchangeWithdrawalViewAt(message, epoch)
 	case "exchangeCancel":
@@ -529,6 +531,9 @@ func (c *core) exchangeAt(message ipc.Message, epoch uint64) (any, error) {
 			if err := c.childCallAt(epoch, "exchangeDisconnect", struct{}{}, nil); err != nil {
 				return nil, err
 			}
+			c.mu.Lock()
+			c.clearExchangeInventory()
+			c.mu.Unlock()
 		}
 		return c.exchangeStatusAt(epoch)
 	case "exchangeConnect":
@@ -542,6 +547,9 @@ func (c *core) exchangeAt(message ipc.Message, epoch uint64) (any, error) {
 		if err := c.childCallAt(epoch, "exchangeConnect", in, nil); err != nil {
 			return nil, err
 		}
+		c.mu.Lock()
+		c.clearExchangeInventory()
+		c.mu.Unlock()
 		return c.exchangeStatusAt(epoch)
 	case "exchangeSelect":
 		var in struct {
@@ -559,6 +567,9 @@ func (c *core) exchangeAt(message ipc.Message, epoch uint64) (any, error) {
 		if err := c.childCallAt(epoch, "exchangeSelect", in, nil); err != nil {
 			return nil, err
 		}
+		c.mu.Lock()
+		c.clearExchangeInventory()
+		c.mu.Unlock()
 		return c.exchangeSettingsAt(epoch)
 	case "exchangeReconcile":
 		var in struct {

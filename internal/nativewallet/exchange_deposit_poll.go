@@ -46,7 +46,7 @@ func (a *App) notifyWizardDepositConfirmed(u *exchangeWizardUI, check *wizardDep
 	if check == nil || !check.ChainConfirmed && !check.Ready {
 		return
 	}
-	if u.state != nil && u.state.TransferOperation == "" && check.Ready && check.ReportedAmount != "" {
+	if u.free == nil && u.state != nil && u.state.TransferOperation == "" && check.Ready && check.ReportedAmount != "" {
 		value, limit := a.fields["wizardTransferAmount"], a.wizardSuggestedTransfer(check)
 		if value == "" || value == u.state.DepositAmount || !wizardAtMost(value, limit) {
 			a.fields["wizardTransferAmount"] = limit
@@ -127,7 +127,17 @@ func (a *App) nextWizardDepositCheck() bool {
 			if result.Wizard == nil || !result.Wizard.Valid() || result.Wizard.ID != original.ID || result.Wizard.DepositOperation != original.DepositOperation {
 				return
 			}
-			a.adoptWizardState(result.Wizard)
+			if u.free != nil {
+				// Original-deposit progress is observation, not a request to restore
+				// its source, visible step, quote, or input drafts over the free UI.
+				if !freeAutomaticWizardContinuation(original, *result.Wizard) {
+					return
+				}
+				copy := *result.Wizard
+				u.state = &copy
+			} else {
+				a.adoptWizardState(result.Wizard)
+			}
 			u.depositState = result.WizardDepositState
 			u.credit, u.balances = &check, check.Balances
 			a.notifyWizardDepositConfirmed(u, &check)

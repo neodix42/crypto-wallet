@@ -286,6 +286,7 @@ func (a *App) privatePrompt(raw json.RawMessage) error {
 	return nil
 }
 func (a *App) close() {
+	a.stopFreeObservationReads()
 	a.stopBalanceRefresh(false)
 	a.clearStakingPortfolio()
 	a.clearPendingInbox()
@@ -303,6 +304,7 @@ func (a *App) close() {
 	a.ui.Close()
 }
 func (a *App) lock() {
+	a.stopFreeObservationReads()
 	a.errorQueue = nil
 	a.stopBalanceRefresh(false)
 	a.clearStakingPortfolio()
@@ -383,6 +385,9 @@ func (a *App) tick() {
 		return
 	}
 	if a.nextFreeBalanceRefresh() {
+		return
+	}
+	if a.nextFreeInventory() {
 		return
 	}
 	if a.nextFreeWithdrawalRefresh(false) {
@@ -475,6 +480,7 @@ func (a *App) workWithFeedback(title string, fn func(uint64) (func(), error), fe
 		return
 	}
 	a.pausePendingPayments()
+	a.stopFreeObservationReads()
 	a.stopStakingPortfolio(true)
 	a.stopBalanceRefresh(true)
 	a.stopPaymentQuote()
@@ -1054,6 +1060,7 @@ func (a *App) event(e webui.Event) {
 		return
 	}
 	if e.ID == "tab" {
+		a.stopFreeObservationReads()
 		a.invalidatePaymentQuote()
 		if e.Value == "settings" && strings.HasPrefix(a.active, "wallet/") {
 			if account, ok := a.account(strings.TrimPrefix(a.active, "wallet/")); ok {

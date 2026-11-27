@@ -82,14 +82,18 @@ func TestUSDTMetadataKeepsEthereumAndTONWhenUnrelatedNetworkIdentityIsIncomplete
 					} else {
 						result, err = client.CoinInfo(context.Background(), "USDT")
 					}
-					if err != nil || reads != 1 || len(result.Chains) != 3 || result.InvalidChains["UNRELATED"] != "IDENTITY" || result.InvalidChains["ETH"] != "" || result.InvalidChains["TON"] != "" {
+					invalidField := "IDENTITY"
+					if depositOnly && mutation == "wrong-withdrawal-type" {
+						invalidField = ""
+					}
+					if err != nil || reads != 1 || len(result.Chains) != 3 || result.InvalidChains["UNRELATED"] != invalidField || result.InvalidChains["ETH"] != "" || result.InvalidChains["TON"] != "" {
 						t.Fatal("unrelated malformed row blocked verified USDT networks or became authority", err, result.InvalidChains)
 					}
 					for _, row := range result.Chains {
 						if row.Chain == "ETH" && row.ContractAddress != eth["contractAddress"] || row.Chain == "TON" && row.ContractAddress != ton["contractAddress"] {
 							t.Fatal("verified full token contract changed")
 						}
-						if row.Chain == "UNRELATED" && mutation == "wrong-withdrawal-type" && (row.ChainType != bad["chainType"] || row.ContractAddress != bad["contractAddress"] || row.ChainDeposit != "" || row.ChainWithdraw != "") {
+						if row.Chain == "UNRELATED" && mutation == "wrong-withdrawal-type" && !depositOnly && (row.ChainType != bad["chainType"] || row.ContractAddress != bad["contractAddress"] || row.ChainDeposit != "" || row.ChainWithdraw != "") {
 							t.Fatal("invalid row lost competing route identity or retained authorization flags")
 						}
 					}
@@ -115,13 +119,10 @@ func TestUSDTMetadataNeverAcceptsSoleInvalidOrAmbiguousNetworkIdentity(t *testin
 				delete(bad, "chainType")
 			case "missing-chain":
 				delete(bad, "chain")
-				rows = append(rows, usdtNetworkFixture(t, "TON"))
 			case "null-chain":
 				bad["chain"] = nil
-				rows = append(rows, usdtNetworkFixture(t, "TON"))
 			case "invalid-chain":
 				bad["chain"] = "ETH\n"
-				rows = append(rows, usdtNetworkFixture(t, "TON"))
 			case "duplicate-invalid-first":
 				delete(bad, "contractAddress")
 				rows = append(rows, usdtNetworkFixture(t, "ETH"))
@@ -143,7 +144,7 @@ func TestMalformedTONNetworkRetainsIdentityForCompetingRouteChecks(t *testing.T)
 	good := usdtNetworkFixture(t, "TON")
 	bad := usdtNetworkFixture(t, "TON")
 	bad["chain"], bad["withdrawFee"] = "ALTERNATE_TON", 42
-	result, err := testClient(t, coinIdentityResponse(t, good, bad)).CoinInfoForDeposit(context.Background(), "USDT")
+	result, err := testClient(t, coinIdentityResponse(t, good, bad)).CoinInfo(context.Background(), "USDT")
 	if err != nil || len(result.Chains) != 2 || result.InvalidChains["ALTERNATE_TON"] != "IDENTITY" {
 		t.Fatal("malformed alternate network was not quarantined", err)
 	}

@@ -74,6 +74,7 @@ type core struct {
 	publicScans     map[string]publicContinuation
 	newExchange     exchangeFactory
 	marketData      marketPriceReader
+	inventory       *exchangeInventoryCache
 }
 
 func (c *core) lock() {
@@ -99,6 +100,7 @@ func (c *core) endSession() {
 	c.historyScans = nil
 	c.historyControls = nil
 	c.publicScans = nil
+	c.clearExchangeInventory()
 	c.child.Kill()
 }
 
@@ -495,7 +497,7 @@ func (c *core) handleAt(m ipc.Message, epoch uint64) (out any, err error) {
 		return c.nearStakingPortfolioAt(m, epoch)
 	case "nearTokenStorage", "prepareNearTokenRegistration":
 		return c.nearTokenStorageAt(m, epoch)
-	case "exchangeSettings", "exchangeStatus", "exchangeConnect", "exchangeSelect", "exchangeDisconnect", "exchangeQuote", "exchangeDepositPreview", "exchangeDeposit", "exchangeSwap", "exchangeWithdraw", "exchangeReconcile", "exchangeCancel", "exchangeWizardSave", "exchangeWizardLoad", "exchangeWizardCancel", "exchangeFundingBalances", "exchangeFundingTransfer", "exchangeFundingMove", "exchangeUnifiedMove", "exchangeSwapOptions", "exchangeWithdrawOptions", "exchangeDepositCheck", "exchangeWithdrawals", "exchangeWithdrawalAddressStatus":
+	case "exchangeSettings", "exchangeStatus", "exchangeConnect", "exchangeSelect", "exchangeDisconnect", "exchangeQuote", "exchangeDepositPreview", "exchangeDeposit", "exchangeSwap", "exchangeWithdraw", "exchangeReconcile", "exchangeCancel", "exchangeWizardSave", "exchangeWizardLoad", "exchangeWizardCancel", "exchangeFundingBalances", "exchangeFundingTransfer", "exchangeFundingMove", "exchangeUnifiedMove", "exchangeSwapOptions", "exchangeWithdrawOptions", "exchangeDepositCheck", "exchangeWithdrawals", "exchangeWithdrawalAddressStatus", "exchangeInventory":
 		return c.exchangeAt(m, epoch)
 	case "networks":
 		var networks []model.Network

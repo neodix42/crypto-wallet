@@ -35,6 +35,19 @@
 .exchange-balances tbody th{width:15%;font-weight:600}
 .exchange-balances td{font-variant-numeric:tabular-nums;user-select:text;-webkit-user-select:text}
 .exchange-balances tbody tr:last-child>*{border-bottom:0}
+.exchange-inventory-wrap{max-width:100%;max-height:24rem;overflow:auto;margin:12px 0;border:1px solid var(--border);border-radius:8px;scrollbar-width:thin}
+.exchange-inventory-wrap:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.exchange-inventory{width:100%;min-width:48rem;table-layout:fixed;border-collapse:collapse;text-align:left;font-size:1rem}
+.exchange-inventory caption{text-align:left;padding:10px 12px;color:var(--text);font-weight:600}
+.exchange-inventory th,.exchange-inventory td{padding:8px 12px;border-bottom:1px solid var(--border);vertical-align:top;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.5;user-select:text;-webkit-user-select:text}
+.exchange-inventory thead th{background:var(--chrome);color:var(--muted);font-weight:580}
+.exchange-inventory th:nth-child(1){width:16%}
+.exchange-inventory th:nth-child(2),.exchange-inventory th:nth-child(3){width:18%}
+.exchange-inventory th:nth-child(4){width:24%}
+.exchange-inventory th:nth-child(5),.exchange-inventory th:nth-child(6){width:12%}
+.exchange-inventory tbody th{font-weight:600}
+.exchange-inventory td:nth-child(2),.exchange-inventory td:nth-child(3){font-variant-numeric:tabular-nums}
+.exchange-inventory tbody tr:last-child>*{border-bottom:0}
 .withdrawal-table-wrap{max-width:100%;overflow-x:auto;margin:12px 0;border:1px solid var(--border);border-radius:8px;scrollbar-width:thin}
 .withdrawal-table{width:100%;border-collapse:collapse;text-align:left;font-size:1rem}
 .withdrawal-table th,.withdrawal-table td{padding:10px 12px;border-bottom:1px solid var(--border);vertical-align:top}

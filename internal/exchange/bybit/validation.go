@@ -252,6 +252,13 @@ func ValidateAuthRequest(r AuthRequest) error {
 		valid = keys([]string{"coin", "chainType"}) && coinName(q.Get("coin")) && identifier(q.Get("chainType"), 40)
 	case "/v5/asset/transfer/query-account-coin-balance":
 		valid = keys([]string{"accountType", "coin", "withTransferSafeAmount", "toAccountType"}) && accountType(q.Get("accountType")) && accountType(q.Get("toAccountType")) && q.Get("accountType") != q.Get("toAccountType") && coinName(q.Get("coin")) && q.Get("withTransferSafeAmount") == "1"
+	case "/v5/asset/transfer/query-account-coins-balance":
+		// Inventory is an own-account observation, never a cross-member read
+		// or authority to move funds. UNIFIED requires at most ten named coins.
+		valid = keys([]string{"accountType"}) && q.Get("accountType") == "FUND"
+		valid = valid || keys([]string{"accountType", "coin"}) && q.Get("accountType") == "UNIFIED" && inventoryCoinList(q.Get("coin"))
+	case "/v5/account/wallet-balance":
+		valid = keys([]string{"accountType"}) && q.Get("accountType") == "UNIFIED"
 	case "/v5/market/instruments-info", "/v5/market/tickers", "/v5/account/fee-rate":
 		valid = keys([]string{"category", "symbol"}) && q.Get("category") == "spot" && symbolName(q.Get("symbol"))
 	case "/v5/order/realtime", "/v5/order/history":
@@ -276,6 +283,19 @@ func ValidateAuthRequest(r AuthRequest) error {
 		return ErrInvalidRequest
 	}
 	return nil
+}
+
+func inventoryCoinList(value string) bool {
+	coins := strings.Split(value, ",")
+	if len(coins) == 0 || len(coins) > 10 {
+		return false
+	}
+	for index, coin := range coins {
+		if !coinName(coin) || index > 0 && coins[index-1] >= coin {
+			return false
+		}
+	}
+	return true
 }
 
 // HMAC is for the secret-owning signer. Neither Client nor its Authorizer

@@ -1,6 +1,7 @@
 package nativewallet
 
 import (
+	"context"
 	"encoding/json"
 	"math/big"
 	"strconv"
@@ -35,8 +36,11 @@ type exchangeFreeUI struct {
 	balanceCheckedAt                        time.Time
 	balanceScope                            string
 	balanceVersion                          uint64
+	balanceSerial, readRevision             uint64
 	withdrawals                             *freeWithdrawalUI
 	automatic                               *freeExchangeAutomatic
+	inventory                               *freeExchangeInventory
+	readCancels                             map[string]context.CancelFunc
 }
 
 type freeExchangeOperation struct {
@@ -69,6 +73,7 @@ func (a *App) freeNavigateStep(id string) bool {
 	}
 	a.exchangeWizardData().viewStep = step
 	a.exchangeRevision++ // Any in-flight read belongs to the previous view.
+	a.invalidateFreeSelectionReads()
 	a.ensureFreeSource()
 	if step == 4 || step == 5 {
 		a.freeSelectOutput()
@@ -81,14 +86,29 @@ func (a *App) ensureFreeSource() {
 	if _, _, ok := a.freeSource(); ok {
 		return
 	}
+	// An explicit selection must never be replaced by a saved workflow or the
+	// first unrelated network. Unsupported selections stay visible and disabled.
+	if a.fields["freeAccount"] != "" {
+		if account, owned := a.account(a.fields["freeAccount"]); owned && a.fields["freeAsset"] == "" {
+			for _, asset := range a.network(account.Network).Assets {
+				if exchangeAssetAllowed(account, asset) {
+					a.fields["freeAsset"] = asset.ID
+					break
+				}
+			}
+		}
+		return
+	}
 	if w := a.exchangeWizardData().state; w != nil {
 		a.fields["freeAccount"], a.fields["freeAsset"] = w.SourceAccount, w.SourceAsset
-		if _, _, ok := a.freeSource(); ok {
+		if a.fields["freeAccount"] != "" {
+			a.ensureFreeSource()
 			return
 		}
 	}
 	a.fields["freeAccount"], a.fields["freeAsset"] = a.fields["exchangeAccount"], a.fields["exchangeAsset"]
-	if _, _, ok := a.freeSource(); ok {
+	if a.fields["freeAccount"] != "" {
+		a.ensureFreeSource()
 		return
 	}
 	for _, account := range a.state.Accounts {
@@ -101,6 +121,24 @@ func (a *App) ensureFreeSource() {
 				return
 			}
 		}
+	}
+}
+
+// Only selection/navigation changes invalidate public observations. Typing an
+// amount does not change a deposit destination or an exchange custody balance.
+// Serials also prevent an old callback from clearing a newer read's progress.
+func (a *App) invalidateFreeSelectionReads() {
+	u := a.freeData()
+	a.stopFreeObservationReads()
+	u.readRevision++
+	u.balanceSerial++
+	u.balanceChecking, u.balanceScope = false, ""
+	u.balanceCheckedAt = time.Time{}
+	if r := u.automatic; r != nil {
+		r.serial++
+		r.checking, r.kind = false, ""
+		r.depositScope = freeAutomaticIdentity{}
+		r.depositAt, r.depositReason, r.depositFailed = time.Time{}, "", false
 	}
 }
 
@@ -204,6 +242,10 @@ func (a *App) freeExchangeField(key string) bool {
 	}
 	u := a.freeData()
 	a.exchangeRevision++
+	switch key {
+	case "freeAccount", "freeAsset", "freeMoveAsset", "freeReturnAsset", "freeWithdrawAsset", "freePair", "freeDestination":
+		a.invalidateFreeSelectionReads()
+	}
 	if key == "freeMoveAmount" || key == "freeReturnAmount" {
 		if u.transferEdited == nil {
 			u.transferEdited = map[string]bool{}
@@ -230,6 +272,7 @@ func (a *App) freeExchangeField(key string) bool {
 		u.transferDefaults, u.transferEdited = nil, nil
 		u.assetEdited = nil
 		if account, ok := a.account(a.fields["freeAccount"]); ok && key == "freeAccount" {
+			a.fields["freeAsset"] = ""
 			for _, asset := range a.network(account.Network).Assets {
 				if exchangeAssetAllowed(account, asset) {
 					a.fields["freeAsset"] = asset.ID
@@ -414,28 +457,43 @@ func (a *App) freeExchangePage(step int, disabled bool) []webui.Node {
 		assetLabel = "Asset to deposit"
 	}
 	nodes := []webui.Node{a.freeStablecoinBalances(), a.button("freeRefreshBalances", "Refresh balances", disabled || !sourceOK || a.busy)}
+	if step == 1 || step == 5 {
+		nodes = append(nodes, a.freeInventoryNodes(step, disabled)...)
+	}
 	nodes = append(nodes, a.freeAutomaticReadNodes()...)
 	if step == 1 || step == 3 {
-		nodes = append(nodes, row(a.combo("freeAccount", "Network / source account", accounts), a.combo("freeAsset", assetLabel, assets)))
+		selection := row(a.combo("freeAccount", "Network / source account", accounts), a.combo("freeAsset", assetLabel, assets))
+		selection.ID = "freeSourceSelection"
+		nodes = append(nodes, selection)
 	}
+	unavailable := node("label", "freeSourceUnavailable", "", "")
+	if !sourceOK {
+		unavailable.Text = "The selected wallet or asset has no reviewed Exchange route. Select a supported asset on this wallet."
+	}
+	nodes = append(nodes, unavailable)
 	blocked := disabled || !sourceOK || a.busy
 	switch step {
 	case 1:
 		nodes = append(nodes, heading("1. Deposit to Funding"))
+		balance := node("label", "freeWalletAvailable", "", "")
 		if sourceOK {
 			value, hint := a.balance(account, asset)
-			balance := label("Wallet available: " + value + " " + asset.Symbol)
+			balance.Text = "Wallet available: " + value + " " + asset.Symbol
 			balance.Tooltip = hint
-			nodes = append(nodes, balance)
 		}
+		nodes = append(nodes, balance)
+		observation := node("column", "freeDepositObservation", "", "")
 		if p := u.preview; p != nil {
-			nodes = append(nodes, row(node("address", "", "Bybit deposit address", p.Address), node("button", "copyReceive/exchange-free-deposit", "Copy address", p.Address)), label("Deposit network: "+p.Chain+" · "+p.Coin))
+			address := row(node("address", "freeDepositAddress", "Bybit deposit address", p.Address), node("button", "copyReceive/exchange-free-deposit", "Copy address", p.Address))
+			address.ID = "freeDepositAddressRow"
+			observation.Children = append(observation.Children, address, node("label", "freeDepositNetwork", "Deposit network: "+p.Chain+" · "+p.Coin, ""))
 			if p.Memo == "" {
-				nodes = append(nodes, label("Bybit explicitly reports no deposit memo for this address."))
+				observation.Children = append(observation.Children, node("label", "freeDepositMemo", "Bybit explicitly reports no deposit memo for this address.", ""))
 			} else {
-				nodes = append(nodes, node("address", "", "Required deposit memo", p.Memo))
+				observation.Children = append(observation.Children, node("address", "freeDepositMemo", "Required deposit memo", p.Memo))
 			}
 		}
+		nodes = append(nodes, observation)
 		field := a.entry("freeDepositAmount", "Deposit amount ("+asset.Symbol+")")
 		field.InputMode = "decimal"
 		valid := sourceOK && wizardPositive(field.Value, asset.Decimals)
@@ -703,9 +761,13 @@ func (a *App) freeWork(title string, writing bool, fn func(uint64) (freeExchange
 		return
 	}
 	u := a.freeData()
+	a.stopFreeObservationReads()
 	revision := a.exchangeRevision
 	u.writing = writing
 	if writing {
+		if u.inventory != nil {
+			u.inventory.checkedAt = time.Time{}
+		}
 		u.balanceVersion++  // A read started before this write cannot refresh funds.
 		u.balanceScope = "" // Refresh custody pools promptly after this action.
 		if u.withdrawals != nil {
@@ -869,6 +931,16 @@ func (a *App) freeExchangeAction(id string) bool {
 	}
 	if id == "freeRefreshWithdrawals" {
 		a.nextFreeWithdrawalRefresh(true)
+		return true
+	}
+	if id == "freeRefreshInventory" || id == "freeMoreInventory" {
+		a.startFreeInventory(id == "freeMoreInventory", true)
+		return true
+	}
+	if id == "freePreviousInventory" {
+		if r := a.freeData().inventory; r != nil && len(r.previous) > 0 {
+			a.readFreeInventory(r.previous[len(r.previous)-1], "previous", true)
+		}
 		return true
 	}
 	if strings.HasPrefix(id, "freeCancel/") {
@@ -1214,11 +1286,19 @@ func (a *App) nextFreeBalanceRefresh() bool {
 		return false
 	}
 	u.balanceChecking, u.balanceScope, u.balanceCheckedAt = true, scope, time.Now()
-	epoch, generation, revision, version := a.epoch, a.core.Generation(), a.exchangeRevision, u.balanceVersion
+	u.balanceSerial++
+	serial := u.balanceSerial
+	selection, selectedAsset := a.freeAutomaticIdentity(), a.fields[key]
+	epoch, generation, revision, version := a.epoch, a.core.Generation(), u.readRevision, u.balanceVersion
+	ctx, cancel := a.freeReadContext("balances")
 	go func() {
+		defer cancel()
 		var out struct{ Balances []wizardBalance }
-		err := a.callAt(generation, "exchangeFundingBalances", map[string]string{"accountId": account.ID, "assetId": asset.ID}, &out)
+		err := a.callExchangeRead(ctx, generation, "exchangeFundingBalances", map[string]string{"accountId": account.ID, "assetId": asset.ID}, &out)
 		a.ui.Dispatch(func() {
+			if u.balanceSerial != serial {
+				return
+			}
 			u.balanceChecking = false
 			if a.closed || a.epoch != epoch || a.wizard == nil || a.wizard.free != u || a.selectedExchangeProvider().ID != "bybit" {
 				return
@@ -1231,7 +1311,7 @@ func (a *App) nextFreeBalanceRefresh() bool {
 			if !currentValid || current != connection {
 				return
 			}
-			if a.exchangeRevision != revision || u.balanceVersion != version || a.active != "exchange" || a.wizard.viewStep != step {
+			if u.readRevision != revision || u.balanceVersion != version || a.active != "exchange" || a.wizard.viewStep != step || a.freeAutomaticIdentity() != selection || a.fields[key] != selectedAsset {
 				u.balanceScope = "" // Discard and retry the newly selected view later.
 				return
 			}

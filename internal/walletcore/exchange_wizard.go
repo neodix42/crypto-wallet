@@ -67,7 +67,7 @@ func (c *core) exchangeWizardAt(message ipc.Message, epoch uint64) (any, error) 
 	if provider, ok := exchange.ProviderForEndpoint(client.Endpoint()); !ok || provider.ID != "bybit" {
 		return nil, errExchange
 	}
-	ctx, cancel := c.networkContextAt(90*time.Second, epoch)
+	ctx, cancel := c.exchangeReadContextAt(90*time.Second, epoch, message.Method)
 	defer cancel()
 	switch message.Method {
 	case "exchangeFundingMove", "exchangeUnifiedMove":

@@ -44,7 +44,8 @@ describe('transaction table and expanded main pages', () => {
     try {
       const amount = node('entry', 'field/amount/owned', 'Amount (1 means 1 ETH)', '1.5'), max = node('button', 'max/owned', 'Max');
       const row = node('row', 'sendAmount/owned'); row.Children = [amount, max];
-      const emit = vi.fn(); await mount(<PublicNode node={row} emit={emit}/>);
+      // JSON pushes do not mutate a previously rendered amount/control row.
+      const emit = vi.fn(); await mount(<PublicNode node={structuredClone(row)} emit={emit}/>);
       const container = host.querySelector('.send-amount-field')!, field = container.querySelector('label')!, button = container.querySelector('button')!;
       expect(container.children).toHaveLength(2);
       expect(container.children[0]).toBe(field); expect(container.children[1]).toBe(button);
@@ -55,7 +56,7 @@ describe('transaction table and expanded main pages', () => {
       expect(getComputedStyle(field).margin).toBe('0px');
       expect(getComputedStyle(button).alignSelf).toBe('end');
       await click(button); expect(emit.mock.calls).toEqual([['max/owned']]);
-      max.Disabled = true; await rerender(<PublicNode node={row} emit={emit}/>);
+      max.Disabled = true; await rerender(<PublicNode node={structuredClone(row)} emit={emit}/>);
       await click(host.querySelector('button')!); expect(emit).toHaveBeenCalledTimes(1);
     } finally { style.remove(); }
   });
@@ -64,7 +65,7 @@ describe('transaction table and expanded main pages', () => {
     try {
       const amount = { ...node('entry', 'field/amount/owned', 'Amount', '1e3'), Error: 'Use a positive decimal amount. <img src=x>', InputMode: 'decimal' as const };
       const row = node('row', 'sendAmount/owned'); row.Children = [amount, node('button', 'max/owned', 'Max')];
-      const emit = vi.fn(); await mount(<PublicNode node={row} emit={emit}/>);
+      const emit = vi.fn(); await mount(<PublicNode node={structuredClone(row)} emit={emit}/>);
       const container = host.querySelector('.send-amount-field')!, field = container.querySelector('label')!, input = field.querySelector('input')!, button = container.querySelector('button')!;
       const error = container.querySelector('.send-amount-error')!;
       expect([...container.children]).toEqual([field, button, error]);
@@ -74,7 +75,7 @@ describe('transaction table and expanded main pages', () => {
       expect(getComputedStyle(container).alignItems).toBe('end'); expect(getComputedStyle(button).alignSelf).toBe('end');
       expect(getComputedStyle(error).gridColumn).toBe('1 / -1'); expect(input.value).toBe('1e3');
       await click(button); expect(emit.mock.calls).toEqual([['max/owned']]);
-      amount.Error = ''; amount.Value = '1.25'; await rerender(<PublicNode node={row} emit={emit}/>);
+      amount.Error = ''; amount.Value = '1.25'; await rerender(<PublicNode node={structuredClone(row)} emit={emit}/>);
       expect(container.children).toHaveLength(2); expect(container.querySelector('[role="alert"]')).toBeNull();
       expect(input.hasAttribute('aria-describedby')).toBe(false); expect(input.hasAttribute('aria-invalid')).toBe(false); expect(input.value).toBe('1.25');
     } finally { style.remove(); }

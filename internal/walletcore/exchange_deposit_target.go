@@ -31,6 +31,12 @@ type exchangeDepositPreview struct {
 }
 
 func (c *core) exchangeDepositTargetAt(epoch uint64, client exchangeAPI, accountID, assetID string) (exchangeDepositTarget, error) {
+	ctx, cancel := c.networkContextAt(90*time.Second, epoch)
+	defer cancel()
+	return c.exchangeDepositTargetContextAt(ctx, epoch, client, accountID, assetID)
+}
+
+func (c *core) exchangeDepositTargetContextAt(ctx context.Context, epoch uint64, client exchangeAPI, accountID, assetID string) (exchangeDepositTarget, error) {
 	var target exchangeDepositTarget
 	account, asset, adapter, err := c.exchangeAsset(accountID, assetID)
 	if err != nil {
@@ -40,8 +46,6 @@ func (c *core) exchangeDepositTargetAt(epoch uint64, client exchangeAPI, account
 	if !known {
 		return target, errExchange
 	}
-	ctx, cancel := c.networkContextAt(90*time.Second, epoch)
-	defer cancel()
 	info, err := client.APIKeyInfo(ctx)
 	if err != nil {
 		return target, exchangeReadFailure("KEY", err)
@@ -105,7 +109,9 @@ func exchangeDepositCoinInfo(ctx context.Context, client exchangeAPI, coin strin
 }
 
 func (c *core) exchangeDepositPreviewAt(epoch uint64, client exchangeAPI, accountID, assetID string) (exchangeDepositPreview, error) {
-	target, err := c.exchangeDepositTargetAt(epoch, client, accountID, assetID)
+	ctx, cancel := c.exchangeReadContextAt(90*time.Second, epoch, "exchangeDepositPreview")
+	defer cancel()
+	target, err := c.exchangeDepositTargetContextAt(ctx, epoch, client, accountID, assetID)
 	if err != nil {
 		return exchangeDepositPreview{}, err
 	}

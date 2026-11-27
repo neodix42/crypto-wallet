@@ -14,6 +14,19 @@ import (
 
 var ErrRoute = errors.New("Bybit does not provide an unambiguous supported wallet network")
 
+var routeNames = map[string][]string{
+	"ethereum-mainnet": {"Ethereum", "Ethereum(ERC20)", "Ethereum (ERC20)", "ERC20", "ETH"},
+	"base-mainnet":     {"Base", "BASE"},
+	"arbitrum-mainnet": {"Arbitrum One", "Arbitrum", "ARBITRUM"},
+	"hyperevm-mainnet": {"HyperEVM", "Hyperliquid HyperEVM", "HYPEREVM"},
+	"near-mainnet":     {"NEAR", "NEAR Protocol", "Near Protocol"},
+	"aptos-mainnet":    {"APTOS", "Aptos"},
+	"ton-mainnet":      {"TON", "Toncoin", "TON (The Open Network)"},
+	"bitcoin-mainnet":  {"Bitcoin", "BTC"},
+}
+
+var hyperEVMNames = []string{"Hyperliquid", "HyperLiquid", "Hyperliquid (HYPE)", "HypeEVM"}
+
 // USDT0 is the reviewed Arbitrum representation of the exchange's USDT
 // ledger. The immutable wallet asset ID/contract and on-chain precision stay.
 func LedgerAsset(asset model.Asset) model.Asset {
@@ -75,6 +88,15 @@ func ValidateProviderRoute(provider string, account model.Account, asset model.A
 			return ErrRoute
 		}
 	}
+	// Bitcoin has its own registered native descriptor. Require the exact
+	// Bybit Bitcoin service chain, never Lightning or a wrapped BTC token on
+	// another ledger merely sharing its ticker.
+	if account.Network == "bitcoin-mainnet" {
+		if provider != "bybit" || asset.ID != "bitcoin-mainnet:BTC" || asset.Symbol != "BTC" || asset.Decimals != 8 || asset.Contract != "" || contract != "" || chain != "BTC" || chainType != "Bitcoin" && chainType != "BTC" {
+			return ErrRoute
+		}
+		return nil
+	}
 	if asset.Contract == "" {
 		nativeID := account.Network + ":native"
 		if account.Network == "ton-mainnet" {
@@ -85,15 +107,6 @@ func ValidateProviderRoute(provider string, account model.Account, asset model.A
 		}
 	} else if !ContractMatches(account.Network, asset.Contract, contract) {
 		return ErrRoute
-	}
-	names := map[string][]string{
-		"ethereum-mainnet": {"Ethereum", "Ethereum(ERC20)", "Ethereum (ERC20)", "ERC20", "ETH"},
-		"base-mainnet":     {"Base", "BASE"},
-		"arbitrum-mainnet": {"Arbitrum One", "Arbitrum", "ARBITRUM"},
-		"hyperevm-mainnet": {"HyperEVM", "Hyperliquid HyperEVM", "HYPEREVM"},
-		"near-mainnet":     {"NEAR", "NEAR Protocol", "Near Protocol"},
-		"aptos-mainnet":    {"APTOS", "Aptos"},
-		"ton-mainnet":      {"TON", "Toncoin", "TON (The Open Network)"},
 	}
 	if account.Network == "arbitrum-mainnet" && (provider != "bybit" || chain != "ARBI") {
 		return ErrRoute
@@ -107,21 +120,67 @@ func ValidateProviderRoute(provider string, account model.Account, asset model.A
 			return ErrRoute
 		}
 	}
+	// Bybit also calls this ledger Base Mainnet. Bind that display alias to
+	// its exact BASE service code; contract verification above still applies.
+	if provider == "bybit" && account.Network == "base-mainnet" && chain == "BASE" && chainType == "Base Mainnet" {
+		return nil
+	}
 	// Bybit's exact HyperEVM chain code disambiguates the older generic
 	// Hyperliquid display name from its separate HyperCore ledger.
 	if provider == "bybit" && account.Network == "hyperevm-mainnet" && chain == "HYPEREVM" {
-		for _, label := range []string{"Hyperliquid", "HyperLiquid", "Hyperliquid (HYPE)", "HypeEVM"} {
+		for _, label := range hyperEVMNames {
 			if chainType == label {
 				return nil
 			}
 		}
 	}
-	for _, name := range names[account.Network] {
+	for _, name := range routeNames[account.Network] {
 		if chainType == name {
 			return nil
 		}
 	}
 	return ErrRoute
+}
+
+func knownRouteLabel(network, label string) bool {
+	for _, name := range routeNames[network] {
+		if name == label {
+			return true
+		}
+	}
+	if network == "base-mainnet" && label == "Base Mainnet" {
+		return true
+	}
+	if network == "hyperevm-mainnet" {
+		for _, name := range hyperEVMNames {
+			if name == label {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func unidentifiedCouldMatch(account model.Account, asset model.Asset, row bybit.UnidentifiedChain) bool {
+	if row.ContractKnown {
+		if asset.Contract == "" {
+			if row.ContractAddress != "" {
+				return false
+			}
+		} else if !ContractMatches(account.Network, asset.Contract, row.ContractAddress) {
+			return false
+		}
+	}
+	if row.ChainTypeKnown && !knownRouteLabel(account.Network, row.ChainType) {
+		for network := range routeNames {
+			if knownRouteLabel(network, row.ChainType) {
+				return false
+			}
+		}
+	}
+	// An unrecognized/missing label or unknown contract is uncertainty, not
+	// proof that this invalid row belongs to another wallet network/asset.
+	return true
 }
 
 // MatchRoute rejects ambiguous multiple matches instead of selecting the first
@@ -147,6 +206,11 @@ func MatchProviderRoute(provider string, account model.Account, asset model.Asse
 	}
 	if match == nil {
 		return bybit.Chain{}, ErrRoute
+	}
+	for _, row := range coin.UnidentifiedChains {
+		if unidentifiedCouldMatch(account, asset, row) {
+			return bybit.Chain{}, &bybit.CoinMetadataError{Field: "IDENTITY"}
+		}
 	}
 	if coin.InvalidChains[match.Chain] != "" {
 		return bybit.Chain{}, &bybit.CoinMetadataError{Field: coin.InvalidChains[match.Chain]}

@@ -53,13 +53,16 @@ func exchangeValidationRequest(a *App, method string) map[string]string {
 func TestExchangeAmountValidationAllProvidersDirectionsAndEligibleAssets(t *testing.T) {
 	a, _, _ := fixture(t)
 	now := time.Now()
-	eligible := 0
+	eligible, bitcoin := 0, 0
 	for _, account := range a.state.Accounts {
 		for _, asset := range a.network(account.Network).Assets {
 			if !exchangeAssetAllowed(account, asset) {
 				continue
 			}
 			eligible++
+			if account.Family == "bitcoin" {
+				bitcoin++
+			}
 			asset = exchange.LedgerAsset(asset)
 			for _, provider := range []string{"bybit", "binance", "kucoin"} {
 				for _, direction := range []string{"Sell", "Buy", "SellUSDC", "BuyUSDC"} {
@@ -81,8 +84,8 @@ func TestExchangeAmountValidationAllProvidersDirectionsAndEligibleAssets(t *test
 			}
 		}
 	}
-	if eligible != 18 {
-		t.Fatal("reviewed default route eligibility changed", eligible)
+	if eligible != 19 || bitcoin != 1 {
+		t.Fatal("reviewed default route eligibility must include exactly the native Bitcoin route", eligible, bitcoin)
 	}
 }
 
