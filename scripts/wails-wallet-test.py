@@ -1448,28 +1448,60 @@ def address_selection_single_line(context,rows,geometry,diagnostics,picture):
     # Decode only this already guard-checked, immutable public capture again
     # as a single line. No expected clipboard value, glyph repair, fresh
     # screen capture or ignored locator assertion enters this retry.
+    retry={"psm":7,"capturedPixelsOnly":True,"decodedBoxes":[]}
+    diagnostics["singleLineRetry"]=retry
+    def fail(code,message):
+        retry["failureCode"]=code
+        raise RuntimeError(message)
     if context not in ("overview","wallet"):
-        raise RuntimeError("Single-line address retry requires a public context")
+        fail("private_context","Single-line address retry requires a public context")
     if diagnostics.get("window")!=list(geometry):
-        raise RuntimeError("Single-line address retry window changed")
+        fail("window_changed","Single-line address retry window changed")
+    if desktop.secret_window():
+        fail("private_window","Single-line address retry requires an unchanged public window")
     x,y,w,h=geometry
     column=diagnostics.get("column",[]);center=diagnostics.get("rowCenter")
-    if (len(column)!=2 or not isinstance(center,int) or picture is None
+    if (len(column)!=2 or not all(type(v) is int for v in (*column,center)) or picture is None or picture.mode!="RGB"
         or not x<column[0]<column[1]<x+w or column[1]-column[0]<80
         or not y<center-20<center+20<y+h or not 0<=x<x+w<=picture.width or not 0<=y<y+h<=picture.height):
-        raise RuntimeError("Single-line address retry bounds were invalid")
-    left,right=column;top,bottom=center-20,center+20
+        fail("invalid_column","Single-line address retry bounds were invalid")
+    boxes=diagnostics.get("eligibleBoxes",[])
+    retry["column"]=list(column)
+    retry["eligibleBoxCount"]=len(boxes)
+    if not boxes:
+        fail("missing_glyphs","Single-line address retry has no verified glyph bounds")
+    top,bottom=center-20,center+20
+    for box in boxes:
+        if (not isinstance(box,(list,tuple)) or len(box)!=4 or not all(type(v) is int for v in box)
+            or not 8<=box[3]<=36 or not column[0]<=box[0]<box[0]+box[2]<=column[1] or not top<=box[1]<box[1]+box[3]<=bottom):
+            fail("invalid_glyph_bounds","Single-line address retry glyph bounds exceeded its column")
+    ordered_boxes=sorted(boxes)
+    edge=ordered_boxes[0][0]+ordered_boxes[0][2]
+    baseline=ordered_boxes[0][1]+ordered_boxes[0][3]//2
+    for xx,yy,ww,hh in ordered_boxes[1:]:
+        if xx-edge>max(32,hh*2) or abs(yy+hh//2-baseline)>6:
+            fail("separate_glyph_runs","Single-line address retry did not locate a unique address run")
+        edge=max(edge,xx+ww)
+    glyph_left=min(box[0] for box in boxes);glyph_right=max(box[0]+box[2] for box in boxes)
+    left,right=max(column[0],glyph_left-8),min(column[1],glyph_right+8)
+    retry["glyphEnvelope"]=[glyph_left,min(box[1] for box in boxes),glyph_right,max(box[1]+box[3] for box in boxes)]
+    retry["crop"]=[left,top,right,bottom]
     data=io.BytesIO()
     crop=picture.crop((left,top,right,bottom))
     crop.resize((crop.width*3,crop.height*3),Image.Resampling.LANCZOS).save(data,format="PNG")
-    raw=subprocess.check_output(["tesseract","stdin","stdout","--psm","7","tsv"],input=data.getvalue(),stderr=subprocess.DEVNULL)
+    try:raw=subprocess.check_output(["tesseract","stdin","stdout","--psm","7","tsv"],input=data.getvalue(),stderr=subprocess.DEVNULL,timeout=20)
+    except Exception:
+        retry["failureCode"]="decoder_failed"
+        raise
     decoded=[]
     for line in raw.decode().splitlines()[1:]:
         fields=line.split("\t")
         if len(fields)!=12 or not fields[11].strip():continue
-        xx,yy,ww,hh=(int(fields[i])//3 for i in (6,7,8,9))
+        try:xx,yy,ww,hh=(int(fields[i])//3 for i in (6,7,8,9))
+        except ValueError:fail("decoded_geometry","Single-line address retry token geometry was invalid")
+        retry["decodedBoxes"].append({"box":[left+xx,top+yy,ww,hh],"length":len(fields[11])})
         if not 0<=xx<xx+ww<=right-left or not 0<=yy<yy+hh<=40 or not 8<=hh<=36:
-            raise RuntimeError("Single-line address retry token exceeded its bounds")
+            fail("decoded_bounds","Single-line address retry token exceeded its bounds")
         fields[6:10]=[str(left+xx),str(top+yy),str(ww),str(hh)]
         decoded.append(fields)
     # PSM7 may split one rendered address into adjacent words or read 0/1 as
@@ -1478,23 +1510,49 @@ def address_selection_single_line(context,rows,geometry,diagnostics,picture):
     # adjacent, nonoverlapping hex-like run, then reuse the normal locator.
     ordered=sorted(decoded,key=lambda row:int(row[6]))
     if not ordered:
-        raise RuntimeError("Single-line address retry did not locate a unique address run")
+        fail("no_decoded_tokens","Single-line address retry did not locate a unique address run")
     for before,after in zip(ordered,ordered[1:]):
         bx,by,bw,bh=(int(before[i]) for i in (6,7,8,9))
         ax,ay,aw,ah=(int(after[i]) for i in (6,7,8,9))
         if not 0<=ax-(bx+bw)<=max(32,ah*2) or abs(ay+ah//2-(by+bh//2))>6:
-            raise RuntimeError("Single-line address retry did not locate a unique address run")
+            fail("decoded_separate_runs","Single-line address retry did not locate a unique address run")
     value="".join(row[11].strip(".,:;()[]{}<>\"'`|") for row in ordered)
     if (not 6<=len(value)<=66
         or not re.fullmatch(r"[0Oo][xX][0-9A-Fa-fOoIl]{4,64}|[0-9A-Fa-fOoIl]{8,64}",value)):
-        raise RuntimeError("Single-line address retry did not locate a unique address run")
+        retry["runLength"]=len(value)
+        fail("decoded_lexical_run","Single-line address retry did not locate a unique address run")
     retained=[]
     for row in rows:
         xx,yy,ww,hh=(int(row[i]) for i in (6,7,8,9))
         if left<xx+ww and xx<right and top<=yy+hh//2<=bottom:continue
         retained.append(row)
-    diagnostics["singleLineRetry"]={"psm":7,"crop":[left,top,right,bottom],"capturedPixelsOnly":True,"adjacentTokenCount":len(ordered)}
+    retry["adjacentTokenCount"]=len(ordered)
     return retained+ordered
+
+def retain_address_retry_failure(context,window,geometry,picture,retry):
+    retry["publicFailureCapture"]={"retained":False,"reason":"validated_public_crop_unavailable"}
+    bounds=retry.get("crop",[])
+    x,y,w,h=geometry
+    if (context not in ("overview","wallet") or retry.get("capturedPixelsOnly") is not True
+        or len(bounds)!=4 or not all(type(v) is int for v in bounds) or picture is None or picture.mode!="RGB"
+        or not 0<=x<x+w<=picture.width or not 0<=y<y+h<=picture.height
+        or not x<bounds[0]<bounds[2]<x+w or not y<bounds[1]<bounds[3]<y+h):return
+    path=REPORTS/(args.report_name+"-public-address-line-failure.png")
+    temporary=path.with_suffix(".png.tmp")
+    published=False
+    def verify():
+        if desktop.secret_window() or desktop.geometry(window)!=geometry:raise RuntimeError("capture no longer public")
+        desktop.assert_dialog_owner(window)
+    try:
+        verify()
+        picture.crop(tuple(bounds)).save(temporary,format="PNG")
+        verify()
+        temporary.replace(path);published=True
+        retry["publicFailureCapture"]={"artifact":path.name,"sha256":hashlib.sha256(path.read_bytes()).hexdigest(),"immutableFrame":True}
+    except Exception:
+        if published:path.unlink(missing_ok=True)
+        retry["publicFailureCapture"]={"retained":False,"reason":"owned_public_frame_unavailable"}
+    finally:temporary.unlink(missing_ok=True)
 
 def selected_address_copy(context,expected_address):
     stage("Locate actual "+context+" public address before selecting it")
@@ -1526,10 +1584,8 @@ def selected_address_copy(context,expected_address):
             raise RuntimeError("Overview address Copy icon rectangle was ambiguous")
         locator["copyIcon"]=list(matching[0])
     elif context=="wallet":
-        # This is the public wallet header, with its separate Copy/QR pair.
-        # Capture and geometry remain local and never become attachments.
-        picture=public_picture()
-        _,rect=address_icon_target(rows,picture,geometry)
+        # Bind the header icons and code to the same guarded public frame.
+        _,rect=address_icon_target(rows,captured,geometry)
         locator["copyIcon"]=list(rect)
     try:
         try:point=address_selection_target(context,rows,geometry,locator)
@@ -1537,12 +1593,18 @@ def selected_address_copy(context,expected_address):
             if context=="receive" or str(error)!="Overlapping public address OCR chunks were ambiguous":raise
             rows=address_selection_single_line(context,rows,geometry,locator,captured)
             point=address_selection_target(context,rows,geometry,locator)
+    except Exception:
+        retry=locator.get("singleLineRetry",{})
+        if context in ("overview","wallet"):
+            retain_address_retry_failure(context,window,geometry,captured,retry)
+        raise
     finally:report.setdefault("addressSelectionLocator",[]).append(locator)
     report.setdefault("addressSelectionGeometry",[]).append({"view":context,"window":list(geometry),"point":list(point),
         "publicCodeBoxes":[[int(row[index]) for index in (6,7,8,9)] for row in rows if re.match(r"[0Oo][xX]",row[11])]})
     desktop.focus(window)
     current_geometry=lambda:desktop.prompt_geometry("Verify receive address") if context=="receive" else desktop.geometry(window)
     if current_geometry()!=geometry:raise RuntimeError("Address-selection window moved before input")
+    if context!="receive" and desktop.secret_window():raise PrivateWindowVisible("Private prompt appeared before public address input")
     box=(point[0]-160,point[1]-18,point[0]+160,point[1]+18)
     before=desktop.image().crop(box)
     desktop.click(*point);desktop.click(*point)

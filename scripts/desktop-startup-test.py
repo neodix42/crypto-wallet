@@ -928,7 +928,7 @@ class WailsPublicKeyboardCopy(unittest.TestCase):
         tree=ast.parse((ROOT/'scripts/wails-wallet-test.py').read_text())
         names=('address_phrase_bounds','receive_address_label','address_selection_target','address_selection_single_line','native_copy_shortcut','public_words_position','wallet_page_visible','account_overview_headers','account_overview_visible')
         functions=[node for node in tree.body if isinstance(node,ast.FunctionDef) and node.name in names]
-        self.desktop=SimpleNamespace(d=object())
+        self.desktop=SimpleNamespace(d=object(),secret_window=mock.Mock(return_value=False))
         self.clock=SimpleNamespace(sleep=mock.Mock())
         self.events=mock.Mock()
         codes={b'Control_L':37,b'Shift_L':50,b'c':54,b'Insert':118}
@@ -1090,8 +1090,9 @@ class WailsPublicKeyboardCopy(unittest.TestCase):
             response='header\n5\t1\t1\t1\t1\t1\t24\t33\t2100\t54\t99\t'+self.address+'\n'
         def decode(command,**options):
             self.assertEqual(command,['tesseract','stdin','stdout','--psm','7','tsv'])
+            self.assertEqual(options['timeout'],20)
             with Image.open(io.BytesIO(options['input'])) as image:
-                left,right=diagnostic['column']
+                left,_,right,_=diagnostic['singleLineRetry']['crop']
                 self.assertEqual(image.size,((right-left)*3,120))
             return response.encode()
         decoder=mock.Mock(side_effect=decode)
@@ -1112,6 +1113,68 @@ class WailsPublicKeyboardCopy(unittest.TestCase):
         self.assertEqual(self.target('overview',retried,self.geometry),point)
         self.assertEqual(diagnostic['singleLineRetry']['psm'],7)
         self.assertEqual(rows[-1][11],self.address)
+    def test_retry_uses_the_whole_eligible_glyph_union_and_excludes_the_field_border(self):
+        from PIL import ImageFont
+        picture=Image.new('RGB',(1600,1100),'white');draw=ImageDraw.Draw(picture)
+        draw.rectangle((140,365,1354,421),outline=(197,207,219))
+        font=ImageFont.truetype('/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf',18)
+        draw.text((318,381),self.address,font=font,fill=(23,35,53))
+        rows=[self.word('Receive',159,385,75),self.word('address',244,385,57),self.word(self.address,318,385,459)]
+        for row in rows:row[9]='14'
+        rows += [self.word('I',617,383,8),self.word('1'*13,631,385,146)]
+        rows[-2][9]='22';rows[-1][9]='14'
+        diagnostic={'window':list(self.geometry),'column':[305,1357],'rowCenter':392,
+                    'eligibleBoxes':[[318,385,459,14],[617,383,8,22],[631,385,146,14]],'copyIcon':[1365,379,1406,420]}
+        self.scope.update(io=io,Image=Image,subprocess=subprocess)
+        self.desktop.image=mock.Mock(side_effect=AssertionError('retry must not capture a different frame'))
+        retried=self.scope['address_selection_single_line']('wallet',rows,self.geometry,diagnostic,picture)
+        self.assertEqual(diagnostic['singleLineRetry']['glyphEnvelope'],[318,383,777,405])
+        self.assertEqual(diagnostic['singleLineRetry']['crop'],[310,372,785,412])
+        self.assertLess(diagnostic['singleLineRetry']['crop'][2],1354)
+        point=self.scope['address_selection_target']('wallet',retried,self.geometry,diagnostic)
+        self.assertTrue(318<=point[0]<=777);self.assertTrue(385<=point[1]<=405)
+        self.desktop.image.assert_not_called();self.assertNotIn(self.address,json.dumps(diagnostic))
+    def test_retry_rejects_missing_disjoint_out_of_column_or_private_glyph_evidence_before_ocr(self):
+        rows,_=self.fixture('overview');base={};self.target('overview',rows,self.geometry,base)
+        decoder=mock.Mock(side_effect=AssertionError('invalid envelope must not reach OCR'))
+        self.scope.update(io=io,Image=Image,subprocess=SimpleNamespace(check_output=decoder,DEVNULL=subprocess.DEVNULL))
+        variants=[('missing_glyphs',{'eligibleBoxes':[]}),
+                  ('separate_glyph_runs',{'eligibleBoxes':[*base['eligibleBoxes'],[1250,552,30,18]]}),
+                  ('invalid_glyph_bounds',{'eligibleBoxes':[[1300,552,100,18]]}),
+                  ('invalid_column',{'column':[]})]
+        for code,change in variants:
+            diagnostic=dict(base);diagnostic.update(change)
+            with self.subTest(code=code),self.assertRaises(RuntimeError):
+                self.scope['address_selection_single_line']('overview',rows,self.geometry,diagnostic,Image.new('RGB',(1600,1100)))
+            self.assertEqual(diagnostic['singleLineRetry']['failureCode'],code)
+        self.desktop.secret_window.return_value=True
+        diagnostic=dict(base)
+        with self.assertRaisesRegex(RuntimeError,'public window'):
+            self.scope['address_selection_single_line']('overview',rows,self.geometry,diagnostic,Image.new('RGB',(1600,1100)))
+        self.assertEqual(diagnostic['singleLineRetry']['failureCode'],'private_window');decoder.assert_not_called()
+    def test_retry_records_numeric_decoded_failure_details_without_retaining_ocr_text(self):
+        rows,_=self.fixture('overview');diagnostic={};self.target('overview',rows,self.geometry,diagnostic)
+        response='header\n5\t1\t1\t1\t1\t1\t24\t33\t2100\t54\t99\t'+'g'*42+'\n'
+        with self.assertRaisesRegex(RuntimeError,'unique address run'):
+            self.single_line(rows,response=response,diagnostic=diagnostic)
+        retry=diagnostic['singleLineRetry']
+        self.assertEqual(retry['failureCode'],'decoded_lexical_run');self.assertEqual(retry['runLength'],42)
+        self.assertEqual(retry['decodedBoxes'],[{'box':[500,552,700,18],'length':42}])
+        self.assertNotIn('g'*42,json.dumps(diagnostic))
+    def test_wallet_icon_and_text_locators_share_the_same_immutable_public_capture(self):
+        tree=ast.parse((ROOT/'scripts/wails-wallet-test.py').read_text())
+        function=next(node for node in tree.body if isinstance(node,ast.FunctionDef) and node.name=='selected_address_copy')
+        captured=Image.new('RGB',(1600,1100));rows,_=self.fixture('wallet')
+        fresh=mock.Mock(side_effect=AssertionError('must not take a fresh public picture'))
+        def measured(observed_rows,picture,geometry):
+            self.assertIs(observed_rows,rows);self.assertIs(picture,captured);self.assertEqual(geometry,self.geometry)
+            raise RuntimeError('same-frame locator observed')
+        scope=dict(self.scope);scope.update(stage=mock.Mock(),reset_public_clipboard=lambda:'sentinel',clipboard=lambda *args,**kwargs:'sentinel',
+            public_rows=lambda **kwargs:(rows,captured,self.geometry),public_picture=fresh,address_icon_target=measured,
+            desktop=SimpleNamespace(wait=lambda *args:(17,'CryptoWallet')))
+        exec(compile(ast.Module(body=[function],type_ignores=[]),'same-frame-address-caller','exec'),scope)
+        with self.assertRaisesRegex(RuntimeError,'same-frame locator observed'):scope['selected_address_copy']('wallet',self.address)
+        fresh.assert_not_called()
 
     def test_overview_copy_icon_bounds_the_address_column_and_retry(self):
         rows,point=self.fixture('overview')
@@ -1122,7 +1185,8 @@ class WailsPublicKeyboardCopy(unittest.TestCase):
         self.assertEqual(diagnostic['column'],[492,1242])
         response='header\n5\t1\t1\t1\t1\t1\t24\t33\t2100\t54\t99\t'+self.address+'\n'
         retried,diagnostic=self.single_line(rows,response=response,diagnostic=diagnostic)
-        self.assertEqual(diagnostic['singleLineRetry']['crop'][2],1242)
+        self.assertEqual(diagnostic['singleLineRetry']['crop'][2],1208)
+        self.assertLess(diagnostic['singleLineRetry']['crop'][2],diagnostic['column'][1])
         self.assertEqual(self.scope['address_selection_target']('overview',retried,self.geometry,diagnostic),point)
         missing={}
         with self.assertRaisesRegex(RuntimeError,'Copy icon'):
@@ -1247,6 +1311,60 @@ class WailsPublicKeyboardCopy(unittest.TestCase):
                                                     mock.call(self.desktop.d,37,0,0)])
         self.keyboard.XFlush.assert_called_once_with(self.desktop.d)
 
+
+class WailsAddressRetryPublication(unittest.TestCase):
+    def setUp(self):
+        tree=ast.parse((ROOT/'scripts/wails-wallet-test.py').read_text())
+        function=next(node for node in tree.body if isinstance(node,ast.FunctionDef) and node.name=='retain_address_retry_failure')
+        self.folder=tempfile.TemporaryDirectory(prefix='wallet-public-line-');self.addCleanup(self.folder.cleanup)
+        self.root=pathlib.Path(self.folder.name);self.geometry=(80,100,1440,900)
+        self.desktop=SimpleNamespace(secret_window=mock.Mock(return_value=False),geometry=mock.Mock(return_value=self.geometry),
+                                     assert_dialog_owner=mock.Mock(),image=mock.Mock(side_effect=AssertionError('must retain immutable input only')))
+        self.scope={'REPORTS':self.root,'args':SimpleNamespace(report_name='owned'),'desktop':self.desktop,'hashlib':hashlib}
+        exec(compile(ast.Module(body=[function],type_ignores=[]),'public-line-publication','exec'),self.scope)
+        self.picture=Image.new('RGB',(1600,1100),'white');self.retry={'crop':[310,372,785,412],'capturedPixelsOnly':True}
+    def publish(self,context='wallet',picture=None):
+        self.scope['retain_address_retry_failure'](context,17,self.geometry,picture or self.picture,self.retry)
+    def test_only_same_owned_public_frame_is_atomically_published_after_both_checks(self):
+        self.publish();capture=self.retry['publicFailureCapture'];path=self.root/capture['artifact']
+        self.assertTrue(capture['immutableFrame']);self.assertEqual(capture['sha256'],hashlib.sha256(path.read_bytes()).hexdigest())
+        with Image.open(path) as image:self.assertEqual(image.size,(475,40))
+        self.assertEqual(self.desktop.assert_dialog_owner.call_count,2);self.assertEqual(self.desktop.secret_window.call_count,2)
+        self.desktop.image.assert_not_called();self.assertEqual(list(self.root.glob('*.tmp')),[])
+    def test_private_before_or_after_write_never_leaves_a_publication(self):
+        for states in ([True],[False,True]):
+            self.desktop.secret_window.side_effect=states
+            self.publish();self.assertFalse(self.retry['publicFailureCapture']['retained']);self.assertEqual(list(self.root.iterdir()),[])
+    def test_changed_geometry_or_owner_after_write_removes_the_temporary_image(self):
+        self.desktop.geometry.side_effect=[self.geometry,(81,100,1440,900)]
+        self.publish();self.assertFalse(self.retry['publicFailureCapture']['retained']);self.assertEqual(list(self.root.iterdir()),[])
+        self.desktop.geometry.side_effect=None;self.desktop.geometry.return_value=self.geometry
+        self.desktop.assert_dialog_owner.side_effect=[None,RuntimeError('SYNTHETIC-OWNER-DETAIL')]
+        self.publish();self.assertFalse(self.retry['publicFailureCapture']['retained']);self.assertEqual(list(self.root.iterdir()),[])
+        self.assertNotIn('SYNTHETIC-OWNER-DETAIL',json.dumps(self.retry))
+    def test_receive_context_unknown_crop_and_outside_owner_bounds_never_write(self):
+        self.publish('receive');self.assertEqual(list(self.root.iterdir()),[]);self.desktop.secret_window.assert_not_called()
+        for bounds in ([],[0,0,1700,50],[10,372,785,412]):
+            self.retry['crop']=bounds;self.publish();self.assertFalse(self.retry['publicFailureCapture']['retained'])
+            self.assertEqual(list(self.root.iterdir()),[])
+    def test_partial_image_write_failure_is_cleaned_up_without_exception_details(self):
+        def write(path,**kwargs):path.write_bytes(b'partial');raise OSError('SYNTHETIC-WRITE-DETAIL')
+        broken=SimpleNamespace(mode='RGB',width=1600,height=1100,crop=lambda bounds:SimpleNamespace(save=write))
+        self.publish(picture=broken);self.assertFalse(self.retry['publicFailureCapture']['retained']);self.assertEqual(list(self.root.iterdir()),[])
+        self.assertNotIn('SYNTHETIC-WRITE-DETAIL',json.dumps(self.retry))
+    def test_current_ui_collection_includes_receive_and_publication_privacy_guards(self):
+        tree=ast.parse((ROOT/'scripts/desktop-startup-test.py').read_text())
+        function=next(node for node in tree.body if isinstance(node,ast.FunctionDef) and node.name=='load_tests')
+        scope=dict(globals());scope['CURRENT_UI']=True
+        exec(compile(ast.Module(body=[function],type_ignores=[]),'current-ui-privacy-collection','exec'),scope)
+        suite=scope['load_tests'](unittest.TestLoader(),None,None)
+        def cases(suite):
+            for item in suite:
+                if isinstance(item,unittest.TestSuite):yield from cases(item)
+                else:yield item
+        collected=list(cases(suite))
+        for kind in (WailsAddressRetryPublication,WailsReceiveQR):
+            self.assertEqual(sum(isinstance(case,kind) for case in collected),unittest.TestLoader().loadTestsFromTestCase(kind).countTestCases())
 
 class WailsNearTokenPresentation(unittest.TestCase):
     def setUp(self):
@@ -3690,7 +3808,7 @@ def load_tests(loader, tests, pattern):
     if not CURRENT_UI:
         return tests
     current = unittest.TestSuite()
-    for case in (WailsDisplayStartup, WailsInWindowDialogs, WailsPrivateStartup, WailsMainRowCopy, WailsPublicKeyboardCopy, WailsNearTokenPresentation, WailsNearNavigation, WailsPublicContractOCR, WailsAppearanceCapture, WailsOwnedServerGuard, WailsPrivateCopyNavigation, WailsEVMAssetSelector, WailsEVMContractTooltip, WailsEVMContractDecoder, WailsHostedFontFamilies, WailsAddressBookPublicObservation, WailsPrivatePhraseGrid, WailsSendAmountGeometry, WailsTONProfileRecovery, WailsExactPhraseObservation, WailsIconControls, WailsExchangeStepNavigation, WailsAccountLayout, WailsOperationalErrorDialogs):
+    for case in (WailsDisplayStartup, WailsInWindowDialogs, WailsPrivateStartup, WailsMainRowCopy, WailsPublicKeyboardCopy, WailsAddressRetryPublication, WailsReceiveQR, WailsNearTokenPresentation, WailsNearNavigation, WailsPublicContractOCR, WailsAppearanceCapture, WailsOwnedServerGuard, WailsPrivateCopyNavigation, WailsEVMAssetSelector, WailsEVMContractTooltip, WailsEVMContractDecoder, WailsHostedFontFamilies, WailsAddressBookPublicObservation, WailsPrivatePhraseGrid, WailsSendAmountGeometry, WailsTONProfileRecovery, WailsExactPhraseObservation, WailsIconControls, WailsExchangeStepNavigation, WailsAccountLayout, WailsOperationalErrorDialogs):
         current.addTests(loader.loadTestsFromTestCase(case))
     return current
 

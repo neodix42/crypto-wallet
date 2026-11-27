@@ -283,6 +283,7 @@ class CIDesktop(unittest.TestCase):
         self.assertIn('reports/wails-*-near-public-contract.png', text)
         self.assertIn('reports/wails-*-evm-public-contract.png', text)
         self.assertIn('reports/wails-*-main-row-public-controls.png', text)
+        self.assertIn('reports/wails-*-public-address-line-failure.png', text)
         for broad_pixels in ['reports/*.png', 'reports/**/*.png']:
             self.assertNotIn(broad_pixels, text)
         self.assertNotIn('scripts/ci-desktop.py', checks)
