@@ -69,6 +69,26 @@ func TestAccountBalancePresentationAndDistinctNetworkCount(t *testing.T) {
 	a := valuationFixture(time.Now())
 	a.fields = map[string]string{}
 	page := a.groupPage(0)
+	headers := 0
+	for _, n := range page.Nodes {
+		if n.Kind != "row" || len(n.Children) != 4 || n.Children[0].Kind != "heading" || n.Children[0].Text != "Network" {
+			continue
+		}
+		var titles []string
+		for _, cell := range n.Children {
+			if cell.Kind != "heading" {
+				t.Fatal("overview column is not a heading", cell)
+			}
+			titles = append(titles, cell.Text)
+		}
+		if strings.Join(titles, "|") != "Network|Native balance|In USD|Receive address" {
+			t.Fatal("overview headings changed", titles)
+		}
+		headers++
+	}
+	if headers != 1 {
+		t.Fatal("overview needs exactly one column heading row", headers)
+	}
 	n, _ := findNode(page.Nodes, "portfolioValuation")
 	if n.Text != "Balance: 5,526.13$" || strings.Contains(n.Text, "~") || !strings.Contains(n.Tooltip, "USDT") {
 		t.Fatal("balance display changed pricing meaning", n)

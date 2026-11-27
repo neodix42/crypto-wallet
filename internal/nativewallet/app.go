@@ -1870,7 +1870,7 @@ func (a *App) groupPage(index uint32) webui.Page {
 		value.Text = "Balance: unavailable"
 	}
 	page.Nodes = append(page.Nodes, value)
-	page.Nodes = append(page.Nodes, row(heading("Network"), heading("Native balance"), heading("USD balance"), heading("Receive address")))
+	page.Nodes = append(page.Nodes, row(heading("Network"), heading("Native balance"), heading("In USD"), heading("Receive address")))
 	count := 0
 	networks := map[string]bool{}
 	for _, account := range a.state.Accounts {

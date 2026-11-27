@@ -35,7 +35,7 @@ describe('account-owned wallet navigation and controls', () => {
     wallet.Children![1].Text = '1.2346 ETH'; wallet.Children![1].Tooltip = 'Full balance: 1.23456789123456789 ETH';
     const usd = wallet.Children![2]; usd.Value = 'loading'; usd.Text = 'Loading…'; usd.Tooltip = 'Waiting for fresh prices.';
     await render(<PublicContent page={page} emit={emit}/>);
-    expect([...host.querySelectorAll('thead th')].map(cell => cell.textContent)).toEqual(['Network', 'Native balance', 'USD balance', 'Receive address', '']);
+    expect([...host.querySelectorAll('thead th')].map(cell => cell.textContent)).toEqual(['Network', 'Native balance', 'In USD', 'Receive address', '']);
     expect(host.querySelector('tbody tr')!.children).toHaveLength(5);
     expect(host.querySelector('[aria-label="Fetching USD balance"]')).not.toBeNull();
     expect(host.querySelector('.wallet-native-cell p')!.getAttribute('title')).toContain('1.23456789123456789');
@@ -54,12 +54,21 @@ describe('account-owned wallet navigation and controls', () => {
     await render(<PublicContent page={page} emit={emit}/>); await click(host.querySelector('[aria-label="Show receive QR code"]'));
     expect(emit).toHaveBeenCalledTimes(2);
   });
-  it('keeps receive icons on one row with horizontal table overflow at supported font sizes', async () => {
+  it('retains complete network names and exact values beside separate address actions at supported font sizes', async () => {
     const style = document.createElement('style'); style.textContent = styles; document.head.append(style);
+    const wallet = row('hypercore-mainnet'), address = '0x' + 'a'.repeat(64);
+    wallet.Children![0].Text = 'HyperCore Mainnet spot';
+    wallet.Children![1].Text = '9007199254740993.1235 HYPE';
+    wallet.Children![2].Text = '$12,345,678.90';
+    wallet.Children![3].Value = address;
     try {
       for (const size of ['14', '18', '24']) {
         document.documentElement.dataset.fontSize = size;
-        await render(<PublicContent page={account(0, 1, [row('eth-0')])} emit={() => {}}/>);
+        await render(<PublicContent page={account(0, 1, [wallet])} emit={() => {}}/>);
+        expect(host.querySelector('.network-name button')!.textContent).toBe('HyperCore Mainnet spot');
+        expect(host.querySelector('.wallet-native-cell')!.textContent).toBe('9007199254740993.1235 HYPE');
+        expect(host.querySelector('.wallet-usd-cell')!.textContent).toBe('$12,345,678.90');
+        expect(host.querySelector('.wallet-address-cell code')!.textContent).toBe(address);
         expect(getComputedStyle(host.querySelector('.wallet-table-wrap')!).overflow).toBe('auto');
         expect(getComputedStyle(host.querySelector('.wallet-address-actions')!).flexWrap).toBe('nowrap');
         expect(getComputedStyle(host.querySelector('.wallet-usd-balance')!).whiteSpace).toBe('nowrap');

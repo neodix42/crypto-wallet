@@ -3,8 +3,12 @@
 The account heading and each network wallet row value native currency, every
 tracked token with an available price, and supported NEAR staking positions.
 The native-balance column retains four decimals and full precision on hover;
-the USD column uses cents. Exact rational quantities are summed before rounding
+the **In USD** column uses cents. Exact rational quantities are summed before rounding
 each displayed subtotal. Wallet asset quantities and payment amounts are unchanged.
+
+The Network column fits each complete network name and avatar. Long addresses
+and balances retain their full text in independent scroll areas, leaving the
+Copy and QR controls in their own column. Narrow windows can scroll the table.
 
 NEAR includes both AstroStakers and Atomic Nodes, plus a valid selected custom
 pool. Each position contributes staked plus unstaked funds once. Withdrawable
