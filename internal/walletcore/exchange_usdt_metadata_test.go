@@ -26,8 +26,10 @@ func TestUSDTDepositPreviewAndPaymentKeepValidatedETHAndTONRoutes(t *testing.T) 
 				chain.Chain, chain.ChainType, chain.ContractAddress = "TON", "TON", asset.Contract
 				api.deposit = bybit.Deposit{Chain: "TON", ChainType: "TON", Address: "EQpublicSyntheticBybitTON", Tag: "1234567", ContractAddress: "621dfe", BatchReleaseLimit: "-1", MemoPresent: true}
 			}
-			invalid := bybit.Chain{Chain: "UNRELATED", ChainType: "Unsupported"}
-			api.coinOverride = &bybit.Coin{Coin: "USDT", Name: "Tether USDT", Chains: []bybit.Chain{invalid, chain}, InvalidChains: map[string]string{"UNRELATED": "IDENTITY"}}
+			// A reviewed foreign ledger label proves this incomplete row
+			// cannot compete with TON. An unrecognized label cannot do so.
+			invalid := bybit.Chain{Chain: "UNRELATED", ChainType: "Ethereum"}
+			api.coinOverride = &bybit.Coin{Coin: "USDT", Name: "Tether USDT", Chains: []bybit.Chain{invalid, chain}, InvalidChains: map[string]string{"UNRELATED": "IDENTITY"}, InvalidChainIdentities: map[string]bybit.UnidentifiedChain{"UNRELATED": {ChainType: "Ethereum", ChainTypeKnown: true}}}
 			out, err := c.handle(exchangeMessage("exchangeDepositPreview", map[string]any{"assetId": asset.ID}))
 			if err != nil || out.(exchangeDepositPreview).Address != api.deposit.Address || out.(exchangeDepositPreview).Coin != "USDT" || adapter.prepares != 0 || adapter.submits != 0 || api.posts != 0 {
 				t.Fatal("validated USDT deposit preview failed or changed funds", err)

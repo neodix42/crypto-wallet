@@ -216,7 +216,7 @@ func (c *Client) coinInfo(ctx context.Context, coin string, depositOnly bool) (C
 	if len(shape.Rows) != 1 || shape.Rows[0].Coin != coin || !boundedText(shape.Rows[0].Name, 120, false) || len(shape.Rows[0].Chains) == 0 || len(shape.Rows[0].Chains) > 128 {
 		return Coin{}, ErrInvalidResponse
 	}
-	result := Coin{Name: shape.Rows[0].Name, Coin: coin, InvalidChains: map[string]string{}}
+	result := Coin{Name: shape.Rows[0].Name, Coin: coin, InvalidChains: map[string]string{}, InvalidChainIdentities: map[string]UnidentifiedChain{}}
 	seen := map[string]bool{}
 	validCount := 0
 	for _, rawChain := range shape.Rows[0].Chains {
@@ -258,6 +258,7 @@ func (c *Client) coinInfo(ctx context.Context, coin string, depositOnly bool) (C
 			}
 			result.Chains = append(result.Chains, chain)
 			result.InvalidChains[name] = "IDENTITY"
+			result.InvalidChainIdentities[name] = unidentifiedChain(identity.ChainType, identity.ContractAddress)
 			continue
 		}
 		result.Chains = append(result.Chains, chain)
@@ -283,6 +284,7 @@ func (c *Client) coinInfo(ctx context.Context, coin string, depositOnly bool) (C
 		}
 		if field != "" {
 			result.InvalidChains[chain.Chain] = field
+			result.InvalidChainIdentities[chain.Chain] = unidentifiedChain(identity.ChainType, identity.ContractAddress)
 		} else {
 			validCount++
 		}

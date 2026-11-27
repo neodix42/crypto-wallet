@@ -42,6 +42,9 @@ type Coin struct {
 	// Invalid rows remain present for ambiguity checks but are never routes.
 	// They must not invalidate a different, fully checked network for this coin.
 	InvalidChains map[string]string `json:"-"`
+	// Invalid named rows retain missing-vs-explicit identity evidence too;
+	// an absent contract must not be mistaken for an unrelated native asset.
+	InvalidChainIdentities map[string]UnidentifiedChain `json:"-"`
 	// Rows without a usable service identifier cannot authorize any request.
 	// Retained identity evidence prevents them from hiding a competing route.
 	UnidentifiedChains []UnidentifiedChain `json:"-"`

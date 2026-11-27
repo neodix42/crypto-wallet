@@ -185,6 +185,9 @@ func TestUnidentifiedMetadataRowsBlockPossibleMatchesButNotProvenForeignIdentity
 			{"same-contract-unknown-ledger", bybit.UnidentifiedChain{ContractAddress: asset.Contract, ContractKnown: true}, false},
 			{"unknown-ledger-and-contract", bybit.UnidentifiedChain{}, false},
 			{"unrecognized-ledger", bybit.UnidentifiedChain{ChainType: "Unreviewed network alias", ChainTypeKnown: true}, false},
+			{"truncated-contract", bybit.UnidentifiedChain{ChainType: selection.label, ChainTypeKnown: true, ContractAddress: "179229", ContractKnown: true}, false},
+			{"malformed-contract", bybit.UnidentifiedChain{ChainType: selection.label, ChainTypeKnown: true, ContractAddress: "not-a-full-contract", ContractKnown: true}, false},
+			{"foreign-full-ton-contract", bybit.UnidentifiedChain{ContractAddress: "0:1111111111111111111111111111111111111111111111111111111111111111", ContractKnown: true}, true},
 		} {
 			t.Run(selection.symbol+"/"+test.name, func(t *testing.T) {
 				coin := bybit.Coin{Coin: asset.Symbol, Chains: []bybit.Chain{{Chain: selection.chain, ChainType: selection.label, ContractAddress: asset.Contract, ChainDeposit: "1", ChainWithdraw: "1"}}, UnidentifiedChains: []bybit.UnidentifiedChain{test.row}}
@@ -200,6 +203,94 @@ func TestUnidentifiedMetadataRowsBlockPossibleMatchesButNotProvenForeignIdentity
 					}
 				}
 			})
+		}
+	}
+}
+
+func TestNamedInvalidIncompleteIdentityCannotHideCompetingBaseOrTONRoute(t *testing.T) {
+	for _, selection := range []struct{ network, symbol, chain, label, alternate, alternateLabel string }{
+		{"base-mainnet", "ZEN", "BASE", "Base Mainnet", "BASE2", "Base"},
+		{"ton-mainnet", "USDT", "TON", "TON", "TON2", "TON"},
+	} {
+		account, asset := registeredRouteAsset(t, selection.network, selection.symbol)
+		for _, missing := range []string{"contract", "label", "both"} {
+			t.Run(selection.symbol+"/"+missing, func(t *testing.T) {
+				good := bybit.Chain{Chain: selection.chain, ChainType: selection.label, ContractAddress: asset.Contract, ChainDeposit: "1", ChainWithdraw: "1"}
+				bad := bybit.Chain{Chain: selection.alternate, ChainType: selection.alternateLabel, ContractAddress: asset.Contract}
+				if missing != "label" {
+					bad.ContractAddress = ""
+				}
+				if missing != "contract" {
+					bad.ChainType = ""
+				}
+				for _, rows := range [][]bybit.Chain{{good, bad}, {bad, good}} {
+					coin := bybit.Coin{Coin: asset.Symbol, Chains: rows, InvalidChains: map[string]string{bad.Chain: "IDENTITY"}}
+					var metadata *bybit.CoinMetadataError
+					if _, err := MatchRoute(account, asset, coin); !errors.As(err, &metadata) || metadata.Field != "IDENTITY" {
+						t.Fatal("incomplete named competing row was mistaken for a foreign ledger/token", err)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestNamedInvalidIdentityUsesOnlyIndependentFullEvidenceToExcludeCompetition(t *testing.T) {
+	for _, selection := range []struct{ network, symbol, chain, label, alternateLabel string }{
+		{"base-mainnet", "ZEN", "BASE", "Base Mainnet", "Base"},
+		{"ton-mainnet", "USDT", "TON", "TON", "TON"},
+	} {
+		account, asset := registeredRouteAsset(t, selection.network, selection.symbol)
+		for _, test := range []struct {
+			name     string
+			identity bybit.UnidentifiedChain
+			allowed  bool
+		}{
+			{"unknown-contract", bybit.UnidentifiedChain{ChainType: selection.alternateLabel, ChainTypeKnown: true}, false},
+			{"unknown-label", bybit.UnidentifiedChain{ContractAddress: asset.Contract, ContractKnown: true}, false},
+			{"unknown-both", bybit.UnidentifiedChain{}, false},
+			{"unrecognized-label", bybit.UnidentifiedChain{ChainType: "Unreviewed alias", ChainTypeKnown: true, ContractAddress: asset.Contract, ContractKnown: true}, false},
+			{"truncated-contract", bybit.UnidentifiedChain{ChainType: selection.alternateLabel, ChainTypeKnown: true, ContractAddress: asset.Contract[len(asset.Contract)-6:], ContractKnown: true}, false},
+			{"malformed-contract", bybit.UnidentifiedChain{ChainType: selection.alternateLabel, ChainTypeKnown: true, ContractAddress: "0xnot-a-full-contract", ContractKnown: true}, false},
+			{"foreign-known-ledger", bybit.UnidentifiedChain{ChainType: "Ethereum", ChainTypeKnown: true}, true},
+			{"foreign-known-ledger-malformed-contract", bybit.UnidentifiedChain{ChainType: "Ethereum", ChainTypeKnown: true, ContractAddress: "malformed", ContractKnown: true}, true},
+			{"foreign-full-evm-contract", bybit.UnidentifiedChain{ContractAddress: "0x1111111111111111111111111111111111111111", ContractKnown: true}, true},
+			{"foreign-full-ton-contract", bybit.UnidentifiedChain{ContractAddress: "0:1111111111111111111111111111111111111111111111111111111111111111", ContractKnown: true}, true},
+			{"explicit-native-contract", bybit.UnidentifiedChain{ChainType: selection.alternateLabel, ChainTypeKnown: true, ContractKnown: true}, true},
+		} {
+			t.Run(selection.symbol+"/"+test.name, func(t *testing.T) {
+				good := bybit.Chain{Chain: selection.chain, ChainType: selection.label, ContractAddress: asset.Contract, ChainDeposit: "1", ChainWithdraw: "1"}
+				bad := bybit.Chain{Chain: selection.chain + "2", ChainType: test.identity.ChainType, ContractAddress: test.identity.ContractAddress}
+				coin := bybit.Coin{Coin: asset.Symbol, Chains: []bybit.Chain{good, bad}, InvalidChains: map[string]string{bad.Chain: "IDENTITY"}, InvalidChainIdentities: map[string]bybit.UnidentifiedChain{bad.Chain: test.identity}}
+				got, err := MatchRoute(account, asset, coin)
+				if test.allowed {
+					if err != nil || got != good {
+						t.Fatal("independently proven foreign identity poisoned the selected route", err)
+					}
+				} else {
+					var metadata *bybit.CoinMetadataError
+					if !errors.As(err, &metadata) || metadata.Field != "IDENTITY" || got != (bybit.Chain{}) {
+						t.Fatal("uncertain named identity was treated as proof of a foreign token/ledger", err)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestNamedInvalidDifferentIDsRemainForeignOnAlreadyExactServiceChains(t *testing.T) {
+	for _, selection := range []struct{ network, symbol, chain, label string }{
+		{"ethereum-mainnet", "USDT", "ETH", "Ethereum"},
+		{"bitcoin-mainnet", "BTC", "BTC", "Bitcoin"},
+		{"arbitrum-mainnet", "USDT0", "ARBI", "Arbitrum One"},
+	} {
+		account, asset := registeredRouteAsset(t, selection.network, selection.symbol)
+		asset = LedgerAsset(asset)
+		good := bybit.Chain{Chain: selection.chain, ChainType: selection.label, ContractAddress: asset.Contract, ChainDeposit: "1", ChainWithdraw: "1"}
+		bad := bybit.Chain{Chain: selection.chain + "2", ChainType: selection.label}
+		coin := bybit.Coin{Coin: asset.Symbol, Chains: []bybit.Chain{bad, good}, InvalidChains: map[string]string{bad.Chain: "IDENTITY"}, InvalidChainIdentities: map[string]bybit.UnidentifiedChain{bad.Chain: {ChainType: selection.label, ChainTypeKnown: true}}}
+		if got, err := MatchRoute(account, asset, coin); err != nil || got != good {
+			t.Fatal("an already excluded service code poisoned an exact-code route", selection.network, err)
 		}
 	}
 }

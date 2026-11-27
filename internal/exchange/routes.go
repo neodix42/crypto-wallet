@@ -2,6 +2,7 @@
 package exchange
 
 import (
+	"encoding/hex"
 	"errors"
 	"github.com/xssnick/tonutils-go/address"
 	"localwallet/internal/chains/evm"
@@ -162,7 +163,7 @@ func knownRouteLabel(network, label string) bool {
 }
 
 func unidentifiedCouldMatch(account model.Account, asset model.Asset, row bybit.UnidentifiedChain) bool {
-	if row.ContractKnown {
+	if row.ContractKnown && fullContractEvidence(row.ContractAddress) {
 		if asset.Contract == "" {
 			if row.ContractAddress != "" {
 				return false
@@ -181,6 +182,39 @@ func unidentifiedCouldMatch(account model.Account, asset model.Asset, row bybit.
 	// An unrecognized/missing label or unknown contract is uncertainty, not
 	// proof that this invalid row belongs to another wallet network/asset.
 	return true
+}
+
+func fullContractEvidence(contract string) bool {
+	if contract == "" {
+		return true // Explicit documented absence identifies a native asset.
+	}
+	if len(contract) == 42 && strings.EqualFold(contract[:2], "0x") {
+		decoded, err := hex.DecodeString(contract[2:])
+		if err == nil && len(decoded) == 20 {
+			return true
+		}
+	}
+	if strings.Contains(contract, ":") {
+		_, err := address.ParseRawAddr(contract)
+		return err == nil
+	}
+	_, err := address.ParseAddr(contract)
+	return err == nil
+}
+
+func differsFromExactServiceChain(provider, network, chain string) bool {
+	switch network {
+	case "ethereum-mainnet":
+		if provider == "kucoin" {
+			return chain != "eth"
+		}
+		return chain != "ETH"
+	case "bitcoin-mainnet":
+		return provider == "bybit" && chain != "BTC"
+	case "arbitrum-mainnet":
+		return provider == "bybit" && chain != "ARBI"
+	}
+	return false
 }
 
 // MatchRoute rejects ambiguous multiple matches instead of selecting the first
@@ -206,6 +240,21 @@ func MatchProviderRoute(provider string, account model.Account, asset model.Asse
 	}
 	if match == nil {
 		return bybit.Chain{}, ErrRoute
+	}
+	for _, row := range coin.Chains {
+		if coin.InvalidChains[row.Chain] == "" || differsFromExactServiceChain(provider, account.Network, row.Chain) || ValidateProviderRoute(provider, account, asset, row.Chain, row.ChainType, row.ContractAddress) == nil {
+			continue
+		}
+		identity, known := coin.InvalidChainIdentities[row.Chain]
+		if !known {
+			// Internal callers without wire-presence evidence must preserve
+			// uncertainty: empty identity fields do not prove a native asset or
+			// a foreign ledger. Positive typed evidence can still exclude one.
+			identity = bybit.UnidentifiedChain{ChainType: row.ChainType, ChainTypeKnown: row.ChainType != "", ContractAddress: row.ContractAddress, ContractKnown: row.ContractAddress != ""}
+		}
+		if unidentifiedCouldMatch(account, asset, identity) {
+			return bybit.Chain{}, &bybit.CoinMetadataError{Field: "IDENTITY"}
+		}
 	}
 	for _, row := range coin.UnidentifiedChains {
 		if unidentifiedCouldMatch(account, asset, row) {
