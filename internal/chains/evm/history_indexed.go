@@ -30,6 +30,11 @@ func (*Adapter) HistoryPagesOverlap() bool { return true }
 
 var errHistoryIndexUnavailable = errors.New("address transaction index unavailable")
 
+// Dynamic public tables can advance while paid/API fallback requests are in
+// flight. Only fully checked newer candidates get this category; malformed
+// transactions, blocks, receipts or owned effects retain their real error.
+var errHistoryAfterSnapshot = errors.New("verified history candidate is newer than the frozen snapshot")
+
 // These APIs supply candidate transaction identities only. Neither their amounts,
 // peers, symbols, decimals, timestamps, execution status nor URLs are authoritative.
 func historyIndexEndpoints(network string) []string {
@@ -84,21 +89,34 @@ func (a *Adapter) HistoryPage(ctx context.Context, account model.Account, cursor
 }
 
 type indexedHistoryCursor struct {
-	Version      int    `json:"v"`
-	Network      string `json:"network"`
-	Owner        string `json:"owner"`
-	Head         string `json:"head"`
-	Hash         string `json:"hash"`
-	Final        string `json:"final"`
-	NativePage   int    `json:"nativePage"`
-	TokenPage    int    `json:"tokenPage"`
-	NativeDone   bool   `json:"nativeDone"`
-	TokenDone    bool   `json:"tokenDone"`
-	Source       string `json:"source,omitempty"`
-	FromKey      string `json:"fromKey,omitempty"`
-	ToKey        string `json:"toKey,omitempty"`
-	NativeAnchor string `json:"nativeAnchor,omitempty"`
-	TokenAnchor  string `json:"tokenAnchor,omitempty"`
+	Version           int    `json:"v"`
+	Network           string `json:"network"`
+	Owner             string `json:"owner"`
+	Head              string `json:"head"`
+	Hash              string `json:"hash"`
+	Final             string `json:"final"`
+	NativePage        int    `json:"nativePage"`
+	TokenPage         int    `json:"tokenPage"`
+	NativeDone        bool   `json:"nativeDone"`
+	TokenDone         bool   `json:"tokenDone"`
+	Source            string `json:"source,omitempty"`
+	FromKey           string `json:"fromKey,omitempty"`
+	ToKey             string `json:"toKey,omitempty"`
+	NativeAnchor      string `json:"nativeAnchor,omitempty"`
+	TokenAnchor       string `json:"tokenAnchor,omitempty"`
+	NativeUnavailable bool   `json:"nativeUnavailable,omitempty"`
+}
+
+func validIndexedHistorySource(position indexedHistoryCursor, network string) bool {
+	switch position.Source {
+	case "", "rpc-transfers":
+		return position.NativeAnchor == "" && position.TokenAnchor == "" && !position.NativeUnavailable && (position.Source == "rpc-transfers" || position.FromKey == "" && position.ToKey == "")
+	case publicHistorySource:
+		return network == "arbitrum-mainnet" && position.NativePage <= publicHistoryMaxPages && position.TokenPage <= publicHistoryMaxPages && hashValid(position.NativeAnchor) && hashValid(position.TokenAnchor) && position.FromKey == "" && position.ToKey == "" && !position.NativeUnavailable
+	case basePublicHistorySource:
+		return network == "base-mainnet" && position.NativeDone && position.NativePage == 1 && position.TokenPage <= publicHistoryMaxPages && hashValid(position.NativeAnchor) && hashValid(position.TokenAnchor) && position.FromKey == "" && position.ToKey == ""
+	}
+	return false
 }
 
 func validHistoryRPCKey(key string) bool {
@@ -239,7 +257,7 @@ func (a *Adapter) historyIndexedPage(ctx context.Context, account model.Account,
 			position.Final = final.Number
 		}
 	} else {
-		if len(rawCursor) > 4096 || StrictJSON([]byte(rawCursor), &position) != nil || position.Version != 1 || position.Network != n.ID || position.Owner != strings.ToLower(account.Address) || position.NativePage < 1 || position.TokenPage < 1 || position.NativePage > indexedHistoryMaxPages || position.TokenPage > indexedHistoryMaxPages || position.NativeDone && position.TokenDone || !hashValid(position.Hash) || position.Source != "" && position.Source != "rpc-transfers" && position.Source != publicHistorySource || !validHistoryRPCKey(position.FromKey) || !validHistoryRPCKey(position.ToKey) || (position.Source != "rpc-transfers" && (position.FromKey != "" || position.ToKey != "")) || (position.Source != publicHistorySource && (position.NativeAnchor != "" || position.TokenAnchor != "")) || position.Source == publicHistorySource && (n.ID != "arbitrum-mainnet" || position.NativePage > publicHistoryMaxPages || position.TokenPage > publicHistoryMaxPages || !hashValid(position.NativeAnchor) || !hashValid(position.TokenAnchor)) {
+		if len(rawCursor) > 4096 || StrictJSON([]byte(rawCursor), &position) != nil || position.Version != 1 || position.Network != n.ID || position.Owner != strings.ToLower(account.Address) || position.NativePage < 1 || position.TokenPage < 1 || position.NativePage > indexedHistoryMaxPages || position.TokenPage > indexedHistoryMaxPages || position.NativeDone && position.TokenDone || !hashValid(position.Hash) || !validHistoryRPCKey(position.FromKey) || !validHistoryRPCKey(position.ToKey) || !validIndexedHistorySource(position, n.ID) {
 			return page, errors.New("invalid indexed history continuation")
 		}
 		if err := a.checkChain(ctx, n); err != nil {
@@ -259,7 +277,7 @@ func (a *Adapter) historyIndexedPage(ctx context.Context, account model.Account,
 	fetched := false
 	var candidateErr error
 	for _, endpoint := range historyIndexEndpoints(n.ID) {
-		if position.Source == "rpc-transfers" || position.Source == publicHistorySource {
+		if position.Source == "rpc-transfers" || position.Source == publicHistorySource || position.Source == basePublicHistorySource {
 			break
 		}
 		var native, token []string
@@ -337,10 +355,48 @@ func (a *Adapter) historyIndexedPage(ctx context.Context, account model.Account,
 			return page, candidateErr
 		}
 	}
+	if !fetched && n.ID == "base-mainnet" && (rawCursor == "" || position.Source == basePublicHistorySource) {
+		var native, token []string
+		if rawCursor == "" {
+			native, candidateErr = a.historyBaseSummaryCandidates(ctx, account)
+			if candidateErr != nil && !errors.Is(candidateErr, errHistoryIndexUnavailable) {
+				return page, candidateErr
+			}
+			position.NativeUnavailable = candidateErr != nil
+			position.NativeAnchor = crypto.Keccak256Hash([]byte(strings.Join(native, ","))).Hex()
+			// The address summary has no reviewed all-time native continuation.
+			// Ending this bounded stream never certifies complete native history.
+			position.NativeDone = true
+		}
+		tokenUnavailable := false
+		if !position.TokenDone {
+			candidateErr = nil
+			token, position.TokenDone, position.TokenAnchor, candidateErr = a.historyPublicCandidates(ctx, account, position.TokenPage, true, position.TokenAnchor)
+			if candidateErr != nil {
+				if !errors.Is(candidateErr, errHistoryIndexUnavailable) {
+					return page, candidateErr
+				}
+				tokenUnavailable, position.TokenDone = true, true
+			}
+		}
+		if !position.NativeUnavailable || !tokenUnavailable {
+			candidates = append(native, token...)
+			fetched, position.Source = true, basePublicHistorySource
+		}
+		if tokenUnavailable {
+			page.Scope += " The public token-transfer index is unavailable; only tracked-token events in checked normal transactions are included, and incoming token history may be missing."
+		}
+	}
 	if !fetched {
 		// Do not turn an unavailable all-time index into a successful empty
 		// recent-window result. Existing loaded history remains available in UI.
 		return page, errors.New("address history index unavailable; configure a working Alchemy-compatible RPC for address-indexed history or retry the public index later")
+	}
+	if position.Source == basePublicHistorySource {
+		page.Scope += " Candidate index: Basescan address-summary normal transactions (at most the 25 most recent candidates, without older normal-transaction pagination) and paginated public token-transfer tables. Every displayed effect comes from the configured chain RPC. Older normal transactions, internal calls and bridge credits can be missing; this is partial history, never an exhaustive account history."
+		if position.NativeUnavailable {
+			page.Scope += " The native address-summary index is unavailable; only checked token-transfer candidates are included."
+		}
 	}
 	policies := map[string]model.Asset{}
 	for _, token := range n.Assets {
@@ -354,18 +410,26 @@ func (a *Adapter) historyIndexedPage(ctx context.Context, account model.Account,
 		policies[strings.ToLower(token.Contract)] = token
 	}
 	seen := map[string]bool{}
+	newerCandidates := 0
 	for _, id := range candidates {
 		if seen[id] {
 			continue
 		}
 		seen[id] = true
 		row, err := a.checkedIndexedReceipt(ctx, n, account, id, head, final, policies)
+		if errors.Is(err, errHistoryAfterSnapshot) && (position.Source == publicHistorySource || position.Source == basePublicHistorySource) {
+			newerCandidates++
+			continue
+		}
 		if err != nil {
 			return page, err
 		}
 		if row != nil {
 			page.Entries = append(page.Entries, *row)
 		}
+	}
+	if newerCandidates > 0 {
+		page.Scope += " " + strconv.Itoa(newerCandidates) + " verified candidate(s) newer than the frozen snapshot were excluded; refresh to include newer activity."
 	}
 	sort.SliceStable(page.Entries, func(i, j int) bool {
 		if page.Entries[i].Timestamp == page.Entries[j].Timestamp {
@@ -381,7 +445,7 @@ func (a *Adapter) historyIndexedPage(ctx context.Context, account model.Account,
 	}
 	if !position.NativeDone || !position.TokenDone {
 		maxPages := indexedHistoryMaxPages
-		if position.Source == publicHistorySource {
+		if position.Source == publicHistorySource || position.Source == basePublicHistorySource {
 			maxPages = publicHistoryMaxPages
 		}
 		if position.NativePage > maxPages || position.TokenPage > maxPages {
@@ -418,7 +482,7 @@ func (a *Adapter) checkedIndexedReceipt(ctx context.Context, n model.Network, ac
 		return nil, errors.New("indexed history transaction binding failed")
 	}
 	bn, err := hexInteger(tx.BlockNumber)
-	if err != nil || !bn.IsUint64() || bn.Cmp(head) > 0 {
+	if err != nil || !bn.IsUint64() {
 		return nil, errors.New("indexed history transaction outside snapshot")
 	}
 	var b *struct {
@@ -529,6 +593,9 @@ func (a *Adapter) checkedIndexedReceipt(ctx context.Context, n model.Network, ac
 		if len(r.Transfers) > 1000 {
 			return nil, errors.New("indexed history effect count exceeded bound")
 		}
+	}
+	if bn.Cmp(head) > 0 {
+		return nil, errHistoryAfterSnapshot
 	}
 	if len(r.Transfers) == 0 {
 		if !ownedNative {

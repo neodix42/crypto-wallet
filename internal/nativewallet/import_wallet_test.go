@@ -106,10 +106,10 @@ func TestImportedGroupPresentationAndValuationStaySeparate(t *testing.T) {
 	imported := model.WithImportedGroup(main, importedGroupBase)
 	a.state.Accounts = append(a.state.Accounts, imported)
 	a.balances[imported.ID] = append([]model.Balance(nil), a.balances[main.ID]...)
-	if got := a.portfolioValuation(0, now); got.USDT != "5,526.13" {
+	if got := a.portfolioValuation(0, now); got.USD != "5,526.13" {
 		t.Fatal("imported balance leaked into main aggregate", got)
 	}
-	if got := a.portfolioValuation(importedGroupBase, now); got.USDT != "3,015.53" || got.State != "ready" {
+	if got := a.portfolioValuation(importedGroupBase, now); got.USD != "3,015.53" || got.State != "ready" {
 		t.Fatal("imported balance did not use separate aggregate", got)
 	}
 	a.state.Presentation.GroupLabels = map[string]string{"2147483648": "Imported savings"}

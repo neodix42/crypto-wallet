@@ -148,15 +148,18 @@ describe('ordinary in-window wallet dialogs', () => {
     await click('Copy phrase'); expect(api.Copy.mock.calls).toEqual([[id]]); expect(host.textContent).toContain('Recovery phrase copied.');
     await push(null); expect(words.textContent).toBe(''); expect(host.textContent).not.toContain('abandon');
   });
-  it('shows the local receive QR/address and copies without replacing the main window', async () => {
-    const api = bridge({ id, kind: 'receive', title: 'Receive ETH', summary: 'Ethereum mainnet', address: '0x123', png: 'iVBORw0KGgo=' }); await mount();
+  it.each(['Close', 'Escape'])('dismisses the exact receive QR with only one Close button using %s', async action => {
+    const api = bridge({ id, kind: 'receive', title: 'Receive ETH', summary: 'Ethereum mainnet — verify this exact network.', address: '0x123', png: 'iVBORw0KGgo=' }); await mount();
     expect(host.querySelector('.dialog-receive')).not.toBeNull(); const image = host.querySelector('img')!;
     expect(image.src).toBe('data:image/png;base64,iVBORw0KGgo='); expect(host.querySelector('code')!.textContent).toBe('0x123');
-    const copy = host.querySelector('.receive-address button')!;
-    expect(copy.textContent).toBe(''); expect(copy.getAttribute('aria-label')).toBe('Copy address'); expect(copy.getAttribute('title')).toBe('Copy address'); expect(copy.querySelector('svg')).not.toBeNull();
     expect(host.querySelector('.receive-address-label')!.textContent).toBe('Receive address');
-    await click('Copy address'); expect(api.Copy.mock.calls).toEqual([[id]]); expect(host.textContent).toContain('Address copied.');
-    await push(null); expect(image.getAttribute('src')).toBeNull(); expect(host.querySelector('img')).toBeNull();
+    expect(host.textContent).toContain('Ethereum mainnet — verify this exact network.');
+    expect([...host.querySelectorAll('button')].map(button => button.textContent)).toEqual(['Close']);
+    expect(host.querySelector('.receive-address button')).toBeNull();
+    if (action === 'Close') await submit();
+    else await dispatch(host.querySelector('form')!, new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(api.Copy).not.toHaveBeenCalled(); expect(api.Reply.mock.calls).toEqual([[{ promptId: id, accepted: action === 'Close' }]]);
+    expect(image.getAttribute('src')).toBeNull(); expect(host.querySelector('img')).toBeNull(); expect(host.querySelector('[role="dialog"]')).toBeNull();
   });
   it.each(['false', 'throw'] as const)('shows a fixed %s copy failure and permits a retry', async failure => {
     const api = bridge({ id, kind: 'recoveryBackup', title: 'Backup', phrase });
@@ -172,12 +175,13 @@ describe('ordinary in-window wallet dialogs', () => {
     await act(async () => { if (outcome === 'resolve') pending.resolve(true); else pending.reject(new Error('SYNTHETIC-LATE-COPY')); });
     expect(host.textContent).not.toContain('copied'); expect(host.textContent).not.toContain('SYNTHETIC-LATE-COPY'); expect(host.querySelector('input')).not.toBeNull();
   });
-  it('correlates an old Receive copy and a newer recovery copy to their own dialog IDs', async () => {
-    const pending = deferred<boolean>(), api = bridge({ id, kind: 'receive', title: 'Receive', summary: 'Ethereum mainnet', address: '0x123', png: 'iVBORw0KGgo=' });
-    api.Copy.mockImplementationOnce(() => pending.promise); await mount(); await click('Copy address');
-    await push({ id: nextID, kind: 'recoveryBackup', title: 'Recovery phrase', phrase }); await click('Copy phrase');
-    expect(api.Copy.mock.calls).toEqual([[id], [nextID]]); expect(host.textContent).toContain('Recovery phrase copied.');
-    await act(async () => pending.resolve(false)); expect(host.textContent).toContain('Recovery phrase copied.'); expect(host.textContent).not.toContain('Could not copy.');
+  it('ignores a late phrase-copy failure when the receive dialog has replaced the backup', async () => {
+    const pending = deferred<boolean>(), api = bridge({ id, kind: 'recoveryBackup', title: 'Backup', phrase });
+    api.Copy.mockImplementationOnce(() => pending.promise); await mount(); await click('Copy phrase');
+    await push({ id: nextID, kind: 'receive', title: 'Receive', summary: 'Ethereum mainnet', address: '0x123', png: 'iVBORw0KGgo=' });
+    await act(async () => pending.resolve(false));
+    expect(api.Copy.mock.calls).toEqual([[id]]); expect(host.textContent).not.toContain('Could not copy.'); expect(host.textContent).not.toContain('copied');
+    expect(host.querySelector('code')!.textContent).toBe('0x123'); expect([...host.querySelectorAll('button')].map(button => button.textContent)).toEqual(['Close']);
   });
   it.each(['false', 'throw'] as const)('restores the current dialog with empty fields after a %s reply and permits a manual retry', async failure => {
     const api = bridge(inputPrompt); if (failure === 'false') api.Reply.mockResolvedValueOnce(false); else api.Reply.mockRejectedValueOnce(new Error('SYNTHETIC-REPLY-INTERNAL'));

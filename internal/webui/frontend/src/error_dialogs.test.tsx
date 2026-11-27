@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PublicApp } from './PublicApp';
 import { validErrorNotice, validView } from './protocol';
 import { appendErrorNotice } from './error_notices';
-import { id, node, view } from './test-fixtures';
+import { id, node, phrase, view } from './test-fixtures';
 import type { ErrorNotice, Prompt, View, WalletEvent } from './types';
 
 let root: Root | undefined, host: HTMLDivElement;
@@ -57,9 +57,9 @@ describe('structured error dialogs and informational status bar', () => {
     expect(host.querySelector('[role="alertdialog"]')).toBeNull(); expect(host.querySelector('input')!.type).toBe('password'); expect(host.querySelector<HTMLElement>('.wallet-shell')!.inert).toBe(true);
     await prompt(null); expect(host.querySelector('[role="alertdialog"]')!.textContent).toContain(failure.Code);
   });
-  it('keeps copy failure visible inside Receive and queues full details until that real dialog closes', async () => {
-    const { dialogs } = install(view(), { id, kind: 'receive', title: 'Receive ETH', address: '0x123', summary: 'Ethereum', png: 'iVBORw0KGgo=' }); dialogs.Copy.mockResolvedValue(false);
-    await mount(); await dispatch(host.querySelector('[aria-label="Copy address"]')!, new MouseEvent('click', { bubbles: true }));
+  it('keeps copy failure visible inside the recovery backup and queues full details until that real dialog closes', async () => {
+    const { dialogs } = install(view(), { id, kind: 'recoveryBackup', title: 'Recovery phrase backup', phrase }); dialogs.Copy.mockResolvedValue(false);
+    await mount(); await dispatch(host.querySelector('.phrase-copy button')!, new MouseEvent('click', { bubbles: true }));
     expect(host.querySelector('[role="dialog"] .dialog-error')!.textContent).toContain('Could not copy'); expect(host.querySelector('[role="alertdialog"]')).toBeNull(); expect(host.querySelector('.status-bar')!.textContent).toBe('');
     await dispatch(host.querySelector('form')!, new Event('submit', { bubbles: true, cancelable: true }));
     expect(host.querySelector('[role="alertdialog"]')!.textContent).toContain('CLIPBOARD_REJECTED'); expect(host.querySelector('[role="alertdialog"]')!.textContent).toContain('did not acknowledge');

@@ -1,4 +1,4 @@
-# RPC providers, Arbitrum, TON activation and USDT totals
+# RPC providers, Arbitrum, TON activation and USD totals
 
 > 2026-10-31 correction: keyless TON Center now uses single-use TLS connections and a completion-based per-host quota lease shared across adapter instances. Exact 0.2-GRAM V5R1 deployments pass the actual TVM; three complete production-Go read-only deployment/USDT probes pass. Funded public deployment is still NOT_RUN. [Default stablecoins, Max, diagnosis and current evidence](DEFAULT_STABLECOINS.md).
 
@@ -16,7 +16,7 @@ Sources: [NEAR providers](https://docs.near.org/api/rpc/providers), [FastNear RP
 
 Explicit saved RPC overrides stay unchanged. These are shared external services, without a bundled production SLA, light-client proof or provider quorum. They can see queried public addresses and can lie, censor or rate limit. Keys and app passwords stay local. For guaranteed capacity, use a provider account or your own node through **Configure trusted RPC**. No third-party credentials are embedded in the executable.
 
-RPC and transaction-history indexing are separate services. Base/Arbitrum Blockscout returned HTTP 403 in current read-only probes. A configured Alchemy-compatible endpoint can supply address-indexed candidates, which are checked against selected-chain transaction/receipt/block data. Without a working index, the UI reports unavailable history; changing the balance RPC alone cannot manufacture older incoming history. No inaccessible query is reported as a successful empty account.
+RPC and transaction-history indexing are separate services. Base/Arbitrum Blockscout returned HTTP 403 in current read-only probes. A configured Alchemy-compatible endpoint can supply address-indexed candidates, which are checked against selected-chain transaction/receipt/block data. Base additionally uses a bounded public Basescan candidate fallback with independent RPC verification and explicit partial coverage; see [Base history](BASE_HISTORY.md). An unavailable index cannot manufacture complete older incoming history. No inaccessible query is reported as a successful empty account.
 
 ## TON contract activation and recovery
 
@@ -24,11 +24,11 @@ The wallet page observes `uninit`, `active` or `frozen`; provider failures remai
 
 Wallet IDs are part of StateInit and therefore the receive address. An existing funded address must deploy its recorded ID. **Settings → Wallet → TON recovery profiles** can explicitly add/recover the original subwallet-0 profile or the separate standard V5 subwallet-42 profile at a recorded account index. The latter's raw on-chain IDs are 2147483451 on mainnet and 2147483607 on testnet; standard V5 network binding prevents signing the same message on both networks. These raw IDs are not the number 42. New canonical accounts default to standard V5 subwallet 42. Existing accounts remain on their exact recorded profile; original subwallet-0 addresses can also be explicitly recovered. Keep any additional profile and index with the phrase; local app passwords only encrypt installations.
 
-## Indicative USDT value
+## Indicative USD value
 
-The account heading shows a spinner and `USDT` while loading, then an approximate value, or an explicitly partial/unavailable subtotal. Go fetches at most two fixed unauthenticated public ticker requests per minute from official Bybit spot and Binance's market-data-only service. Requests contain no account addresses, holdings, API keys or wallet secrets. Arbitrary token symbols are never trusted as price identities. Reviewed contracts/chain IDs/decimals select supported quotes; exact whole-asset rational values are summed and only the final display rounds to cents.
+Account totals and the network table’s USD column include visible native and all tracked-token balances, plus supported NEAR pool positions. Exact whole-asset rational arithmetic is rounded only at the final display. USD is obtained from exact contract prices, or reviewed spot identities converted with a fresh public USDT/USD rate; stablecoins are not silently pegged to USD. Unknown balances and unpriced tokens remain explicitly partial/unavailable. Neither valuation nor pool reads grant payment authority.
 
-Known zero balances need no quote. Unknown balances, positive unsupported tokens, stale quotes and unavailable prices cannot become complete zero values. The tooltip lists each affected currency and network, separating missing balances from missing prices. USDC uses its observed USDT price; it is not assumed equal to one. Staking positions, hidden wallets and exchange custody are excluded. Equal EVM addresses on different chains remain separate holdings. Testnet assets receive no real USDT valuation. The currency is GRAM on the TON network. Its unchanged internal `:TON` identity maps to the reviewed GRAMUSDT pair; old TONUSDT quotes are not substituted. The rename changes no balances, addresses, nine-decimal amounts or contracts. See [TON media assets](https://ton.org/media/), [Bybit rebrand announcement](https://announcements.bybit.com/en/article/bybit-toncoin-ton-gram-gram--blt617f4bf48950ab77/) and [Binance explanation](https://www.binance.com/en/academy/articles/what-is-the-ton-to-gram-rebrand). Prices are observations, not executable exchange offers.
+See [portfolio USD scope, providers, privacy and freshness](PORTFOLIO_USD.md). Staking includes Staked+Unstaked once at the native balance’s exact final block; withdrawable is a subset and compounded rewards are already staked. Both supported pool presets are included regardless of the selected Staking tab. Hidden wallets and exchange custody are excluded; testnet assets receive no real USD valuation.
 
 ## Evidence checklist
 

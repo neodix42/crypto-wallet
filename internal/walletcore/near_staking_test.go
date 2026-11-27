@@ -41,6 +41,8 @@ func stakingCoordinator(t *testing.T) (*core, string, *atomic.Int32) {
 		switch request.Method {
 		case "status":
 			result = map[string]any{"chain_id": "testnet", "sync_info": map[string]any{"syncing": false, "latest_block_time": time.Now().UTC().Format(time.RFC3339Nano)}}
+		case "block":
+			result = map[string]any{"header": map[string]any{"hash": block, "height": 123, "timestamp_nanosec": time.Now().UnixNano()}}
 		case "query":
 			var params map[string]string
 			_ = json.Unmarshal(request.Params, &params)

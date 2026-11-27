@@ -51,6 +51,7 @@ func (a *App) stopPaymentQuote() {
 }
 
 func (a *App) invalidatePaymentQuote() {
+	a.stopStakingPortfolio(true)
 	a.stopBalanceRefresh(true)
 	a.stopPaymentQuote()
 	if a.historyCancel != nil {

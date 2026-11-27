@@ -347,11 +347,13 @@ func TokenEffects(p model.Plan) (string, bool) {
 	}
 	call := d.Token
 	deposit, _ := amount.Format(call.Deposit, 24)
+	arguments := "Recipient argument: " + p.Recipient + "\nAmount argument: " + p.Amount + " atomic token units"
 	action := "Transfer exactly " + p.Amount + " atomic token units to " + p.Recipient + ". No receiver callback or allowance is authorized."
 	if call.Method == "storage_deposit" {
+		arguments = "Registration account argument: " + p.Account.Address + "\nRegistration only: true"
 		action = "Register only your own wallet address " + p.Account.Address + " for receiving this exact token. This spends NEAR for contract storage and transfers no tokens. No unregister or storage withdrawal is authorized."
 	}
-	return fmt.Sprintf("NEAR NEP-141 token contract: %s\nToken: %s; decimals: %d\nPinned code hash: %s\nMethod: %s\nArguments: %s\nAttached NEAR: %s NEAR (%s yoctoNEAR)\nPrepaid gas: %s gas (30 Tgas)\nExpected action: %s\nGas is paid in native NEAR. The protocol-assessed fee reserve is not a signed maximum fee. Contract identity and code pinning do not prove issuer safety.", call.Policy.Asset.Contract, call.Policy.Asset.Symbol, call.Policy.Asset.Decimals, call.Policy.CodeHash, call.Method, call.Args, deposit, call.Deposit, call.Gas, action), true
+	return fmt.Sprintf("NEAR NEP-141 token contract: %s\nToken: %s; decimals: %d\nPinned code hash: %s\nMethod: %s\n%s\nAttached NEAR: %s NEAR (%s yoctoNEAR)\nPrepaid gas: %s gas (30 Tgas)\nExpected action: %s\nGas is paid in native NEAR. The protocol-assessed fee reserve is not a signed maximum fee. Contract identity and code pinning do not prove issuer safety.", call.Policy.Asset.Contract, call.Policy.Asset.Symbol, call.Policy.Asset.Decimals, call.Policy.CodeHash, call.Method, arguments, deposit, call.Deposit, call.Gas, action), true
 }
 func (a *Adapter) tokenPreflight(ctx context.Context, p model.Plan, d Payload, current accountState) error {
 	policy := d.Token.Policy

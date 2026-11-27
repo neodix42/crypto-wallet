@@ -18,12 +18,19 @@ import (
 const publicHistoryPageSize = 25
 const publicHistoryMaxPages = 400
 const publicHistorySource = "arbiscan-public-v1"
+const basePublicHistorySource = "basescan-summary-v1"
 
 // The public explorer is a last-resort candidate index, not a source of amounts,
 // execution, ownership, token metadata or finality. No HTML is rendered and no
 // provider links, scripts, cookies or advertised API keys are followed.
 func (a *Adapter) historyPublicCandidates(ctx context.Context, account model.Account, page int, tokens bool, previous string) ([]string, bool, string, error) {
-	if account.Network != "arbitrum-mainnet" || page < 1 || page > publicHistoryMaxPages || previous != "" && !hashValid(previous) {
+	host := "https://arbiscan.io"
+	if account.Network == "base-mainnet" && tokens {
+		host = "https://basescan.org"
+	} else if account.Network != "arbitrum-mainnet" {
+		return nil, false, "", errors.New("invalid public history network/stream")
+	}
+	if page < 1 || page > publicHistoryMaxPages || previous != "" && !hashValid(previous) {
 		return nil, false, "", errors.New("invalid public history position")
 	}
 	path := "/txs"
@@ -31,28 +38,9 @@ func (a *Adapter) historyPublicCandidates(ctx context.Context, account model.Acc
 		path = "/tokentxns"
 	}
 	query := url.Values{"a": {strings.ToLower(account.Address)}, "p": {strconv.Itoa(page)}, "ps": {strconv.Itoa(publicHistoryPageSize)}}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://arbiscan.io"+path+"?"+query.Encode(), nil)
-	if err != nil || a.HTTPClient == nil {
-		return nil, false, "", errHistoryIndexUnavailable
-	}
-	req.Header.Set("Accept", "text/html")
-	req.Header.Set("User-Agent", "CryptoWallet")
-	client := *a.HTTPClient
-	// Index reads carry only the public address, including when a caller uses a
-	// cookie jar for its separately configured RPC. No HTTP session is needed.
-	client.Jar = nil
-	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	res, err := client.Do(req)
+	raw, err := a.historyPublicHTML(ctx, host+path+"?"+query.Encode())
 	if err != nil {
-		return nil, false, "", errHistoryIndexUnavailable
-	}
-	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		return nil, false, "", errHistoryIndexUnavailable
-	}
-	raw, err := io.ReadAll(io.LimitReader(res.Body, (2<<20)+1))
-	if err != nil || len(raw) > 2<<20 {
-		return nil, false, "", errors.New("public history response exceeded bound")
+		return nil, false, "", err
 	}
 	ids, err := publicHistoryIdentities(raw, account.Address)
 	if err != nil {
@@ -65,6 +53,45 @@ func (a *Adapter) historyPublicCandidates(ctx context.Context, account model.Acc
 		return nil, false, "", errors.New("public history page did not advance; refresh required")
 	}
 	return ids, len(ids) < publicHistoryPageSize, commitment, nil
+}
+
+func (a *Adapter) historyPublicHTML(ctx context.Context, endpoint string) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil || a.HTTPClient == nil {
+		return nil, errHistoryIndexUnavailable
+	}
+	req.Header.Set("Accept", "text/html")
+	req.Header.Set("User-Agent", "CryptoWallet")
+	client := *a.HTTPClient
+	// Index reads carry only the public address, including when a caller uses a
+	// cookie jar for its separately configured RPC. No HTTP session is needed.
+	client.Jar = nil
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	res, err := client.Do(req)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, errHistoryIndexUnavailable
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return nil, errHistoryIndexUnavailable
+	}
+	raw, err := io.ReadAll(io.LimitReader(res.Body, (2<<20)+1))
+	if err != nil || len(raw) > 2<<20 {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, errors.New("public history response exceeded bound")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return raw, nil
 }
 
 // Parse a single bounded explorer transaction table. Only exact relative tx

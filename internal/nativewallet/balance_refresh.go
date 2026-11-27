@@ -124,6 +124,7 @@ func (a *App) startBalanceRefresh(core balanceBatchBackend) {
 					delete(a.balanceErrors, result.AccountID)
 					a.balances[result.AccountID] = result.Values
 				}
+				a.queueStakingPortfolio(account)
 				a.render()
 			})
 		})
@@ -136,6 +137,9 @@ func (a *App) startBalanceRefresh(core balanceBatchBackend) {
 				if !run.seen[id] || run.invalid {
 					a.balanceErrors[id] = true
 					delete(a.balances, id)
+					if current, owned := a.account(id); owned {
+						a.queueStakingPortfolio(current)
+					}
 				}
 			}
 			// Successfully completed observations survive an unrelated RPC or

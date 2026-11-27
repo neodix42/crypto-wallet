@@ -119,7 +119,7 @@ func TestNEP141TransferAndSelfRegistrationUseExactSignedCallsAndDurableJournal(t
 					t.Fatal("exact spend approval omitted", value)
 				}
 			}
-			if registration && (!strings.Contains(approval, "storage_deposit") || !strings.Contains(approval, "registration_only") || !strings.Contains(approval, "transfers no tokens")) {
+			if registration && (!strings.Contains(approval, "storage_deposit") || !strings.Contains(approval, "Registration only: true") || !strings.Contains(approval, "transfers no tokens")) {
 				t.Fatal("registration approval hid native storage cost/effects")
 			}
 			if !registration && (!strings.Contains(approval, "ft_transfer") || !strings.Contains(approval, "1 yoctoNEAR")) {

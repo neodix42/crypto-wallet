@@ -95,7 +95,7 @@ func TestWalletManagementActionsShareOneRowAndKeepTheirGuards(t *testing.T) {
 		if !ok {
 			t.Fatal("missing action row", account.Network)
 		}
-		want := []string{"sendForm/", "receive/", "hideAccount/"}
+		want := []string{"sendForm/", "hideAccount/"}
 		if ethereumTokenNetwork(account) || nearTokenNetwork(account) {
 			want = append(want, "trackToken/")
 		}
@@ -116,8 +116,42 @@ func TestWalletManagementActionsShareOneRowAndKeepTheirGuards(t *testing.T) {
 				t.Fatal("management action not in same row", account.Network, prefix, found)
 			}
 		}
+		for _, n := range actions.Children {
+			if strings.HasPrefix(n.ID, "receive/") || strings.HasPrefix(n.ID, "saveQR/") {
+				t.Fatal("receive/QR file action returned to the management row", account.Network)
+			}
+		}
+		addressActions := 0
+		for _, n := range page.Nodes {
+			if n.Kind != "row" || len(n.Children) != 3 || n.Children[0].Kind != "address" {
+				continue
+			}
+			if n.Children[0].Value != account.Address || n.Children[1].ID != "copyReceive/"+account.ID || n.Children[1].Value != account.Address || n.Children[2].ID != "receive/"+account.ID || n.Children[1].Disabled || n.Children[2].Disabled {
+				t.Fatal("address, public copy and verified QR must share one enabled header row", account.Network, n)
+			}
+			addressActions++
+		}
+		if addressActions != 1 {
+			t.Fatal("missing exact receive address action row", account.Network)
+		}
 		if page.ParentID != "group/0" {
 			t.Fatal("missing explicit parent", page.ParentID)
+		}
+	}
+	account := a.state.Accounts[0]
+	for _, guard := range []string{"locked", "recovery", "empty address", "busy"} {
+		a.state.Locked, a.state.RecoveryConfirmed, a.busy = guard == "locked", guard != "recovery", guard == "busy"
+		guarded := account
+		if guard == "empty address" {
+			guarded.Address = ""
+		}
+		qr, ok := findNode(a.walletPage(guarded).Nodes, "receive/"+account.ID)
+		if !ok || !qr.Disabled {
+			t.Fatal("receive QR lost its authorization/busy guard", guard, qr)
+		}
+		copy, ok := findNode(a.walletPage(guarded).Nodes, "copyReceive/"+account.ID)
+		if !ok || copy.Disabled != (guard != "busy") {
+			t.Fatal("public copy lost its lock/recovery/address guard or inherited unrelated work", guard, copy)
 		}
 	}
 }

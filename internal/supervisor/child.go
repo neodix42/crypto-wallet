@@ -232,7 +232,7 @@ func (c *Child) CallPaymentQuoteAt(ctx context.Context, generation uint64, body,
 }
 
 func cancellableReadMethod(method string) bool {
-	return method == "chainHistory" || method == "quotePayment" || method == "max" || method == "balanceBatch"
+	return method == "chainHistory" || method == "quotePayment" || method == "max" || method == "balanceBatch" || method == "nearStakingPortfolio"
 }
 
 func (c *Child) call(expected *uint64, method string, body any, out any) error {
@@ -343,9 +343,9 @@ func (c *Child) callStreamContext(expected *uint64, method string, body any, out
 			}
 			continue
 		}
-		if method == "balanceBatch" && (r.Method == "prompt" || r.Method == "activity") {
+		if (method == "balanceBatch" || method == "nearStakingPortfolio") && (r.Method == "prompt" || r.Method == "activity") {
 			c.Kill()
-			return errors.New("balance reads cannot request approval or activity")
+			return errors.New("balance and staking reads cannot request approval or activity")
 		}
 		if r.Method == "prompt" {
 			p, promptError := uiprompt.DecodePrompt(r.Body)

@@ -33,7 +33,7 @@ func valuationFixture(now time.Time) *App {
 			a.balances[account.ID] = append(a.balances[account.ID], model.Balance{Asset: asset.ID, Atomic: values[account.ID][i], State: "provider-observed", At: "checked-chain-position"})
 		}
 	}
-	a.marketPrices = marketdata.Snapshot{FetchedAt: now.UnixMilli(), Quotes: map[string]marketdata.Quote{}}
+	a.marketPrices = marketdata.Snapshot{USDTUSD: &marketdata.Quote{Pair: "USDTUSD", Price: "1", ObservedAt: now.UnixMilli(), Source: "Coinbase public exchange rates"}, FetchedAt: now.UnixMilli(), Quotes: map[string]marketdata.Quote{}}
 	for pair, price := range map[string]string{"ETHUSDT": "2000.125", "USDCUSDT": "0.999", "ZENUSDT": "5.22"} {
 		a.marketPrices.Quotes[pair] = marketdata.Quote{Pair: pair, Price: price, ObservedAt: now.UnixMilli(), Source: "Bybit public spot"}
 	}
@@ -44,10 +44,10 @@ func TestPortfolioValuationUsesExactWholeUnitsAndIndependentNetworkBalances(t *t
 	a := valuationFixture(now)
 	before := viewText(a.balances)
 	total := a.portfolioValuation(0, now)
-	if total.USDT != "5,526.13" || total.State != "ready" || total.PricedAssets != 6 || total.UnpricedAssets != 0 {
+	if total.USD != "5,526.13" || total.State != "ready" || total.PricedAssets != 6 || total.UnpricedAssets != 0 {
 		t.Fatalf("exact total %+v", total)
 	}
-	if !strings.Contains(total.Detail, "excludes staking") || !strings.Contains(total.Detail, "exchange custody") || total.ObservedAt == 0 {
+	if !strings.Contains(total.Detail, "including supported NEAR") || !strings.Contains(total.Detail, "exchange custody") || total.ObservedAt == 0 {
 		t.Fatalf("valuation scope missing %+v", total)
 	}
 	if viewText(a.balances) != before {
@@ -59,7 +59,7 @@ func TestPortfolioValuationUsesExactWholeUnitsAndIndependentNetworkBalances(t *t
 	duplicate.Address = "0x123"
 	a.state.Accounts = append(a.state.Accounts, duplicate)
 	a.balances[duplicate.ID] = a.balances["eth"]
-	if total = a.portfolioValuation(0, now); total.USDT != "5,526.13" || total.PricedAssets != 6 {
+	if total = a.portfolioValuation(0, now); total.USD != "5,526.13" || total.PricedAssets != 6 {
 		t.Fatalf("double counted same chain %+v", total)
 	}
 	// Another account index is a different aggregate and cannot leak into index0.
@@ -69,7 +69,7 @@ func TestPortfolioValuationUsesExactWholeUnitsAndIndependentNetworkBalances(t *t
 	other.Address = "0x456"
 	a.state.Accounts = append(a.state.Accounts, other)
 	a.balances[other.ID] = a.balances["eth"]
-	if total = a.portfolioValuation(1, now); total.USDT != "3,015.53" || total.PricedAssets != 3 {
+	if total = a.portfolioValuation(1, now); total.USD != "3,015.53" || total.PricedAssets != 3 {
 		t.Fatalf("account aggregate wrong %+v", total)
 	}
 }
@@ -80,12 +80,12 @@ func TestPortfolioValuationNeverPricesAnUnreviewedTokenByTicker(t *testing.T) {
 	a.networks[0].Assets = append(a.networks[0].Assets, fake)
 	a.balances["eth"] = append(a.balances["eth"], model.Balance{Asset: fake.ID, Atomic: "99999999999999999999999999", State: "observed", At: "block"})
 	total := a.portfolioValuation(0, now)
-	if total.USDT != "5,526.13" || total.State != "partial" || total.UnpricedAssets != 1 || !strings.Contains(total.Detail, "partial subtotal") {
+	if total.USD != "5,526.13" || total.State != "partial" || total.UnpricedAssets != 1 || !strings.Contains(total.Detail, "partial subtotal") {
 		t.Fatalf("spoof valued %+v", total)
 	}
 	// Zero has zero economic value without guessing an issuer or ticker.
 	a.balances["eth"][3].Atomic = "0"
-	if total = a.portfolioValuation(0, now); total.State != "ready" || total.USDT != "5,526.13" {
+	if total = a.portfolioValuation(0, now); total.State != "ready" || total.USD != "5,526.13" {
 		t.Fatalf("known zero should not require a price %+v", total)
 	}
 }
@@ -122,7 +122,7 @@ func TestPortfolioUnknownsAndStalePricesRemainExplicit(t *testing.T) {
 			if out.State != row.state {
 				t.Fatalf("%+v", out)
 			}
-			if out.State == "unavailable" && out.USDT != "" {
+			if out.State == "unavailable" && out.USD != "" {
 				t.Fatalf("unknown became a priced zero %+v", out)
 			}
 		})
@@ -136,18 +136,18 @@ func TestPortfolioUSDTReportingUnitIsOnlyThePinnedTokenAndUSDCUsesMarket(t *test
 	a.balances["eth"] = a.balances["eth"][1:]
 	a.marketPrices.Quotes = map[string]marketdata.Quote{}
 	total := a.portfolioValuation(0, now)
-	if total.USDT != "12.35" || total.State != "partial" || total.UnpricedAssets != 1 {
+	if total.USD != "12.35" || total.State != "partial" || total.UnpricedAssets != 1 {
 		t.Fatalf("USDC assumed one USDT %+v", total)
 	}
 	a.networks[0].Assets = a.networks[0].Assets[:1]
 	a.balances["eth"] = a.balances["eth"][:1]
-	if total = a.portfolioValuation(0, now); total.USDT != "12.35" || total.State != "ready" {
+	if total = a.portfolioValuation(0, now); total.USD != "12.35" || total.State != "ready" {
 		t.Fatalf("USDT reporting unit %+v", total)
 	}
 	a.networks[0].Assets[0].Contract = "0x1111111111111111111111111111111111111111"
 	a.networks[0].Assets[0].ID = "ethereum-mainnet:erc20:" + a.networks[0].Assets[0].Contract
 	a.balances["eth"][0].Asset = a.networks[0].Assets[0].ID
-	if total = a.portfolioValuation(0, now); total.USDT != "" || total.State != "unavailable" {
+	if total = a.portfolioValuation(0, now); total.USD != "" || total.State != "unavailable" {
 		t.Fatalf("untrusted USDT assumed reportingunit %+v", total)
 	}
 }
@@ -157,27 +157,27 @@ func TestPortfolioExcludesTestnetHiddenAndRetiredDescriptors(t *testing.T) {
 	a.state.Accounts = append(a.state.Accounts, model.Account{ID: "retired", Network: "decred-mainnet", Address: "public-retired"})
 	a.networks = append(a.networks, model.Network{ID: "decred-mainnet", Family: "decred", Assets: []model.Asset{{ID: "DCR", Symbol: "DCR", Decimals: 8}}})
 	a.balances["retired"] = []model.Balance{{Asset: "DCR", Atomic: "99999999999999999999999999", State: "observed", At: "block"}}
-	if total := a.portfolioValuation(0, now); total.USDT != "5,526.13" || total.UnpricedAssets != 0 {
+	if total := a.portfolioValuation(0, now); total.USD != "5,526.13" || total.UnpricedAssets != 0 {
 		t.Fatalf("retired descriptor included %+v", total)
 	}
 	a.state.Accounts[0].Hidden = true
-	if total := a.portfolioValuation(0, now); total.USDT != "2,510.60" || total.PricedAssets != 3 {
+	if total := a.portfolioValuation(0, now); total.USD != "2,510.60" || total.PricedAssets != 3 {
 		t.Fatalf("hidden balances included %+v", total)
 	}
 	a.environment = "testnet"
-	if total := a.portfolioValuation(0, now); total.State != "testnet" || total.USDT != "" {
+	if total := a.portfolioValuation(0, now); total.State != "testnet" || total.USD != "" {
 		t.Fatalf("testnet assigned real value %+v", total)
 	}
 	a.environment = "mainnet"
 	a.state.Locked = true
-	if total := a.portfolioValuation(0, now); total.USDT != "" || total.State != "unavailable" {
+	if total := a.portfolioValuation(0, now); total.USD != "" || total.State != "unavailable" {
 		t.Fatalf("locked aggregate visible %+v", total)
 	}
 }
 func TestPortfolioRoundingOnlyAfterSummingAndBoundedLargeValues(t *testing.T) {
 	for input, want := range map[string]string{"0": "0.00", "0.0049": "0.00", "0.005": "0.01", "1.999": "2.00", "3564.23": "3,564.23", "999999999999999999999999999999.995": "1,000,000,000,000,000,000,000,000,000,000.00"} {
 		value, _ := new(big.Rat).SetString(input)
-		if got := formatUSDT(value); got != want {
+		if got := formatUSD(value); got != want {
 			t.Errorf("%s: %s != %s", input, got, want)
 		}
 	}
@@ -187,7 +187,7 @@ func TestPortfolioRoundingOnlyAfterSummingAndBoundedLargeValues(t *testing.T) {
 	a.networks[0].Assets = a.networks[0].Assets[:1]
 	a.balances["eth"] = a.balances["eth"][:1]
 	a.balances["eth"][0].Atomic = new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 256), big.NewInt(1)).String()
-	if total := a.portfolioValuation(0, now); total.State != "ready" || len(total.USDT) < 60 {
+	if total := a.portfolioValuation(0, now); total.State != "ready" || len(total.USD) < 60 {
 		t.Fatalf("large exact amount failed %+v", total)
 	}
 }
@@ -282,7 +282,7 @@ func TestPortfolioHintNamesEachUnavailableCurrencyAndItsNetwork(t *testing.T) {
 	a.networks[2].Assets = append(a.networks[2].Assets, fake)
 	a.balances["arb"] = append(a.balances["arb"], model.Balance{Asset: fake.ID, Atomic: "1000000", State: "observed", At: "block"})
 	out := a.portfolioValuation(0, now)
-	for _, text := range []string{"Balances unavailable or not yet loaded: Ethereum / ETH; Base / ETH; Base / ZEN", "Fresh USDT prices unavailable: Ethereum / USDC", "Unrecognized pricing identities: Arbitrum One / MYTOKEN"} {
+	for _, text := range []string{"Balances unavailable or not yet loaded: Ethereum / ETH; Base / ETH; Base / ZEN", "Fresh USD prices unavailable: Ethereum / USDC", "USD token prices unavailable: Arbitrum One / MYTOKEN"} {
 		if !strings.Contains(out.Detail, text) {
 			t.Errorf("missing named currency/reason %q in %s", text, out.Detail)
 		}
@@ -290,7 +290,7 @@ func TestPortfolioHintNamesEachUnavailableCurrencyAndItsNetwork(t *testing.T) {
 	if len(out.Missing) != 5 || out.UnpricedAssets != 5 || out.State != "partial" {
 		t.Fatalf("typed missing details %+v", out)
 	}
-	if out.Missing[0].AssetID != "ethereum-mainnet:native" || out.Missing[1].Reason != "fresh USDT price unavailable" {
+	if out.Missing[0].AssetID != "ethereum-mainnet:native" || out.Missing[1].Reason != "fresh USD price unavailable" {
 		t.Fatalf("missing exact identities/reasons %+v", out.Missing)
 	}
 }

@@ -74,7 +74,7 @@ func TestBaseDiscoveryUnknownPartialEmptyAndMalformedObservationsStayDistinct(t 
 					result.Limited = true
 					result.Unavailable = 2
 				case "empty":
-					result.Items = nil
+					result.Items = []evm.DiscoveredToken{}
 				}
 				return answer(out, result)
 			}

@@ -14,7 +14,8 @@ async function render(element: React.ReactNode) { await act(async () => { if (!r
 async function click(element: Element | null) { expect(element).not.toBeNull(); await act(async () => { element!.dispatchEvent(new MouseEvent('click', { bubbles: true })); }); }
 function row(id: string): Node {
   const item = node('row', 'open/' + id);
-  item.Children = [node('button', 'open/' + id, id), node('label', '', 'Unknown'), node('address', '', '', '0x' + '1'.repeat(40)), node('button', 'copyReceive/' + id, 'Copy', '0x' + '1'.repeat(40))];
+  const actions = node('row'); actions.Children = [node('button', 'copyReceive/' + id, 'Copy', '0x' + '1'.repeat(40)), node('button', 'receive/' + id, 'Show receive QR code')];
+  item.Children = [node('button', 'open/' + id, id), node('label', '', 'Unknown'), node('label', 'usdBalance/' + id, 'Unavailable', 'unavailable'), node('address', '', '', '0x' + '1'.repeat(40)), actions];
   return item;
 }
 function account(index: number, count: number, rows: Node[]): Page {
@@ -29,6 +30,43 @@ beforeEach(() => { Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 afterEach(async () => { if (root) await act(async () => { root!.unmount(); }); root = undefined; });
 
 describe('account-owned wallet navigation and controls', () => {
+  it('keeps USD valuations and separate copy/QR icons aligned without opening the wallet on an icon click', async () => {
+    const wallet = row('base-0'), emit = vi.fn(), page = account(0, 1, [wallet]);
+    wallet.Children![1].Text = '1.2346 ETH'; wallet.Children![1].Tooltip = 'Full balance: 1.23456789123456789 ETH';
+    const usd = wallet.Children![2]; usd.Value = 'loading'; usd.Text = 'Loading…'; usd.Tooltip = 'Waiting for fresh prices.';
+    await render(<PublicContent page={page} emit={emit}/>);
+    expect([...host.querySelectorAll('thead th')].map(cell => cell.textContent)).toEqual(['Network', 'Native balance', 'USD balance', 'Receive address', '']);
+    expect(host.querySelector('tbody tr')!.children).toHaveLength(5);
+    expect(host.querySelector('[aria-label="Fetching USD balance"]')).not.toBeNull();
+    expect(host.querySelector('.wallet-native-cell p')!.getAttribute('title')).toContain('1.23456789123456789');
+    const qr = host.querySelector('[aria-label="Show receive QR code"]')!, copy = host.querySelector('[aria-label="Copy address"]')!;
+    expect(qr.textContent).toBe(''); expect(qr.querySelector('svg')).not.toBeNull(); expect(qr.parentElement).toBe(copy.parentElement);
+    await click(qr); await click(copy);
+    expect(emit.mock.calls).toEqual([['receive/base-0'], ['copyReceive/base-0', '0x' + '1'.repeat(40)]]);
+    usd.Value = 'partial'; usd.Text = '$12.34 (partial)'; usd.Tooltip = 'USDC included; ZEN price unavailable.';
+    await render(<PublicContent page={page} emit={emit}/>);
+    expect(host.querySelector('.wallet-usd-balance.partial')!.textContent).toBe('$12.34 (partial)');
+    expect(host.querySelector('.wallet-usd-balance')!.getAttribute('title')).toBe(usd.Tooltip);
+    expect(host.querySelector('[aria-label="Fetching USD balance"]')).toBeNull();
+    usd.Value = 'ready'; usd.Text = '$15.67'; await render(<PublicContent page={page} emit={emit}/>);
+    expect(host.querySelector('.wallet-usd-balance.ready')!.textContent).toBe('$15.67');
+    const actions = wallet.Children![4].Children!; actions[1].Disabled = true;
+    await render(<PublicContent page={page} emit={emit}/>); await click(host.querySelector('[aria-label="Show receive QR code"]'));
+    expect(emit).toHaveBeenCalledTimes(2);
+  });
+  it('keeps receive icons on one row with horizontal table overflow at supported font sizes', async () => {
+    const style = document.createElement('style'); style.textContent = styles; document.head.append(style);
+    try {
+      for (const size of ['14', '18', '24']) {
+        document.documentElement.dataset.fontSize = size;
+        await render(<PublicContent page={account(0, 1, [row('eth-0')])} emit={() => {}}/>);
+        expect(getComputedStyle(host.querySelector('.wallet-table-wrap')!).overflow).toBe('auto');
+        expect(getComputedStyle(host.querySelector('.wallet-address-actions')!).flexWrap).toBe('nowrap');
+        expect(getComputedStyle(host.querySelector('.wallet-usd-balance')!).whiteSpace).toBe('nowrap');
+        expect(host.querySelectorAll('.wallet-address-actions .icon-button')).toHaveLength(2);
+      }
+    } finally { delete document.documentElement.dataset.fontSize; style.remove(); }
+  });
   it('opens seed import from the Imported account tab and retains imported wallet ownership', async () => {
     const emit = vi.fn(), imported: Page = { ID: 'group/2147483648', Title: 'Imported account', Nodes: [node('label', 'networkCount', '0 networks'), node('button', 'importWallet', 'Import wallet by seed phrase')] };
     const state: View = { ...view(), AccountGroupID: imported.ID, Active: imported.ID, Pages: [account(0, 8, [row('main-eth')]), imported] };

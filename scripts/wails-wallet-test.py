@@ -43,7 +43,7 @@ mode.add_argument("--recovery-layout-only", action="store_true", help="Targeted 
 mode.add_argument("--main-row-copy-only", action="store_true", help="Targeted actual main-account Ethereum row icon and direct address copy using a public disposable phrase; no wallet opening, RPC service or payment")
 mode.add_argument("--account-layout-only", action="store_true", help="Actual account/header/wallet-child-tab layout and recipient/amount validation on a disposable public profile; no funding, successful RPC response or approval")
 mode.add_argument("--recovery-errors-only", action="store_true", help="Actual repeated/archived deterministic-account recovery and persistent full-reason error dialogs on a disposable public profile; no funds or successful RPC")
-mode.add_argument("--clipboard-only", action="store_true", help="Actual row/wallet/Receive copy buttons and selected-address keyboard shortcuts on an owned X11 display using a disposable public fixture")
+mode.add_argument("--clipboard-only", action="store_true", help="Actual row/wallet Copy icons, Receive QR dismissal and selected-address keyboard shortcuts on an owned X11 display using a disposable public fixture")
 args = parser.parse_args()
 if not re.fullmatch(r"[a-z0-9-]{1,80}",args.report_name):
     raise SystemExit("Report name must be a simple owned test name")
@@ -77,7 +77,7 @@ if args.exchange_only:
     report["scope"]="Actual uninstrumented offline X11 Bybit wizard on a disposable public phrase: all five steps show USDT/USDC Funding and Unified columns; independent stablecoin transfer/withdraw selectors, invalid drafts and free navigation are exercised. No API credential, successful exchange response, balance, route or payment is fabricated."
     report["notRun"].extend(["Authenticated exchange balances, transfers, orders and withdrawals", "Generated-root all-wallet recovery (targeted Exchange mode)"])
 if args.main_row_copy_only:
-    report["scope"]="Targeted actual Ethereum main-account copy icon, measured public button geometry and direct native copying of the displayed public address using the disposable abandon/about phrase. The icon must keep the account overview open, avoid wallet confirmation and copy the exact independent fixture address. No RPC response, private phrase or transaction is mocked."
+    report["scope"]="Targeted actual Ethereum main-account copy icon, measured public button geometry and direct native copying of the displayed public address using the disposable abandon/about phrase. The Copy icon must keep the account overview open, avoid wallet confirmation and copy the exact independent fixture address. Its separate QR icon opens the Go-owned address dialog; one Close action and Escape both dismiss without errors or clipboard changes. No RPC response, private phrase or transaction is mocked."
     report["notRun"].append("Generated-root setup, backup and exact nine-wallet address comparison (main-row-copy-only mode)")
 if args.account_layout_only:
     report["scope"]="Actual uninstrumented offline X11 account/header layout on a public disposable phrase: no Account group dropdown, Balance label, header network count and ordered utility/Lock icons, table Refresh icon, child wallet tabs under distinct account groups, one-row wallet actions, inline network/decimal errors with aligned recipient-book and Amount/Max controls, wallet-scoped account creation, exact tab-name pointer/keyboard rename and archive confirmations, real encrypted-metadata restart, archived-index nonreuse, disconnected Exchange decimal/slippage validation, and Enter unlock. No provider balance, USD value, token import or payment is fabricated. Numeric valuation formatting and complete all-network validators are separately covered by Go/frontend tests."
@@ -85,7 +85,7 @@ if args.recovery_errors_only:
     report["scope"]="Actual uninstrumented offline X11 deterministic recovery on a disposable public phrase: repeat an existing range, reject an invalid range with a persistent operation/code/reason dialog, derive a missing group, rename/archive/recover it without changing its copied identity, cancel recovery without an error, and verify encrypted restart. No RPC response, user profile, positive balance, payment or deployment is fabricated."
     report["notRun"].extend(["Successful funded graphical fee/send validation", "Provider-priced dollar valuation in GUI", "Generated-root all-wallet recovery (targeted layout mode)"])
 if args.clipboard_only:
-    report["scope"]="Actual uninstrumented X11 copy buttons and Ctrl+C/Ctrl+Shift+C/Ctrl+Insert for selected public addresses in the overview, wallet tab and verified Receive window. Every operation replaces a fresh public sentinel in an independent native clipboard client; no DOM/test bridge, private recovery words or transaction. Public disposable fixture only."
+    report["scope"]="Actual uninstrumented X11 Copy icons, QR Close/Escape dismissal and Ctrl+C/Ctrl+Shift+C/Ctrl+Insert for selected public addresses in the overview, wallet tab and verified Receive dialog. Every copy operation replaces a fresh public sentinel in an independent native clipboard client; opening/dismissing QR leaves its sentinel unchanged. No DOM/test bridge, private recovery words or transaction. Public disposable fixture only."
     report["notRun"].append("Generated-root setup, backup and all-nine-wallet restore comparison (clipboard-only mode)")
 if args.recovery_layout_only:
     report["scope"]="Actual uninstrumented default 18px nine-wallet overview and authenticated 24-word backup on a disposable 1100px-high X11 display, including monitor clamping, initial Copy phrase visibility, wheel stability, static application icon and storage-location label. Public zero-entropy BIP39 fixture only; no RPC service or transaction."
@@ -756,7 +756,7 @@ def click_primary_public(heading):
     desktop.click((points[0]+points[-1])//2,group[len(group)//2][0])
 
 def click(words, top=False, last=False, button=1):
-    if words=="Copy address" or top and words in ("Settings","Exchange","Address book","Lock wallet"):
+    if words in ("Copy address","Receive QR") or top and words in ("Settings","Exchange","Address book","Lock wallet"):
         return click_public_icon(words)
     if top and (words=="Main wallet" or re.fullmatch(r"Imported [1-9][0-9]*",words)):
         return click_public_tab(words,"root",button)
@@ -771,12 +771,6 @@ def click(words, top=False, last=False, button=1):
             actual = [r[11].lower().strip("·.,:") for r in segment]
             if actual != wanted or not all(r[1:5] == row[1:5] for r in segment):
                 continue
-            if wanted==["receive"]:
-                before=rows[i-1][11].lower().strip("·.,:") if i and rows[i-1][1:5]==row[1:5] else ""
-                after=rows[i+1][11].lower().strip("·.,:") if i+1<len(rows) and rows[i+1][1:5]==row[1:5] else ""
-                # Select the Receive button, excluding its address label and
-                # the distinct Save receive QR button on the same public row.
-                if before=="save" or after=="address":continue
             _, main_y, _, _ = desktop.geometry(desktop.wait("CryptoWallet")[0])
             if top and int(row[7]) > main_y + 260:
                 continue
@@ -798,19 +792,22 @@ def click(words, top=False, last=False, button=1):
         time.sleep(.15)
     raise RuntimeError("Public native control not found: " + words)
 
-def account_overview_visible(rows=None):
-    # The removed Account group selector is not an overview identity. Require
-    # one complete, ordered table-header baseline; a wallet's receive label,
-    # token table or utility prose cannot masquerade as the account table.
-    rows=public_rows() if rows is None else rows
+def account_overview_headers(rows):
+    # Require every current Go-authored column on one ordered baseline. Neither
+    # a wallet address label nor a token table identifies the account overview.
     matches=[]
     for network in address_phrase_bounds("Network",rows):
-        for balance in address_phrase_bounds("Native balance",rows):
-            for receive in address_phrase_bounds("Receive address",rows):
-                if (network[2]<balance[0]<balance[2]<receive[0]
-                    and max(box[3] for box in (network,balance,receive))-min(box[1] for box in (network,balance,receive))<=36):
-                    matches.append((network,balance,receive))
-    return len(matches)==1
+        for native in address_phrase_bounds("Native balance",rows):
+            for usd in address_phrase_bounds("USD balance",rows):
+                for receive in address_phrase_bounds("Receive address",rows):
+                    boxes=(network,native,usd,receive)
+                    if (all(left[2]<right[0] for left,right in zip(boxes,boxes[1:]))
+                        and max(box[3] for box in boxes)-min(box[1] for box in boxes)<=36):
+                        matches.append(boxes)
+    return matches
+
+def account_overview_visible(rows=None):
+    return len(account_overview_headers(public_rows() if rows is None else rows))==1
 
 def wallet_page_visible(rows=None):
     rows=public_rows() if rows is None else rows
@@ -864,23 +861,39 @@ def public_icon_rectangles(picture,region,disabled=False):
         else:groups.append([rect])
     return [max(group,key=lambda r:(r[2]-r[0])*(r[3]-r[1])) for group in groups]
 
-def address_icon_target(rows,picture,geometry):
+def address_action_pair(rectangles):
+    # The trusted source renders Copy first and QR second. Both complete
+    # button rectangles, their gap and their shared baseline must be observed;
+    # a lone/rightmost icon can never authorize a Copy click.
+    controls=sorted(rectangles,key=lambda rect:rect[0])
+    if len(controls)!=2:
+        raise RuntimeError("Address Copy/QR icons were not uniquely identified as one complete pair")
+    left,right=controls
+    if not (4<=right[0]-left[2]<=24 and abs((left[1]+left[3])//2-(right[1]+right[3])//2)<=8
+            and abs((left[3]-left[1])-(right[3]-right[1]))<=8):
+        raise RuntimeError("Address Copy/QR icons were not uniquely identified on one baseline")
+    return controls
+
+def address_icon_target(rows,picture,geometry,action="copy"):
+    if action not in ("copy","qr"):raise RuntimeError("Unknown address icon action")
     x,y,w,h=geometry
     labels=address_phrase_bounds("Receive address",rows)
     labels=[box for box in labels if x<box[0]<box[2]<x+w and y<box[1]<box[3]<y+h]
     matches=[]
     for label in labels:
         cy=(label[1]+label[3])//2
-        # The title Verify receive address also contains these two words.
-        # Only the body label associated with a complete rendered copy icon
-        # can identify the address row; the title supplies no click authority.
-        controls=public_icon_rectangles(picture,(x+12,max(y,cy-36),x+w-8,min(y+h,cy+100)))
-        aligned=[rect for rect in controls if rect[0]>label[2] and abs((rect[1]+rect[3])//2-cy)<=12]
-        controls=aligned or [rect for rect in controls if 12<(rect[1]+rect[3])//2-cy<80]
-        matches.extend((label,rect) for rect in controls)
+        region=(x+12,max(y,cy-36),x+w-8,min(y+h,cy+37))
+        enabled=public_icon_rectangles(picture,region)
+        disabled=public_icon_rectangles(picture,region,disabled=True)
+        controls={((rect[0]+rect[2])//2,(rect[1]+rect[3])//2):rect for rect in enabled+disabled}
+        aligned=[rect for rect in controls.values() if rect[0]>label[2] and abs((rect[1]+rect[3])//2-cy)<=12]
+        if len(aligned)==2:
+            pair=address_action_pair(aligned)
+            chosen=pair[0 if action=="copy" else 1]
+            if chosen in enabled and chosen not in disabled:matches.append(chosen)
     if len(matches)!=1:
-        raise RuntimeError("Receive address label and copy icon were not uniquely identified by their rendered rectangle")
-    _,rect=matches[0]
+        raise RuntimeError("Receive address label and Copy/QR icons were not uniquely identified by their rendered rectangles")
+    rect=matches[0]
     return ((rect[0]+rect[2])//2,(rect[1]+rect[3])//2),rect
 
 def utility_icon_targets(rows,picture,geometry):
@@ -894,10 +907,10 @@ def utility_icon_targets(rows,picture,geometry):
     return dict(zip(("Exchange","Address book","Lock wallet","Settings"),controls))
 
 def click_public_icon(label):
-    if label not in ("Copy address","Exchange","Address book","Lock wallet","Settings"):
+    if label not in ("Copy address","Receive QR","Exchange","Address book","Lock wallet","Settings"):
         raise RuntimeError("Unknown public icon action")
     rows,picture,geometry=public_rows(with_picture=True,with_geometry=True)
-    if label=="Copy address":point,_=address_icon_target(rows,picture,geometry)
+    if label in ("Copy address","Receive QR"):point,_=address_icon_target(rows,picture,geometry,"qr" if label=="Receive QR" else "copy")
     else:
         rect=utility_icon_targets(rows,picture,geometry)[label]
         point=((rect[0]+rect[2])//2,(rect[1]+rect[3])//2)
@@ -1082,7 +1095,7 @@ def request_receive_copy(seconds=30):
         time.sleep(.05)
     raise RuntimeError("Direct address copy did not acknowledge a fresh clipboard write within its bounded deadline")
 
-def main_row_copy_target(rows,picture,geometry):
+def main_row_copy_target(rows,picture,geometry,action="copy"):
     # Bind the point to the actual Ethereum row and complete rendered button,
     # not a distance from the application window's unrelated outer edge.
     window,_=desktop.wait("CryptoWallet")
@@ -1097,13 +1110,13 @@ def main_row_copy_target(rows,picture,geometry):
     row=matches[0]
     row_y=int(row[7])+int(row[9])//2
     expected=palette()
-    region=(x+w//2,row_y-35,x+w-32,row_y+36)
+    region=(x+w//2,row_y-35,x+w-12,row_y+36)
     states={name:public_icon_rectangles(picture,region,disabled=name=="disabled") for name in ("enabled","disabled")}
     centers={name:{((r[0]+r[2])//2,(r[1]+r[3])//2) for r in rectangles if abs((r[1]+r[3])//2-row_y)<=8} for name,rectangles in states.items()}
     observed=report.setdefault("mainRowCopy",{})
     observed.update(window=[x,y,w,h],ethereumRow=[int(row[6]),int(row[7]),int(row[8]),int(row[9])])
     fill_runs=[];clipped=False
-    if not centers["enabled"] and not centers["disabled"]:
+    if len(centers["enabled"]|centers["disabled"])<2:
         # An incomplete rightmost control can only request a horizontal
         # reveal. It can never supply a click point before a new capture.
         for name,color in (("enabled",expected["button"]),("disabled",expected["disabled"])):
@@ -1116,19 +1129,26 @@ def main_row_copy_target(rows,picture,geometry):
                 for run in runs:
                     if 8<=len(run)<=63 and run[-1]>=region[2]-3:
                         fill_runs.append([name,run[0],yy,len(run)]);clipped=True
-    if clipped:
+    all_rectangles={((rect[0]+rect[2])//2,(rect[1]+rect[3])//2):rect for rectangles in states.values() for rect in rectangles
+                    if abs((rect[1]+rect[3])//2-row_y)<=8}
+    if clipped or len(all_rectangles)==1:
         observed["controlState"]="clipped"
         return None
-    if len(centers["disabled"])==1 and not centers["enabled"]:
-        observed["controlState"]="disabled"
-        return None
-    if len(centers["enabled"])!=1 or centers["disabled"]:
+    if len(all_rectangles)!=2:
         path=REPORTS/(args.report_name+"-main-row-public-controls.png")
         picture.crop(region).save(path)
         report["mainRowCopyGeometryFailure"]={"window":list(geometry),"ethereumRow":[int(row[6]),int(row[7]),int(row[8]),int(row[9])],"fillRuns":fill_runs,"centers":{state:[list(point) for point in points] for state,points in centers.items()},"publicRegion":list(region),"artifact":path.name,"artifactSHA256":hashlib.sha256(path.read_bytes()).hexdigest()}
-        raise RuntimeError("Ethereum row copy icon was not uniquely identified by its rendered rectangle")
-    point=next(iter(centers["enabled"]))
-    observed.update(controlState="enabled",buttonCenter=list(point),renderedRectangles=[list(rect) for rect in states["enabled"]])
+        raise RuntimeError("Ethereum row Copy/QR icons were not uniquely identified by their rendered rectangles")
+    pair=address_action_pair(list(all_rectangles.values()))
+    if action not in ("copy","qr"):raise RuntimeError("Unknown main-row address action")
+    rect=pair[0 if action=="copy" else 1]
+    point=((rect[0]+rect[2])//2,(rect[1]+rect[3])//2)
+    if point not in centers["enabled"] or point in centers["disabled"]:
+        observed["controlState"]="disabled"
+        return None
+    observed.update(controlState="enabled",buttonCenter=[(pair[0][0]+pair[0][2])//2,(pair[0][1]+pair[0][3])//2],renderedRectangles=[list(rect) for rect in pair],
+                    copyButtonCenter=[(pair[0][0]+pair[0][2])//2,(pair[0][1]+pair[0][3])//2],
+                    qrButtonCenter=[(pair[1][0]+pair[1][2])//2,(pair[1][1]+pair[1][3])//2])
     return point
 
 def reveal_main_row_copy(geometry):
@@ -1223,6 +1243,18 @@ def address_phrase_bounds(words,rows):
                     result.append((left,min(top,y),x+w,max(top+height,y+h)))
     return result
 
+def receive_address_label(rows,geometry):
+    x,y,w,h=geometry
+    matches=[]
+    for box in address_phrase_bounds("Receive address",rows):
+        if not (x<box[0]<box[2]<x+w and y<box[1]<box[3]<y+h):continue
+        cy=(box[1]+box[3])//2
+        line=[row[11].lower().strip(".,:") for row in rows
+              if abs(int(row[7])+int(row[9])//2-cy)<=6]
+        if line==["receive","address"]:matches.append(box)
+    if len(matches)!=1:raise RuntimeError("Standalone receive address body label was not uniquely visible")
+    return matches[0]
+
 def address_selection_target(context,rows,geometry,diagnostics=None):
     # OCR locates a visible public code token; only an independent exact OS
     # clipboard comparison determines whether the selected address is right.
@@ -1244,17 +1276,11 @@ def address_selection_target(context,rows,geometry,diagnostics=None):
         center_y=int(labels[0][7])+int(labels[0][9])//2
         # An OCR fragment in Native balance or another wallet row is never an
         # address target. Require the ordered, same-baseline table headings.
-        headers=[]
-        for network in address_phrase_bounds("Network",rows):
-            for balance in address_phrase_bounds("Native balance",rows):
-                for receive in address_phrase_bounds("Receive address",rows):
-                    if (all(inside(box) for box in (network,balance,receive)) and network[2]<balance[0]<balance[2]<receive[0]
-                        and max(box[3] for box in (network,balance,receive))-min(box[1] for box in (network,balance,receive))<=36
-                        and max(box[3] for box in (network,balance,receive))<int(labels[0][7])-12
-                        and network[0]-8<=int(labels[0][6])<balance[0]-8):
-                        headers.append((network,balance,receive))
+        headers=[boxes for boxes in account_overview_headers(rows)
+                 if all(inside(box) for box in boxes) and max(box[3] for box in boxes)<int(labels[0][7])-12
+                 and boxes[0][0]-8<=int(labels[0][6])<boxes[1][0]-8]
         if len(headers)!=1:raise RuntimeError("Receive-address selection column was not uniquely visible")
-        left_bound=headers[0][2][0]-8
+        left_bound=headers[0][3][0]-8
         # The icon column is content-sized, not fixed to the window edge.
         # Its independently measured full rectangle bounds this address cell
         # and the single-line retry; including even part of the icon can make
@@ -1264,26 +1290,24 @@ def address_selection_target(context,rows,geometry,diagnostics=None):
             or abs((icon[1]+icon[3])//2-center_y)>8):
             raise RuntimeError("Public address Copy icon was not uniquely visible")
         right_bound=icon[0]-8
-    else:
-        if context=="wallet" and not wallet_page_visible(rows):
-            raise RuntimeError("Address selection left the wallet page")
+    elif context=="wallet":
+        if not wallet_page_visible(rows):raise RuntimeError("Address selection left the wallet page")
         labels=address_phrase_bounds("Receive address",rows)
         icon=(diagnostics or {}).get("copyIcon")
-        labels=[box for box in labels if inside(box) and (not icon or len(icon)==4 and -24<=(icon[1]+icon[3])//2-(box[1]+box[3])//2<80)]
+        if not icon or len(icon)!=4 or not inside(icon):raise RuntimeError("Public address Copy icon was not uniquely visible")
+        labels=[box for box in labels if inside(box) and icon and len(icon)==4 and abs((icon[1]+icon[3])//2-(box[1]+box[3])//2)<=24]
         if len(labels)!=1:raise RuntimeError("Public address label was not uniquely visible")
-        label=labels[0]
-        center_y=(label[1]+label[3])//2
-        if context=="wallet":left_bound=label[2]+4
-        # The icon-only Copy control is measured independently from the
-        # rendered pixels by selected_address_copy before this OCR locator.
-        icon=(diagnostics or {}).get("copyIcon")
-        if not icon or len(icon)!=4 or not inside(icon) or not -24<=(icon[1]+icon[3])//2-center_y<80:
-            raise RuntimeError("Public address Copy icon was not uniquely visible")
-        if context=="receive" and (icon[1]+icon[3])//2-center_y>24:
-            center_y=(icon[1]+icon[3])//2
-            left_bound=x+12
-        else:left_bound=label[2]+4
-        right_bound=icon[0]-8
+        label=labels[0];center_y=(label[1]+label[3])//2
+        if not icon or not inside(icon):raise RuntimeError("Public address Copy icon was not uniquely visible")
+        left_bound=label[2]+4;right_bound=icon[0]-8
+    else:
+        label=receive_address_label(rows,geometry)
+        # The first address-code baseline below the standalone body label is
+        # distinct from the title and the later network/account summary.
+        code=[row for row in rows if int(row[7])>=label[3] and 0<=int(row[7])-label[3]<=60
+              and (int(row[8])>=80 or re.match(r"[0Oo][xX]",row[11]))]
+        if not code:raise RuntimeError("Public receive address code was not uniquely visible")
+        center_y=min(int(row[7])+int(row[9])//2 for row in code)
     if right_bound-left_bound<80:raise RuntimeError("Public address selection column was clipped")
     if diagnostics is not None:diagnostics.update(column=[left_bound,right_bound],rowCenter=center_y)
     eligible=[]
@@ -1485,10 +1509,10 @@ def selected_address_copy(context,expected_address):
         if len(matching)!=1:
             raise RuntimeError("Overview address Copy icon rectangle was ambiguous")
         locator["copyIcon"]=list(matching[0])
-    else:
-        # This is public receive material even inside its verified dialog.
+    elif context=="wallet":
+        # This is the public wallet header, with its separate Copy/QR pair.
         # Capture and geometry remain local and never become attachments.
-        picture=desktop.image().convert("RGB") if context=="receive" else public_picture()
+        picture=public_picture()
         _,rect=address_icon_target(rows,picture,geometry)
         locator["copyIcon"]=list(rect)
     try:
@@ -1553,27 +1577,7 @@ def clipboard_campaign(expected_address,secret):
     if request_receive_copy()!=expected_address:
         raise RuntimeError("Wallet copy button changed its independently known address")
     selected_address_copy("wallet",expected_address)
-    click("Receive")
-    desktop.wait("Verify receive address",30)
-    private_primary("Verify receive address")
-    sentinel=reset_public_clipboard()
-    if receive_dialog_state(desktop.windows())!="ready":
-        raise RuntimeError("Receive copy lost its exact verified public window")
-    window,_=desktop.wait("Verify receive address",30)
-    x,y,_,_=desktop.prompt_geometry("Verify receive address")
-    rows=[list(row) for row in private_rows("Verify receive address")]
-    for row in rows:
-        row[6]=str(int(row[6])+x);row[7]=str(int(row[7])+y)
-    geometry=desktop.prompt_geometry("Verify receive address")
-    point,_=address_icon_target(rows,desktop.image().convert("RGB"),geometry)
-    desktop.click(*point)
-    dismiss_receive_copy_hover(window)
-    wait(lambda:clipboard()==expected_address,10)
-    if clipboard()==sentinel:raise RuntimeError("Receive copy did not replace its fresh clipboard sentinel")
-    selected_address_copy("receive",expected_address)
-    desktop.accept("Verify receive address")
-    wait(lambda:not desktop.secret_window())
-    passed("Receive copy button and native address selection use the exact verified public address")
+    receive_qr_campaign(expected_address,select_address=True)
     # Standard clipboard paste works in the same main-window password dialog.
     # This is the fixed public disposable fixture, never a user credential.
     click("Settings",top=True);click_settings_subtab("Wallet")
@@ -1593,6 +1597,57 @@ def clipboard_campaign(expected_address,secret):
     wait(lambda:not desktop.secret_window())
     click("Account 0",top=True)
     passed("Ordinary Ctrl+V password entry authenticates the exact recovery phrase in a dialog inside the main application window")
+
+def receive_dialog_observation(rows,picture,geometry):
+    x,y,w,h=geometry
+    label=receive_address_label(rows,geometry)
+    close=address_phrase_bounds("Close",rows)
+    close=[box for box in close if x<box[0]<box[2]<x+w and y+h-100<box[1]<box[3]<y+h]
+    if len(close)!=1:raise RuntimeError("Receive dialog did not show one complete Close footer action")
+    if any(row[11].lower().strip(".,:")==word for row in rows for word in ("copy","cancel","done")):
+        raise RuntimeError("Receive dialog retained a removed Copy, Cancel or Done action")
+    controls=public_icon_rectangles(picture,(x+12,max(y,label[1]-8),x+w-12,y+h-12))
+    if any(not (rect[0]<=close[0][0]<close[0][2]<=rect[2] and rect[1]<=close[0][1]<close[0][3]<=rect[3]) for rect in controls):
+        raise RuntimeError("Receive dialog retained an internal icon button")
+    return {"closeLabel":list(close[0]),"bodyAddressLabel":list(label),"internalCopyAbsent":True,"cancelAndDoneAbsent":True}
+
+def receive_qr_campaign(expected_address=None,overview=False,select_address=False):
+    # Actual pixels and fresh native clipboard reads only. Dialog pixels/OCR
+    # stay in memory; retained diagnostics contain public geometry and hashes.
+    for dismissal in ("Close","Escape"):
+        stage("Open owned receive QR and dismiss with "+dismissal)
+        sentinel=reset_public_clipboard()
+        if overview:
+            rows,picture,geometry=public_rows(with_picture=True,with_geometry=True)
+            point=main_row_copy_target(rows,picture,geometry,action="qr")
+            if point is None:raise RuntimeError("Overview QR requires its complete enabled address-action pair")
+            window,_=desktop.wait("CryptoWallet")
+            if desktop.secret_window() or desktop.geometry(window)!=geometry:raise RuntimeError("Overview changed before QR input")
+            desktop.focus(window);desktop.click(*point);desktop.park_pointer()
+        else:click("Receive QR")
+        window,_=desktop.wait("Verify receive address",30)
+        private_primary("Verify receive address")
+        geometry=desktop.prompt_geometry("Verify receive address")
+        rows=[list(row) for row in private_rows("Verify receive address")]
+        for row in rows:
+            row[6]=str(int(row[6])+geometry[0]);row[7]=str(int(row[7])+geometry[1])
+        observation=receive_dialog_observation(rows,desktop.image().convert("RGB"),geometry)
+        if clipboard()!=sentinel:raise RuntimeError("Opening receive QR unexpectedly changed the native clipboard")
+        if select_address:
+            if expected_address is None:raise RuntimeError("Receive address selection requires an independent fixture address")
+            selected_address_copy("receive",expected_address)
+        if dismissal=="Close":desktop.accept("Verify receive address")
+        else:desktop.focus(window);desktop.key("Escape")
+        wait(lambda:not desktop.secret_window(),15)
+        visible=text()
+        if any(word in visible for word in ("REQUEST_DENIED","REQUEST_CANCELLED","Operation failed")):
+            raise RuntimeError("Ordinary receive dismissal surfaced an operation error")
+        if overview and not account_overview_visible():raise RuntimeError("Receive QR dismissal changed its overview")
+        if not overview and not wallet_page_visible():raise RuntimeError("Receive QR dismissal changed its wallet")
+        if clipboard()!=(expected_address if select_address else sentinel):raise RuntimeError("Dismissing receive QR unexpectedly changed the native clipboard")
+        observation.update(dismissal=dismissal,view="overview" if overview else "wallet",normalDismissal=True)
+        report.setdefault("receiveQR",[]).append(observation)
+    passed("QR icon opens the Go-owned receive dialog with one Close action; Close and Escape dismiss normally without changing the wallet")
 
 def dismiss_receive_copy_hover(window):
     # The icon's ordinary native title tooltip is another transient X11
@@ -2154,16 +2209,6 @@ def action_row_targets(rows,labels):
         for i,row in enumerate(rows):
             segment=rows[i:i+len(words)]
             if len(segment)!=len(words) or [r[11].lower().strip("·.,:") for r in segment]!=words:continue
-            if label=="Receive" and 0<i<len(rows)-1:
-                before,after=rows[i-1],rows[i+1]
-                # Save receive QR is a separate complete button on this same
-                # action row. Its interior word cannot become the Receive
-                # action; admit only the exact same-line bounded phrase.
-                same_line=before[1:5]==row[1:5]==after[1:5]
-                close=(0<=int(row[6])-int(before[6])-int(before[8])<=60
-                       and 0<=int(after[6])-int(row[6])-int(row[8])<=60
-                       and max(abs(int(other[7])-int(row[7])) for other in (before,after))<=6)
-                if same_line and close and before[11].lower()=="save" and after[11].lower()=="qr":continue
             boxes=[tuple(int(r[index]) for index in (6,7,8,9)) for r in segment]
             if max(box[1]+box[3] for box in boxes)-min(box[1] for box in boxes)>36:continue
             if any(box[2]<=0 or not 8<=box[3]<=36 for box in boxes):continue
@@ -2175,6 +2220,8 @@ def action_row_targets(rows,labels):
         match={label:[point for point in candidates[label] if abs(point[1]-send[1])<=8] for label in labels}
         if all(len(points)==1 for points in match.values()):sets.append({label:points[0] for label,points in match.items()})
     if len(sets)!=1:raise RuntimeError("Wallet actions were not uniquely visible on one row")
+    if any(row[11].lower().strip(".,:") in ("receive","qr") and abs(int(row[7])+int(row[9])//2-sets[0]["Send"][1])<=8 for row in rows):
+        raise RuntimeError("Wallet action row retained a removed Receive/Save QR control")
     return sets[0]
 
 def account_header_observation(rows,picture,geometry):
@@ -2707,8 +2754,8 @@ def account_layout_campaign(secret,installation,home):
     main_address=request_receive_copy()
     rows,picture,geometry=public_rows(with_picture=True,with_geometry=True)
     report["accountWalletChildTabs"]=[wallet_child_tab_observation(rows,geometry)]
-    report["walletActionRows"]={"Ethereum":action_row_targets(rows,("Send","Receive","Track new token","Hide wallet"))}
-    passed("Actual Ethereum wallet opens under the account's child-tab row with Send, Receive, Track and Hide on one line")
+    report["walletActionRows"]={"Ethereum":action_row_targets(rows,("Send","Track new token","Hide wallet"))}
+    passed("Actual Ethereum wallet opens under the account's child-tab row with Send, Track and Hide on one line")
     click("Send");wait(lambda:public_words_position("Recipient address"))
     def fill(label,value):
         point=public_words_position(label)
@@ -2800,11 +2847,11 @@ def account_layout_campaign(secret,installation,home):
     click("Main wallet",top=True)
     click("Account 0",top=True);scroll_public(4,35)
     click("Base");wait(lambda:wallet_page_visible());scroll_public(4,35)
-    rows=public_rows();report["walletActionRows"]["Base"]=action_row_targets(rows,("Send","Receive","Track new token","Refresh token discovery","Hide wallet"))
+    rows=public_rows();report["walletActionRows"]["Base"]=action_row_targets(rows,("Send","Track new token","Refresh token discovery","Hide wallet"))
     click("Account 0",top=True);scroll_public(4,35)
     click("TON");wait(lambda:wallet_page_visible());scroll_public(4,35)
-    rows=public_rows();report["walletActionRows"]["TON"]=action_row_targets(rows,("Send","Receive","Refresh contract status","Hide wallet"))
-    passed("Base token discovery and TON contract refresh remain on their single Send/Receive/Hide action rows")
+    rows=public_rows();report["walletActionRows"]["TON"]=action_row_targets(rows,("Send","Refresh contract status","Hide wallet"))
+    passed("Base token discovery and TON contract refresh remain on their single Send/Hide action rows, with Copy/QR beside each address")
     click("Lock wallet",top=True);wait(lambda:"Unlock local wallet" in text())
     unlock_with_enter(secret)
     passed("Header Lock works from a wallet page and ordinary Enter unlock restores the account overview")
@@ -3812,7 +3859,7 @@ def staking_page():
     sections=near_section_targets(public_rows())
     if not sections:raise RuntimeError("NEAR section navigation was not uniquely visible before returning to Wallet")
     desktop.click(*sections["Wallet"]);desktop.park_pointer()
-    wait(lambda:"Send" in text() and "Receive" in text())
+    wait(lambda:wallet_page_visible() and "Send" in text())
     if "Validator:" in text():raise RuntimeError("Wallet section retained staking controls")
     click("Account 0",top=True)
     scroll_public(4,35)
@@ -3895,6 +3942,7 @@ try:
                 exchange_input_campaign()
             if args.main_row_copy_only:
                 observed=main_row_copy("0x9858EfFD232B4033E47d90003D41EC34EcaEda94")
+                receive_qr_campaign(observed,overview=True)
                 report["mainRowCopy"]["matchesIndependentFixture"]=True
                 passed("Actual main-row icon copies the exact independently derived public-fixture Ethereum address")
             if args.account_layout_only:
@@ -3956,11 +4004,7 @@ try:
             report["walletAddressesSHA256"] = hashlib.sha256(json.dumps(expected,sort_keys=True).encode()).hexdigest()
             passed("All nine supported network wallets open and copy their full verified single-line addresses")
             passed("Middle-click closes wallet tabs and returns to the main account")
-            click("Receive",last=True)
-            desktop.wait("Verify receive address", 30)
-            desktop.accept("Verify receive address")
-            wait(lambda: not desktop.secret_window())
-            passed("WebKitGTK Receive opens the Go-authored address and QR dialog")
+            receive_qr_campaign()
             click("Send")
             wait(lambda: "Amount" in text())
             if "Scan local QR" in text():

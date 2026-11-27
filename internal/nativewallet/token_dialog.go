@@ -15,6 +15,7 @@ func (a *App) trackTokenDialog(id string) {
 		return
 	}
 	a.pausePendingPayments()
+	a.stopStakingPortfolio(true)
 	a.stopBalanceRefresh(true)
 	a.stopPaymentQuote()
 	if a.historyCancel != nil {

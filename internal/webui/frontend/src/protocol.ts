@@ -65,7 +65,9 @@ function validTransactionRows(rows: Node[] | null): boolean {
   return (rows || []).every(row => object(row) && row.Kind === 'row' && Array.isArray(row.Children) && row.Children.length === transactionCells.length && row.Children.every((cell, index) => object(cell) && cell.Kind === transactionCells[index] && (cell.Children === null || Array.isArray(cell.Children) && cell.Children.length === 0)));
 }
 export function isWalletRow(node: Node): boolean {
-  return node.Kind === 'row' && node.ID.startsWith('open/') && (node.Children || []).length === 4 && node.Children?.[2]?.Kind === 'address';
+  if (node.Kind !== 'row' || !node.ID.startsWith('open/')) return false;
+  const cells = node.Children || [];
+  return cells.length === 4 && cells[2].Kind === 'address' || cells.length === 5 && cells[2].Kind === 'label' && cells[2].ID === 'usdBalance/' + node.ID.slice('open/'.length) && cells[3].Kind === 'address' && cells[4].Kind === 'row';
 }
 export function isAssetTable(node: Node): boolean {
   return node.Kind === 'column' && node.ID.startsWith('walletAssets/') && Array.isArray(node.Children) && node.Children.length > 0 && node.Children.every(row => row.Kind === 'row' && row.ID.startsWith('walletAsset/') && row.Children?.length === 3 && row.Children[0].Kind === 'button' && row.Children[1].Kind === 'label' && row.Children[2].Kind === 'label');

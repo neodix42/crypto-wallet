@@ -4,7 +4,7 @@ import { applyAppearance, inputWithinLimit, isAssetTable, isWalletRow, validView
 import { DialogHost } from './Dialog';
 import { appendErrorNotice } from './error_notices';
 import { ExplorerLink, TransactionTable } from './TransactionTable';
-import { AddressBookIcon, CopyIcon, ExchangeIcon, InfoIcon, LockIcon, Mark, PlusIcon, RefreshIcon, SaveAddressIcon, SettingsIcon } from './icons';
+import { AddressBookIcon, CopyIcon, ExchangeIcon, InfoIcon, LockIcon, Mark, PlusIcon, QRIcon, RefreshIcon, SaveAddressIcon, SettingsIcon } from './icons';
 
 type Emit = (id: string, value?: string) => void;
 const publicFieldLimit = 4096;
@@ -168,7 +168,7 @@ export function PublicNode({ node, emit }: { node: Node; emit: Emit }) {
   const children = () => (node.Children || []).map((child, index) => <PublicNode key={child.ID || `${child.Kind}-${index}`} node={child} emit={emit}/>);
   switch (node.Kind) {
     case 'heading': return <h2 className="node-heading" title={node.Tooltip}>{node.Text}</h2>;
-    case 'label': if (node.ID.startsWith('historyInfo/')) return <HistoryInformation node={node}/>; if (node.ID === 'portfolioValuation') return <span className="portfolio-valuation" title={node.Tooltip} role="status">{node.Value === 'loading' && <span className="price-spinner" aria-label="Fetching USDT value"/>}{node.Text}</span>; return node.Text ? <p className="node-label" title={node.Tooltip}>{node.Text}</p> : null;
+    case 'label': if (node.ID.startsWith('usdBalance/')) return <span className={`wallet-usd-balance ${node.Value}`} title={node.Tooltip} role="status">{node.Value === 'loading' && <span className="price-spinner" aria-label="Fetching USD balance"/>}{node.Text}</span>; if (node.ID.startsWith('historyInfo/')) return <HistoryInformation node={node}/>; if (node.ID === 'portfolioValuation') return <span className="portfolio-valuation" title={node.Tooltip} role="status">{node.Value === 'loading' && <span className="price-spinner" aria-label="Fetching USD value"/>}{node.Text}</span>; return node.Text ? <p className="node-label" title={node.Tooltip}>{node.Text}</p> : null;
     case 'separator': return <hr/>;
     case 'transactionTable': return <TransactionTable node={node}/>;
     case 'explorer': return <ExplorerLink node={node}/>;
@@ -201,13 +201,13 @@ export function PublicNode({ node, emit }: { node: Node; emit: Emit }) {
     case 'entry': case 'combo': case 'check': return <Field node={node} emit={emit}/>;
     case 'button': {
       if (node.ID === 'addNextAccount' || /^(?:renameWallet|deleteWallet|renameGroup|deleteGroup)\//.test(node.ID)) return null;
-      const copy = node.ID.startsWith('copyReceive/');
+      const copy = node.ID.startsWith('copyReceive/'), receive = node.ID.startsWith('receive/');
       const refreshHistory = node.ID.startsWith('walletHistory/');
       const refreshState = node.ID === 'refresh', lock = node.ID === 'lock';
-      const icon = copy ? 'Copy address' : refreshHistory ? 'Refresh history' : refreshState ? 'Refresh wallet state' : lock ? 'Lock wallet' : '';
+      const icon = copy ? 'Copy address' : receive ? 'Show receive QR code' : refreshHistory ? 'Refresh history' : refreshState ? 'Refresh wallet state' : lock ? 'Lock wallet' : '';
       const loadAddress = node.ID.startsWith('addressBookLoad/'), saveAddress = node.ID.startsWith('addressBookSave/');
       const primary = /^(create12|unlock|confirmRecovery|send\/|prepare\/|stakingSend\/|exchangeConnect|exchangeSwap|wizardDeposit$|wizardMove$|wizardSwap$|wizardWithdraw$)/.test(node.ID);
-      return <button type="button" autoFocus={node.ID === 'unlock'} data-action={node.ID} className={`${copy ? 'copy-button icon-button' : icon ? 'icon-button' : ''} ${primary ? 'primary' : ''} ${loadAddress || saveAddress ? 'addressbook-action' : ''}`} disabled={node.Disabled} title={icon || node.Tooltip || (loadAddress || saveAddress ? node.Text : undefined)} aria-label={icon || (loadAddress || saveAddress ? node.Text : undefined)} onClick={() => copy ? emit(node.ID, node.Value) : emit(node.ID)}>{copy ? <CopyIcon/> : refreshHistory || refreshState ? <RefreshIcon/> : lock ? <LockIcon/> : loadAddress ? <AddressBookIcon/> : saveAddress ? <SaveAddressIcon/> : node.Text}</button>;
+      return <button type="button" autoFocus={node.ID === 'unlock'} data-action={node.ID} className={`${copy ? 'copy-button icon-button' : icon ? 'icon-button' : ''} ${primary ? 'primary' : ''} ${loadAddress || saveAddress ? 'addressbook-action' : ''}`} disabled={node.Disabled} title={icon || node.Tooltip || (loadAddress || saveAddress ? node.Text : undefined)} aria-label={icon || (loadAddress || saveAddress ? node.Text : undefined)} onClick={() => copy ? emit(node.ID, node.Value) : emit(node.ID)}>{copy ? <CopyIcon/> : receive ? <QRIcon/> : refreshHistory || refreshState ? <RefreshIcon/> : lock ? <LockIcon/> : loadAddress ? <AddressBookIcon/> : saveAddress ? <SaveAddressIcon/> : node.Text}</button>;
     }
   }
 }
@@ -231,6 +231,14 @@ function portfolioBody(nodes: Node[]): Node[] {
   });
 }
 
+// Older public snapshots have no per-wallet valuation yet. Keep their address
+// and Copy columns aligned while the current Go snapshot is being delivered.
+function walletRowCells(row: Node): Node[] {
+  const cells = row.Children || [];
+  if (cells.length !== 4) return cells;
+  return [cells[0], cells[1], { ...cells[1], ID: 'usdBalance/' + row.ID.slice('open/'.length), Text: 'Unavailable', Value: 'unavailable', Tooltip: 'USD valuation is unavailable.' }, cells[2], cells[3]];
+}
+
 function Portfolio({ page, emit }: { page: Page; emit: Emit }) {
   const original = page.Nodes || [], refresh = findPublicNode(original, 'refresh');
   const nodes = portfolioBody(original), rows = nodes.filter(isWalletRow);
@@ -240,7 +248,7 @@ function Portfolio({ page, emit }: { page: Page; emit: Emit }) {
     return !!selection && !selection.isCollapsed && (row.contains(selection.anchorNode) || row.contains(selection.focusNode));
   };
   const first = nodes.findIndex(isWalletRow), last = nodes.reduce((found, node, index) => isWalletRow(node) ? index : found, -1);
-  return <><div className="page-heading"><div><p className="eyebrow">YOUR WALLETS</p><h1>{page.Title}</h1>{nodes.filter(node => node.ID === 'portfolioValuation').map(node => <PublicNode key={node.ID} node={node} emit={emit}/>)}</div></div><div className="portfolio-toolbar">{nodes.slice(0, first < 0 ? nodes.length : first).filter(node => !headingRow(node) && node.ID !== 'portfolioValuation').map((node, index) => <PublicNode key={node.ID || index} node={node} emit={emit}/>)}</div><div className="wallet-table-wrap"><table className="wallet-table"><thead><tr><th>Network</th><th>Native balance</th><th>Receive address</th><th className="wallet-refresh-cell">{refresh ? <PublicNode node={refresh} emit={emit}/> : <span className="sr-only">Copy</span>}</th></tr></thead><tbody>{rows.map(row => <tr key={row.ID} tabIndex={0} onClick={event => { if (!(event.target as HTMLElement).closest('button,input,select,.address-field') && !selectingRow(event.currentTarget)) emit(row.ID); }} onKeyDown={event => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); emit(row.ID); } }}>{(row.Children || []).map((node, index) => <td key={node.ID || index}>{index === 0 ? <div className="network-name"><span className="network-avatar" aria-hidden="true">{node.Text.slice(0, 1)}</span><PublicNode node={node} emit={emit}/></div> : <PublicNode node={node} emit={emit}/>}</td>)}</tr>)}</tbody></table></div>{last >= 0 && nodes.slice(last + 1).map((node, index) => <PublicNode key={node.ID || index} node={node} emit={emit}/>)}</>;
+  return <><div className="page-heading"><div><p className="eyebrow">YOUR WALLETS</p><h1>{page.Title}</h1>{nodes.filter(node => node.ID === 'portfolioValuation').map(node => <PublicNode key={node.ID} node={node} emit={emit}/>)}</div></div><div className="portfolio-toolbar">{nodes.slice(0, first < 0 ? nodes.length : first).filter(node => !headingRow(node) && node.ID !== 'portfolioValuation').map((node, index) => <PublicNode key={node.ID || index} node={node} emit={emit}/>)}</div><div className="wallet-table-wrap"><table className="wallet-table"><thead><tr><th>Network</th><th>Native balance</th><th>USD balance</th><th>Receive address</th><th className="wallet-refresh-cell">{refresh ? <PublicNode node={refresh} emit={emit}/> : <span className="sr-only">Address actions</span>}</th></tr></thead><tbody>{rows.map(row => <tr key={row.ID} tabIndex={0} onClick={event => { if (!(event.target as HTMLElement).closest('button,input,select,.address-field') && !selectingRow(event.currentTarget)) emit(row.ID); }} onKeyDown={event => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); emit(row.ID); } }}>{walletRowCells(row).map((node, index) => <td key={node.ID || index} className={['wallet-network-cell', 'wallet-native-cell', 'wallet-usd-cell', 'wallet-address-cell', 'wallet-address-actions-cell'][index]}>{index === 0 ? <div className="network-name"><span className="network-avatar" aria-hidden="true">{node.Text.slice(0, 1)}</span><PublicNode node={node} emit={emit}/></div> : index === 4 ? <div className="wallet-address-actions">{(node.Kind === 'row' ? node.Children || [] : [node]).map((action, actionIndex) => <PublicNode key={action.ID || actionIndex} node={action} emit={emit}/>)}</div> : <PublicNode node={node} emit={emit}/>}</td>)}</tr>)}</tbody></table></div>{last >= 0 && nodes.slice(last + 1).map((node, index) => <PublicNode key={node.ID || index} node={node} emit={emit}/>)}</>;
 }
 
 export function PublicContent({ page, emit }: { page: Page; emit: Emit }) {

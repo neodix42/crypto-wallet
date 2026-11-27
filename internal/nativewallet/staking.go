@@ -6,6 +6,7 @@ import (
 	"localwallet/internal/amount"
 	"localwallet/internal/chains/near"
 	"localwallet/internal/model"
+	"localwallet/internal/strictjson"
 	"localwallet/internal/webui"
 	"strings"
 	"time"
@@ -260,20 +261,20 @@ func (a *App) stakingNodes(account model.Account) []webui.Node {
 	nodes = append(nodes, value, row(a.button("stakingPrepare/"+account.ID+"/stake", "Stake", disabled), a.button("stakingPrepare/"+account.ID+"/unstake", "Unstake amount", disabled || !observed || state.Staked == "0"), a.button("stakingPrepare/"+account.ID+"/unstake_all", "Unstake all", disabled || !observed || state.Staked == "0"), a.button("stakingPrepare/"+account.ID+"/withdraw_all", "Withdraw all", disabled || !observed || state.Unstaked == "0" || !state.CanWithdraw)))
 	if hasPending {
 		nodes = append(nodes, heading("Original prepared staking operation"), label("Operation ID: "+pending.ID+"\nReserved contract: "+pending.Recipient+"\nReview or cancel this original operation before changing its form. Use Check pending payment in the Send form for unresolved signed operations."))
-		var payload struct {
-			Staking struct {
-				Method  string `json:"method"`
-				Args    string `json:"args"`
-				Deposit string `json:"deposit"`
-				Gas     string `json:"gas"`
-			} `json:"staking"`
-		}
-		if json.Unmarshal(pending.Payload, &payload) == nil && payload.Staking.Method != "" {
+		var payload near.Payload
+		if strictjson.Decode(pending.Payload, &payload) == nil && payload.Staking != nil {
+			arguments, valid := near.StakingArgumentDetails(*payload.Staking)
+			if !valid {
+				nodes = append(nodes, label("Invalid staking effects — approval must be rejected"), a.button("cancelPrepared/"+pending.ID, "Cancel prepared staking operation", false))
+				return nodes
+			}
 			effect := "Amount: " + nearUnits(pending.Amount)
 			if payload.Staking.Method == "unstake_all" || payload.Staking.Method == "withdraw_all" {
 				effect = "Observed all-funds amount: " + nearUnits(pending.Amount) + " (actual amount follows contract execution)"
 			}
-			nodes = append(nodes, heading("Prepared staking operation"), label("Network: "+account.Network+"\nFrom: "+account.Address+"\nExact contract: "+pending.Recipient+"\nMethod: "+payload.Staking.Method+"\n"+effect+"\nAttached NEAR: "+nearUnits(payload.Staking.Deposit)+"\nGas: "+payload.Staking.Gas+" gas units\nEstimated fee reserve: "+nearUnits(pending.MaxFee)+" (not a signed fee cap)\nArguments: "+payload.Staking.Args+"\nExpires: "+time.Unix(pending.Expires, 0).UTC().Format(time.RFC3339)), a.button("stakingSend/"+account.ID, "Review and confirm staking transaction", !a.state.RecoveryConfirmed))
+			nodes = append(nodes, heading("Prepared staking operation"), label("Network: "+account.Network+"\nFrom: "+account.Address+"\nExact contract: "+pending.Recipient+"\nMethod: "+payload.Staking.Method+"\n"+effect+"\nAttached NEAR: "+nearUnits(payload.Staking.Deposit)+"\nGas: "+payload.Staking.Gas+" gas units\nEstimated fee reserve: "+nearUnits(pending.MaxFee)+" (not a signed fee cap)\n"+arguments+"\nExpires: "+time.Unix(pending.Expires, 0).UTC().Format(time.RFC3339)), a.button("stakingSend/"+account.ID, "Review and confirm staking transaction", !a.state.RecoveryConfirmed))
+		} else {
+			nodes = append(nodes, label("Invalid staking effects — approval must be rejected"))
 		}
 		nodes = append(nodes, a.button("cancelPrepared/"+pending.ID, "Cancel prepared staking operation", false))
 	}

@@ -13,8 +13,10 @@ Exchange, Address book, Lock wallet and Settings. Import opens the private
 12/24-word dialog and creates the next **Imported N** wallet with **Account 0**.
 Version/environment stay left. Refresh wallet
 state is an icon in the table header. The portfolio displays `Balance: 25.00$`
-without a tilde; the underlying value remains the observed USDT subtotal with
-pricing/missing-asset scope on hover, not a new fiat conversion or firm quote.
+without a tilde. It and each network’s USD column include native currency,
+tracked tokens and supported NEAR pool positions, with verified contract prices
+or observed spot prices converted at the public USDT/USD rate. Hover explains
+missing assets and pricing scope. These are indicative values, not firm quotes.
 Unknown and partial observations keep their explicit states.
 
 Each verified native balance in the account overview uses four decimal places,
@@ -22,8 +24,9 @@ rounded with exact integer arithmetic. Its hover hint retains the full amount
 and provider observation. Network wallet headings and token tables retain full
 precision. Unavailable observations stay unavailable.
 
-Send, Receive, tracking/discovery/status and Hide controls share one nonwrapping
-wallet action row. Narrow screens scroll that row. Existing confirmation,
+Copy and QR icons sit beside each owned address. QR opens a verified dialog
+with one Close button; Close and Escape are normal dismissal. Send,
+tracking/discovery/status and Hide controls share one nonwrapping wallet action row. Narrow screens scroll that row. Existing confirmation,
 recovery and busy guards stay intact. NEAR Staking retains its separate staking
 controls rather than exposing an ordinary Send toggle without a transfer form. History's redundant action-pause sentence
 and the empty Send form's fee-helper sentence are removed; loading, failure,

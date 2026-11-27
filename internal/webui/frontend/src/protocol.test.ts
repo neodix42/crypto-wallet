@@ -23,6 +23,14 @@ describe('public representation', () => {
     const row = node('row', 'open/public-account'); row.Children = [node('button'), node('label'), node('address'), node('button')];
     expect(isWalletRow(row)).toBe(true); row.Children.pop(); expect(isWalletRow(row)).toBe(false);
   });
+  it('recognizes a five-column wallet row with its own Go-authored USD valuation', () => {
+    const row = node('row', 'open/public-account');
+    row.Children = [node('button'), node('label'), node('label', 'usdBalance/public-account', '$1.23', 'ready'), node('address'), node('row')];
+    expect(isWalletRow(row)).toBe(true);
+    row.Children[2].ID = 'usdBalance/foreign-account'; expect(isWalletRow(row)).toBe(false);
+    row.Children[2].ID = 'usdBalance/public-account'; row.Children[3].Kind = 'label'; expect(isWalletRow(row)).toBe(false);
+    row.Children[3].Kind = 'address'; row.Children[4].Kind = 'button'; expect(isWalletRow(row)).toBe(false);
+  });
   it('recognizes assets only as complete three-cell Go-authored rows', () => {
     const table = node('column', 'walletAssets/owned'), row = node('row', 'walletAsset/exact');
     row.Children = [node('button', 'asset/owned/exact', 'TOKEN'), node('label', '', 'Unknown'), node('label', '', '6')];

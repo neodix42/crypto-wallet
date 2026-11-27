@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/ethereum/go-ethereum/common"
+	"localwallet/internal/ipc"
 	"localwallet/internal/model"
 )
 
@@ -20,10 +21,13 @@ type DiscoveredToken struct {
 	Balance model.Balance    `json:"balance"`
 }
 type TokenDiscovery struct {
-	Items       []DiscoveredToken `json:"items"`
-	Unavailable int               `json:"unavailable"`
-	Limited     bool              `json:"limited"`
-	Provider    string            `json:"provider"`
+	Items        []DiscoveredToken `json:"items"`
+	Unavailable  int               `json:"unavailable"`
+	Limited      bool              `json:"limited"`
+	Provider     string            `json:"provider"`
+	Source       string            `json:"source,omitempty"`
+	IndexerError string            `json:"indexerError,omitempty"`
+	RecentBlocks uint64            `json:"recentBlocks,omitempty"`
 }
 
 func discoveryEndpoint(network string) string {
@@ -37,49 +41,41 @@ func discoveryEndpoint(network string) string {
 }
 
 func (a *Adapter) DiscoverTokens(ctx context.Context, account model.Account) (TokenDiscovery, error) {
-	result := TokenDiscovery{Items: []DiscoveredToken{}, Provider: "Blockscout candidate index; balances checked through Base RPC. Inventory may be incomplete."}
+	result := TokenDiscovery{Items: []DiscoveredToken{}, Source: "blockscout", Provider: "Blockscout candidate index; balances checked through Base RPC. Inventory may be incomplete."}
 	n, err := a.validateAccount(account)
 	endpoint := discoveryEndpoint(account.Network)
 	if err != nil || endpoint == "" || a.HTTPClient == nil {
 		return result, errors.New("token discovery requires an owned Base wallet")
 	}
-	// No caller-supplied URL, credentials, remote artwork, redirects or response
-	// error text can cross this boundary. The service learns this public address.
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint+"/api/v2/addresses/"+account.Address+"/token-balances", nil)
-	if err != nil {
-		return result, errors.New("token discovery request unavailable")
+	contracts, indexErr := a.blockscoutTokenCandidates(ctx, account, endpoint)
+	var b block
+	if indexErr != nil && account.Network == "base-mainnet" && ctx.Err() == nil {
+		result.IndexerError = ipc.PublicErrorCode(indexErr)
+		contracts, err = a.publicBaseTokenCandidates(ctx, account)
+		if err == nil {
+			result.Source, result.Limited = "basescan-holdings", true
+			result.Provider = "Bounded public Basescan holdings candidates; balances checked through Base RPC. Not a complete token inventory."
+		} else if ctx.Err() == nil {
+			b, err = a.current(ctx, n)
+			if err == nil {
+				contracts, result.RecentBlocks, err = a.recentBaseTokenCandidates(ctx, n, account, b)
+			}
+			if err == nil {
+				result.Source, result.Limited = "rpc-recent-transfers", true
+				result.Provider = "Recent Transfer candidates from the configured Base RPC. Not a complete token inventory."
+			}
+		}
+		if err != nil {
+			return result, indexErr
+		}
+	} else if indexErr != nil {
+		return result, indexErr
 	}
-	req.Header.Set("Accept", "application/json")
-	client := *a.HTTPClient
-	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	response, err := client.Do(req)
-	if err != nil {
-		return result, errors.New("token discovery indexer unavailable; use an exact contract address")
-	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		return result, errors.New("token discovery indexer denied or unavailable; use an exact contract address")
-	}
-	raw, err := io.ReadAll(io.LimitReader(response.Body, (256<<10)+1))
-	if err != nil || len(raw) > 256<<10 {
-		return result, errors.New("token discovery response exceeded its bound")
-	}
-	var checked any
-	if StrictJSON(raw, &checked) != nil {
-		return result, errors.New("invalid token discovery response")
-	}
-	var entries []struct {
-		Token struct {
-			Address string `json:"address_hash"`
-			Type    string `json:"type"`
-		} `json:"token"`
-	}
-	if json.Unmarshal(raw, &entries) != nil || entries == nil || len(entries) > 256 {
-		return result, errors.New("invalid or excessive token discovery inventory")
-	}
-	b, err := a.current(ctx, n)
-	if err != nil {
-		return result, err
+	if b.Number == "" {
+		b, err = a.current(ctx, n)
+		if err != nil {
+			return result, tokenDiscoveryReadError(err)
+		}
 	}
 	seen := map[string]bool{}
 	for _, asset := range n.Assets {
@@ -88,11 +84,7 @@ func (a *Adapter) DiscoverTokens(ctx context.Context, account model.Account) (To
 		}
 	}
 	inspected := 0
-	for _, entry := range entries {
-		if entry.Token.Type != "ERC-20" {
-			continue
-		}
-		contract := entry.Token.Address
+	for _, contract := range contracts {
 		if a.ValidateAddress(n.ID, contract) != nil {
 			result.Unavailable++
 			continue
@@ -117,8 +109,7 @@ func (a *Adapter) DiscoverTokens(ctx context.Context, account model.Account) (To
 			result.Unavailable++
 			continue
 		}
-		// This temporary adapter exists only for observed balances. The original
-		// adapter and signer policy remain unchanged even on successful discovery.
+		// Discovery observes candidates; it never installs a spending policy.
 		observed, err := a.WithTokens([]model.ERC20Token{token})
 		if err != nil {
 			result.Unavailable++
@@ -135,4 +126,67 @@ func (a *Adapter) DiscoverTokens(ctx context.Context, account model.Account) (To
 		result.Items = append(result.Items, DiscoveredToken{Token: token, Balance: model.Balance{Asset: token.Asset.ID, Atomic: value.String(), State: "provider-observed", At: b.Hash}})
 	}
 	return result, nil
+}
+
+func tokenDiscoveryReadError(err error) error {
+	code := ipc.ClassifyErrorCode(err)
+	switch code {
+	case "REQUEST_CANCELLED", "NETWORK_TIMEOUT", "NETWORK_TLS_FAILED", "NETWORK_UNAVAILABLE":
+	default:
+		code = "PROVIDER_UNAVAILABLE"
+	}
+	return ipc.NewRequestError(code)
+}
+
+func tokenDiscoveryHTTPError(status int) error {
+	code := ipc.HTTPStatusErrorCode(status)
+	if code == "REQUEST_FAILED_STATE_UNKNOWN" {
+		code = "PROVIDER_INVALID_RESPONSE"
+	}
+	return ipc.NewRequestError(code)
+}
+
+func (a *Adapter) blockscoutTokenCandidates(ctx context.Context, account model.Account, endpoint string) ([]string, error) {
+	// No caller-supplied URL, cookies, credentials, remote artwork, redirects or
+	// response error text can cross this boundary. Only the public address is sent.
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint+"/api/v2/addresses/"+account.Address+"/token-balances", nil)
+	if err != nil {
+		return nil, ipc.NewRequestError("PROVIDER_UNAVAILABLE")
+	}
+	req.Header.Set("Accept", "application/json")
+	client := *a.HTTPClient
+	client.Jar = nil
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	response, err := client.Do(req)
+	if err != nil {
+		return nil, tokenDiscoveryReadError(err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return nil, tokenDiscoveryHTTPError(response.StatusCode)
+	}
+	raw, err := io.ReadAll(io.LimitReader(response.Body, (256<<10)+1))
+	if err != nil || len(raw) > 256<<10 {
+		return nil, ipc.NewRequestError("PROVIDER_INVALID_RESPONSE")
+	}
+	var checked any
+	if StrictJSON(raw, &checked) != nil {
+		return nil, ipc.NewRequestError("PROVIDER_INVALID_RESPONSE")
+	}
+	var entries []struct {
+		Token struct {
+			Address string `json:"address_hash"`
+			Type    string `json:"type"`
+		} `json:"token"`
+	}
+	if json.Unmarshal(raw, &entries) != nil || entries == nil || len(entries) > 256 {
+		return nil, ipc.NewRequestError("PROVIDER_INVALID_RESPONSE")
+	}
+	contracts := []string{}
+	for _, entry := range entries {
+		if entry.Token.Type == "ERC-20" {
+			contracts = append(contracts, entry.Token.Address)
+		}
+	}
+	return contracts, nil
 }

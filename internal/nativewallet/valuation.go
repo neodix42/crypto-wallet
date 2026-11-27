@@ -13,11 +13,10 @@ import (
 	"localwallet/internal/model"
 )
 
-// PortfolioValuation is an indicative display-only subtotal of visible available
-// wallet balances. It excludes staking positions, hidden wallets and exchange
-// custody. Unknown balances/identities/prices cannot become a complete zero.
+// PortfolioValuation is an indicative USD subtotal of visible native, tracked
+// token and supported staking balances. Unknown observations remain explicit.
 type PortfolioValuation struct {
-	USDT           string             `json:"usdt,omitempty"`
+	USD            string             `json:"usd,omitempty"`
 	State          string             `json:"state"` // loading, ready, partial, unavailable, testnet
 	PricedAssets   int                `json:"pricedAssets"`
 	UnpricedAssets int                `json:"unpricedAssets"`
@@ -32,6 +31,7 @@ type PortfolioMissing struct {
 	AssetID   string `json:"assetId"`
 	Symbol    string `json:"symbol"`
 	Reason    string `json:"reason"`
+	Pool      string `json:"pool,omitempty"`
 }
 
 // clearMarketPrices invalidates a pending UI callback; coordinator cancellation
@@ -78,10 +78,18 @@ func (a *App) refreshMarketPrices() {
 }
 
 func (a *App) portfolioValuation(index uint32, now time.Time) PortfolioValuation {
-	result := PortfolioValuation{State: "unavailable", Detail: "Approximate USDT value of last observed visible available native and tracked-token balances; excludes staking positions and exchange custody. Prices are public exchange observations, not executable quotes."}
+	return a.valueAccounts(index, "", now)
+}
+
+func (a *App) walletValuation(account model.Account, now time.Time) PortfolioValuation {
+	return a.valueAccounts(account.GroupIndex(), account.ID, now)
+}
+
+func (a *App) valueAccounts(index uint32, accountID string, now time.Time) PortfolioValuation {
+	result := PortfolioValuation{State: "unavailable", Detail: "Indicative USD value of last observed visible native and all tracked-token balances, including supported NEAR pool staked and unstaked funds once. Rewards are included in staked funds. Excludes hidden wallets and exchange custody. Contract prices are matched by network and exact token identity; public USDT spot prices use the observed USDT/USD conversion. Public prices are observations, not executable offers. Unpriced assets remain explicit."}
 	if a.environment != "mainnet" {
 		result.State = "testnet"
-		result.Detail = "Testnet assets are not assigned a real USDT value."
+		result.Detail = "Testnet assets are not assigned a real USD value."
 		return result
 	}
 	if a.state.Locked {
@@ -99,7 +107,7 @@ func (a *App) portfolioValuation(index uint32, now time.Time) PortfolioValuation
 		}
 	}
 	for _, account := range a.state.Accounts {
-		if account.GroupIndex() != index || account.Hidden {
+		if account.GroupIndex() != index || account.Hidden || accountID != "" && account.ID != accountID {
 			continue
 		}
 		network := a.network(account.Network)
@@ -150,34 +158,70 @@ func (a *App) portfolioValuation(index uint32, now time.Time) PortfolioValuation
 				result.PricedAssets++
 				continue
 			}
-			pair, known := marketdata.IdentityPair(network, asset)
-			if !known {
-				missing(network, asset, "unrecognized pricing identity")
+			value, observedAt, reason := a.assetUSDValue(network, asset, atomic, now)
+			if reason != "" {
+				missing(network, asset, reason)
 				continue
 			}
-			price := new(big.Rat).SetInt64(1)
-			if pair != "USDT" {
-				quote, ok := marketdata.FreshQuote(a.marketPrices, pair, now)
-				if !ok {
-					missing(network, asset, "fresh USDT price unavailable")
-					continue
-				}
-				price, ok = price.SetString(quote.Price)
-				if !ok {
-					missing(network, asset, "fresh USDT price unavailable")
-					continue
-				}
-				if result.ObservedAt == 0 || quote.ObservedAt < result.ObservedAt {
-					result.ObservedAt = quote.ObservedAt
+			total.Add(total, value)
+			if observedAt > 0 && (result.ObservedAt == 0 || observedAt < result.ObservedAt) {
+				result.ObservedAt = observedAt
+			}
+			result.PricedAssets++
+		}
+		positions, pending := a.stakingPortfolioPositions(account)
+		loading = loading || pending
+		for _, position := range positions {
+			native := model.Asset{ID: account.Network + ":native", Symbol: "NEAR", Decimals: 24}
+			poolMissing := func(reason string) {
+				before := len(result.Missing)
+				missing(network, native, reason)
+				if len(result.Missing) > before {
+					result.Missing[len(result.Missing)-1].Pool = position.Pool
 				}
 			}
-			units := new(big.Rat).SetFrac(atomic, new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(asset.Decimals)), nil))
-			total.Add(total, new(big.Rat).Mul(units, price))
+			if assetBudget == 0 {
+				poolMissing("valuation limit reached")
+				continue
+			}
+			assetBudget--
+			if position.Error != "" || position.State == nil {
+				poolMissing("staking position unavailable")
+				continue
+			}
+			staked, err := amount.Atomic(position.State.Staked)
+			if err != nil {
+				poolMissing("staking position unavailable")
+				continue
+			}
+			unstaked, err := amount.Atomic(position.State.Unstaked)
+			if err != nil {
+				poolMissing("staking position unavailable")
+				continue
+			}
+			quantity := new(big.Int).Add(staked, unstaked)
+			if quantity.BitLen() > 128 {
+				poolMissing("staking position unavailable")
+				continue
+			}
+			if quantity.Sign() == 0 {
+				result.PricedAssets++
+				continue
+			}
+			value, observedAt, reason := a.assetUSDValue(network, native, quantity, now)
+			if reason != "" {
+				poolMissing(reason)
+				continue
+			}
+			total.Add(total, value)
 			result.PricedAssets++
+			if observedAt > 0 && (result.ObservedAt == 0 || observedAt < result.ObservedAt) {
+				result.ObservedAt = observedAt
+			}
 		}
 	}
 	if result.PricedAssets > 0 {
-		result.USDT = formatUSDT(total)
+		result.USD = formatUSD(total)
 	}
 	switch {
 	case loading:
@@ -193,7 +237,9 @@ func (a *App) portfolioValuation(index uint32, now time.Time) PortfolioValuation
 		result.Detail += " This is a partial subtotal."
 		for _, group := range []struct{ reason, title string }{
 			{"balance unavailable or not yet loaded", "Balances unavailable or not yet loaded"},
-			{"fresh USDT price unavailable", "Fresh USDT prices unavailable"},
+			{"fresh USD price unavailable", "Fresh USD prices unavailable"},
+			{"USD token price unavailable", "USD token prices unavailable"},
+			{"staking position unavailable", "Staking positions unavailable"},
 			{"unrecognized pricing identity", "Unrecognized pricing identities"},
 			{"duplicate asset metadata", "Duplicate asset metadata"},
 			{"valuation limit reached", "Valuation limit reached"},
@@ -201,7 +247,11 @@ func (a *App) portfolioValuation(index uint32, now time.Time) PortfolioValuation
 			var names []string
 			for _, entry := range result.Missing {
 				if entry.Reason == group.reason {
-					names = append(names, entry.Network+" / "+entry.Symbol)
+					name := entry.Network + " / " + entry.Symbol
+					if entry.Pool != "" {
+						name += " (" + entry.Pool + ")"
+					}
+					names = append(names, name)
 				}
 			}
 			if len(names) > 0 {
@@ -219,9 +269,46 @@ func (a *App) portfolioValuation(index uint32, now time.Time) PortfolioValuation
 	return result
 }
 
+func (a *App) assetUSDValue(network model.Network, asset model.Asset, atomic *big.Int, now time.Time) (*big.Rat, int64, string) {
+	identity := marketdata.TokenIdentity{NetworkID: network.ID, Family: network.Family, ChainID: network.ChainID, Asset: asset}
+	price := new(big.Rat)
+	observedAt := int64(0)
+	if quote, ok := marketdata.FreshTokenUSD(a.marketPrices, identity, now); ok {
+		price.SetString(quote.Price)
+		observedAt = quote.ObservedAt
+	} else {
+		pair, known := marketdata.IdentityPair(network, asset)
+		if !known {
+			if asset.Contract != "" {
+				return nil, 0, "USD token price unavailable"
+			}
+			return nil, 0, "unrecognized pricing identity"
+		}
+		conversion, ok := marketdata.FreshUSDConversion(a.marketPrices, now)
+		if !ok {
+			return nil, 0, "fresh USD price unavailable"
+		}
+		price.SetString(conversion.Price)
+		observedAt = conversion.ObservedAt
+		if pair != "USDT" {
+			quote, ok := marketdata.FreshQuote(a.marketPrices, pair, now)
+			if !ok {
+				return nil, 0, "fresh USD price unavailable"
+			}
+			spot, _ := new(big.Rat).SetString(quote.Price)
+			price.Mul(price, spot)
+			if quote.ObservedAt < observedAt {
+				observedAt = quote.ObservedAt
+			}
+		}
+	}
+	units := new(big.Rat).SetFrac(atomic, new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(asset.Decimals)), nil))
+	return new(big.Rat).Mul(units, price), observedAt, ""
+}
+
 // Round only the final exact rational subtotal to cents for its approximate
 // display. No balance, atomic quantity or transaction amount is rounded.
-func formatUSDT(total *big.Rat) string {
+func formatUSD(total *big.Rat) string {
 	scaled := new(big.Rat).Mul(total, big.NewRat(100, 1))
 	quotient, remainder := new(big.Int), new(big.Int)
 	quotient.QuoRem(scaled.Num(), scaled.Denom(), remainder)

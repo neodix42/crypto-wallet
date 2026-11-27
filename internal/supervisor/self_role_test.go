@@ -49,6 +49,17 @@ func TestMain(m *testing.M) {
 			if channel.Accept(message) != nil {
 				return
 			}
+			if message.Method == "nearStakingPortfolio" {
+				var request struct{ UnexpectedFrame string }
+				_ = json.Unmarshal(message.Body, &request)
+				if request.UnexpectedFrame != "" {
+					message.Method, message.Body = request.UnexpectedFrame, []byte(`null`)
+					if channel.Write(message) != nil {
+						return
+					}
+					continue
+				}
+			}
 			if message.Method == "balanceBatch" {
 				var request struct {
 					AccountIDs []string `json:"accountIds"`

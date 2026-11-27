@@ -295,7 +295,7 @@ func TestNEP141TransferAndSelfRegistrationUseSeparateExactPlans(t *testing.T) {
 		t.Fatal("incorrect storage plan")
 	}
 	text, ok := TokenEffects(register)
-	if !ok || !strings.Contains(text, "storage_deposit") || !strings.Contains(text, f.policies[0].CodeHash) || !strings.Contains(text, "registration_only") {
+	if !ok || !strings.Contains(text, "storage_deposit") || !strings.Contains(text, f.policies[0].CodeHash) || !strings.Contains(text, "Registration only: true") {
 		t.Fatal("approval lacks exact effect", text)
 	}
 	register.Expires -= 120

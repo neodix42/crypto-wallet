@@ -3,7 +3,6 @@
 package nativewallet
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -108,6 +107,7 @@ type App struct {
 	stakingPending                        map[string]model.Plan
 	stakingReading                        string
 	stakingRevision                       uint64
+	stakingPortfolio                      *stakingPortfolioCache
 	chain                                 model.HistoryPage
 	walletHistory                         map[string]walletHistoryState
 	walletHistoryRevision                 uint64
@@ -287,6 +287,7 @@ func (a *App) privatePrompt(raw json.RawMessage) error {
 }
 func (a *App) close() {
 	a.stopBalanceRefresh(false)
+	a.clearStakingPortfolio()
 	a.clearPendingInbox()
 	a.stopPaymentQuote()
 	if a.closed {
@@ -304,6 +305,7 @@ func (a *App) close() {
 func (a *App) lock() {
 	a.errorQueue = nil
 	a.stopBalanceRefresh(false)
+	a.clearStakingPortfolio()
 	a.clearPendingInbox()
 	a.stopPaymentQuote()
 	a.paymentQuote = paymentQuoteState{}
@@ -398,8 +400,12 @@ func (a *App) tick() {
 	if a.nextWalletHistory() {
 		return
 	}
+	a.pauseStakingPortfolioBalances()
 	if len(a.balanceQueue) > 0 {
 		a.nextBalance()
+		return
+	}
+	if a.nextStakingPortfolio() {
 		return
 	}
 	if time.Since(a.lastStatus) >= 5*time.Second {
@@ -469,6 +475,7 @@ func (a *App) workWithFeedback(title string, fn func(uint64) (func(), error), fe
 		return
 	}
 	a.pausePendingPayments()
+	a.stopStakingPortfolio(true)
 	a.stopBalanceRefresh(true)
 	a.stopPaymentQuote()
 	if a.historyCancel != nil {
@@ -614,6 +621,7 @@ func (a *App) applySnapshot(state snapshot, networks []model.Network) {
 		a.clearPendingInbox()
 	}
 	a.stopBalanceRefresh(false)
+	a.clearStakingPortfolio()
 	a.stopPaymentQuote()
 	a.paymentQuote = paymentQuoteState{}
 	a.latestAccountIndex = nil
@@ -802,7 +810,13 @@ func (a *App) mutation(method string, body any) {
 					}
 				}
 			}
+			if method == "importToken" || method == "importNearToken" {
+				a.clearMarketPrices()
+			}
 			a.applySnapshot(state, networks)
+			if method == "importToken" {
+				a.discoverVisibleBaseTokens()
+			}
 			if method == "addNextAccount" || method == "addWalletAccount" || method == "importWallet" {
 				root := uint32(0)
 				if method == "addWalletAccount" {
@@ -933,6 +947,9 @@ func (a *App) nextLegacyBalance() {
 				delete(a.balanceErrors, id)
 				a.balances[id] = values
 			}
+			if account, owned := a.account(id); owned {
+				a.queueStakingPortfolio(account)
+			}
 			a.render()
 		})
 	}()
@@ -1050,6 +1067,9 @@ func (a *App) event(e webui.Event) {
 			a.queueWalletHistory(id, "initial")
 		}
 		a.render()
+		if strings.HasPrefix(e.Value, "wallet/") {
+			a.discoverVisibleBaseTokens()
+		}
 		if e.Value == "exchange" && !a.state.Locked {
 			a.exchangeAction("exchangeSettings", map[string]string{})
 		}
@@ -1480,6 +1500,12 @@ func (a *App) paymentAction(method, id string) {
 	a.workWithFeedback(title, func(g uint64) (func(), error) {
 		var result json.RawMessage
 		err := a.callAt(g, method, map[string]string{"id": id}, &result)
+		if err == nil {
+			var receipt model.Receipt
+			if json.Unmarshal(result, &receipt) == nil && (receipt.State == "FAILED" || receipt.State == "REJECTED") {
+				err = ipc.NewRequestError("TRANSACTION_FAILED")
+			}
+		}
 		value := publicText(result)
 		return func() {
 			a.result = value
@@ -1520,14 +1546,32 @@ func publicText(raw json.RawMessage) string {
 	if len(raw) > 131072 {
 		return "Result exceeds the display limit; inspect this wallet’s transaction history."
 	}
-	var b bytes.Buffer
-	if json.Indent(&b, raw, "", "  ") != nil {
+	var receipt model.Receipt
+	if json.Unmarshal(raw, &receipt) != nil {
 		return "Result unavailable."
 	}
-	if b.Len() > 65536 {
-		return "Result exceeds the display limit; inspect this wallet’s transaction history."
+	switch receipt.State {
+	case "SUBMITTED":
+		return "Status: SUBMITTED. The original operation was submitted; chain confirmation is still pending."
+	case "SUBMITTING":
+		return "Status: SUBMITTING. Submission is in progress; its outcome is not yet verified."
+	case "PENDING", "ACCEPTED":
+		return "Status: " + receipt.State + ". Waiting for confirmation of the original operation."
+	case "CONFIRMED", "FINAL", "FINALIZED":
+		return "Status: " + receipt.State + ". The original operation was verified on-chain."
+	case "INCLUDED":
+		return "Status: INCLUDED. The original operation is on-chain; final confirmation may still be pending."
+	case "UNKNOWN":
+		return "Status: UNKNOWN. The outcome is not yet verified. Check the original operation in transaction history before retrying."
+	case "FAILED", "REJECTED":
+		return "Status: " + receipt.State + ". The original operation failed. Review its details in transaction history."
+	case "CANCELLED":
+		return "Status: CANCELLED. The unsigned operation was cancelled."
+	case "":
+		return "Operation updated. Review transaction history for its current state."
+	default:
+		return "Operation status is unavailable. Refresh transaction history to check the original operation."
 	}
-	return b.String()
 }
 
 func trimDecimal(value string) string {
@@ -1710,6 +1754,9 @@ func (a *App) addressCopyButton(account model.Account, text string) webui.Node {
 	n.Disabled = a.state.Locked || !a.state.RecoveryConfirmed || account.Address == ""
 	return n
 }
+func (a *App) addressQRButton(account model.Account) webui.Node {
+	return a.button("receive/"+account.ID, "Show address QR", a.state.Locked || !a.state.RecoveryConfirmed || account.Address == "")
+}
 func (a *App) entry(key, title string) webui.Node {
 	n := node("entry", "field/"+key, title, a.fields[key])
 	n.Disabled = a.busy
@@ -1806,23 +1853,24 @@ func (a *App) groupPage(index uint32) webui.Page {
 	if !a.state.RecoveryConfirmed {
 		page.Nodes = append(page.Nodes, label("Record and confirm the recovery phrase to enable receiving and spending."), a.button("confirmRecovery", "Record and confirm recovery phrase", false))
 	}
-	valuation := a.portfolioValuation(index, time.Now())
+	now := time.Now()
+	valuation := a.portfolioValuation(index, now)
 	value := node("label", "portfolioValuation", "", "")
 	value.Value, value.Tooltip = valuation.State, valuation.Detail
 	switch valuation.State {
 	case "loading":
 		value.Text = "Balance:"
 	case "ready":
-		value.Text = "Balance: " + valuation.USDT + "$"
+		value.Text = "Balance: " + valuation.USD + "$"
 	case "partial":
-		value.Text = "Balance: " + valuation.USDT + "$ (partial)"
+		value.Text = "Balance: " + valuation.USD + "$ (partial)"
 	case "testnet":
 		value.Text = "Balance: unavailable (testnet)"
 	default:
 		value.Text = "Balance: unavailable"
 	}
 	page.Nodes = append(page.Nodes, value)
-	page.Nodes = append(page.Nodes, row(heading("Network"), heading("Native balance"), heading("Receive address")))
+	page.Nodes = append(page.Nodes, row(heading("Network"), heading("Native balance"), heading("USD balance"), heading("Receive address")))
 	count := 0
 	networks := map[string]bool{}
 	for _, account := range a.state.Accounts {
@@ -1861,7 +1909,20 @@ func (a *App) groupPage(index uint32) webui.Page {
 		}
 		balance := a.overviewBalanceNode(account, native)
 		address := node("address", "", "", account.Address)
-		r := row(a.button("open/"+account.ID, network.Name, false), balance, address, a.addressCopyButton(account, "⧉"))
+		fiat := a.walletValuation(account, now)
+		usd := node("label", "usdBalance/"+account.ID, "Unavailable", fiat.State)
+		usd.Tooltip = fiat.Detail
+		switch fiat.State {
+		case "ready":
+			usd.Text = "$" + fiat.USD
+		case "partial":
+			usd.Text = "$" + fiat.USD + " (partial)"
+		case "loading":
+			usd.Text = "Loading…"
+		case "testnet":
+			usd.Text = "Unavailable (testnet)"
+		}
+		r := row(a.button("open/"+account.ID, network.Name, false), balance, usd, address, row(a.addressCopyButton(account, "⧉"), a.addressQRButton(account)))
 		r.ID = "open/" + account.ID
 		page.Nodes = append(page.Nodes, r)
 	}
@@ -1878,12 +1939,12 @@ func (a *App) walletPage(account model.Account) webui.Page {
 	}
 	value, _ := a.balance(account, asset)
 	page := webui.Page{ID: "wallet/" + account.ID, Title: a.walletTitle(account), ParentID: "group/" + strconv.FormatUint(uint64(account.GroupIndex()), 10)}
-	page.Nodes = []webui.Node{a.button("renameWallet/"+account.ID, "Rename", !a.state.RecoveryConfirmed), a.button("deleteWallet/"+account.ID, "Delete", account.Hidden || !a.state.RecoveryConfirmed), heading(network.Name + " · " + asset.Symbol), row(node("address", "", "Receive address", account.Address), a.addressCopyButton(account, "⧉")), heading(value + " " + asset.Symbol)}
+	page.Nodes = []webui.Node{a.button("renameWallet/"+account.ID, "Rename", !a.state.RecoveryConfirmed), a.button("deleteWallet/"+account.ID, "Delete", account.Hidden || !a.state.RecoveryConfirmed), heading(network.Name + " · " + asset.Symbol), row(node("address", "", "Receive address", account.Address), a.addressCopyButton(account, "⧉"), a.addressQRButton(account)), heading(value + " " + asset.Symbol)}
 	if account.Family == "bitcoin" {
 		page.Nodes = append(page.Nodes, label("Balance includes confirmed spendable outputs. Unconfirmed payments and immature coinbase outputs are excluded."))
 	}
 	if account.Family != "near" || a.fields["walletSection/"+account.ID] != "Staking" {
-		actions := row(a.button("sendForm/"+account.ID, "Send", false), a.button("receive/"+account.ID, "Receive", false), a.button("saveQR/"+account.ID, "Save receive QR", !a.state.RecoveryConfirmed), a.button("refresh", "Refresh", false), a.button("hideAccount/"+account.ID, map[bool]string{true: "Show wallet", false: "Hide wallet"}[account.Hidden], false))
+		actions := row(a.button("sendForm/"+account.ID, "Send", false), a.button("refresh", "Refresh", false), a.button("hideAccount/"+account.ID, map[bool]string{true: "Show wallet", false: "Hide wallet"}[account.Hidden], false))
 		actions.ID = "walletActions/" + account.ID
 		page.Nodes = append(page.Nodes, actions)
 	}

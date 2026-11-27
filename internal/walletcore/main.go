@@ -491,6 +491,8 @@ func (c *core) handleAt(m ipc.Message, epoch uint64) (out any, err error) {
 		return c.importTokenAt(m, epoch)
 	case "nearStakingState", "prepareNearStaking":
 		return c.nearStakingAt(m, epoch)
+	case "nearStakingPortfolio":
+		return c.nearStakingPortfolioAt(m, epoch)
 	case "nearTokenStorage", "prepareNearTokenRegistration":
 		return c.nearTokenStorageAt(m, epoch)
 	case "exchangeSettings", "exchangeStatus", "exchangeConnect", "exchangeSelect", "exchangeDisconnect", "exchangeQuote", "exchangeDepositPreview", "exchangeDeposit", "exchangeSwap", "exchangeWithdraw", "exchangeReconcile", "exchangeCancel", "exchangeWizardSave", "exchangeWizardLoad", "exchangeWizardCancel", "exchangeFundingBalances", "exchangeFundingTransfer", "exchangeFundingMove", "exchangeUnifiedMove", "exchangeSwapOptions", "exchangeWithdrawOptions", "exchangeDepositCheck", "exchangeWithdrawals", "exchangeWithdrawalAddressStatus":

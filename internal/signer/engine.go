@@ -29,6 +29,7 @@ import (
 	"localwallet/internal/model"
 	"localwallet/internal/qr"
 	"localwallet/internal/strictjson"
+	"localwallet/internal/uiprompt"
 	"localwallet/internal/vault"
 )
 
@@ -685,6 +686,7 @@ func (e *Engine) Receive(id string) ([]byte, error) {
 	}
 	title := "Verify receive address — Go signer"
 	summary := fmt.Sprintf("Network: %s\nAccount: %s\nAddress: %s\nProfile: %s\nChoose this exact network at the sender. A plain QR does not encode the network.\nActivation/account prerequisites must be checked before funding.", a.Network, a.ID, a.Address, a.Profile) + guidance
+	data, generation := e.data, e.data.Generation
 	var accepted bool
 	if ui, ok := e.UI.(interface {
 		ReceiveAddress(string, string, string, []byte) bool
@@ -693,8 +695,11 @@ func (e *Engine) Receive(id string) ([]byte, error) {
 	} else {
 		accepted = e.UI.Receive(title, summary, png)
 	}
-	if !accepted {
+	if e.data != data || !e.canAuthorize() || e.data.Generation != generation {
 		return nil, ErrDenied
+	}
+	if !accepted {
+		return nil, uiprompt.ErrCancelled
 	}
 	return png, nil
 }
@@ -1158,7 +1163,7 @@ func nativeEffects(p model.Plan) string {
 		return "Invalid staking effects — approval must be rejected"
 	}
 	if p.Account.Family != "decred" {
-		return string(p.Payload)
+		return readablePlanEffects(p.Payload)
 	}
 	var x decred.Payload
 	if strictjson.Decode(p.Payload, &x) != nil {

@@ -436,7 +436,7 @@ describe('indicative USDT account subtotal', () => {
     const valuation = node('label', 'portfolioValuation', 'USDT', 'loading');
     valuation.Tooltip = 'Public prices; excludes staking';
     const html = renderToStaticMarkup(<PublicContent page={{ ID: 'group/0', Title: 'Main account', Nodes: [valuation, row] }} emit={() => {}}/>);
-    expect(html).toContain('Fetching USDT value');
+    expect(html).toContain('Fetching USD value');
     expect(html).toContain('1 ETH');
     expect(html.match(/Public prices; excludes staking/g)?.length).toBe(1);
     expect(html).toContain('role="status"');

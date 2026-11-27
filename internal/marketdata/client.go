@@ -28,16 +28,19 @@ var ErrUnavailable = errors.New("public market prices unavailable")
 var pairs = []string{"ETHUSDT", "BTCUSDT", "NEARUSDT", "APTUSDT", "GRAMUSDT", "HYPEUSDT", "ZENUSDT", "USDCUSDT", "ARBUSDT"}
 
 type Quote struct {
-	Pair       string `json:"pair"`
-	Price      string `json:"price"`
-	ObservedAt int64  `json:"observedAt"` // provider milliseconds, never a trade guarantee
-	Source     string `json:"source"`
+	Pair          string `json:"pair"`
+	Price         string `json:"price"`
+	ObservedAt    int64  `json:"observedAt"` // provider milliseconds, never a trade guarantee
+	Source        string `json:"source"`
+	TokenDecimals *uint8 `json:"tokenDecimals,omitempty"`
 }
 
 type Snapshot struct {
 	Quotes    map[string]Quote `json:"quotes"`
 	FetchedAt int64            `json:"fetchedAt"`
 	Missing   []string         `json:"missing"`
+	USDTUSD   *Quote           `json:"usdtUsd,omitempty"`
+	TokenUSD  map[string]Quote `json:"tokenUsd,omitempty"`
 }
 
 // Client coalesces simultaneous reads and caches successful or failed attempts.
@@ -45,12 +48,15 @@ type Snapshot struct {
 // A fallback changes the public market-data source, never the chosen trading
 // account or the provider used for a signed transaction.
 type Client struct {
-	mu        sync.Mutex
-	http      *http.Client
-	now       func() time.Time
-	cached    Snapshot
-	attempted time.Time
-	inFlight  chan struct{}
+	mu          sync.Mutex
+	http        *http.Client
+	now         func() time.Time
+	cached      Snapshot
+	attempted   time.Time
+	inFlight    chan struct{}
+	usdMu       sync.Mutex
+	usdCache    usdPriceCache
+	usdInFlight chan struct{}
 }
 
 func NewClient() *Client {

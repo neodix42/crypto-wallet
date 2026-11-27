@@ -33,6 +33,10 @@ if not CURRENT_UI:
     wait_for_startup = scope['wait_for_startup']
 
 
+def wallet_header_fixture(y=500,x=160):
+    cells=(('Network',0,80),('Native',100,50),('balance',155,55),('USD',220,35),('balance',260,55),('Receive',340,75),('address',425,80))
+    return [['5','1','1','1','1','1',str(x+offset),str(y),str(width),'18','99',text] for text,offset,width in cells]
+
 class StartupDiagnostics(unittest.TestCase):
     def test_exited_process_retains_bounded_preinput_diagnostic_and_exit(self):
         with tempfile.TemporaryFile(mode='w+') as log:
@@ -650,7 +654,7 @@ class WailsPrivateStartup(unittest.TestCase):
 class WailsMainRowCopy(unittest.TestCase):
     def setUp(self):
         tree=ast.parse((ROOT/'scripts/wails-wallet-test.py').read_text())
-        names=('main_row_copy_target','request_main_row_copy','main_row_copy','reveal_main_row_copy','receive_dialog_state','reset_public_clipboard','public_copy_feedback','public_words_position','palette','public_icon_rectangles','account_overview_visible','address_phrase_bounds')
+        names=('address_action_pair','main_row_copy_target','request_main_row_copy','main_row_copy','reveal_main_row_copy','receive_dialog_state','reset_public_clipboard','public_copy_feedback','public_words_position','palette','public_icon_rectangles','account_overview_headers','account_overview_visible','address_phrase_bounds')
         functions=[node for node in tree.body if isinstance(node,ast.FunctionDef) and node.name in names]
         self.folder=tempfile.TemporaryDirectory(prefix='wallet-main-row-')
         self.addCleanup(self.folder.cleanup)
@@ -687,14 +691,15 @@ class WailsMainRowCopy(unittest.TestCase):
         return ['5','1',str(line),'1','1','1',str(x),str(y),'95','14','99',word]
 
     def overview(self):
-        return [self.row('Network',160,500),self.row('Native',320,500),self.row('balance',420,500),self.row('Receive',550,500),self.row('address',655,500),self.row('Ethereum',178,552,2)]
+        return [*wallet_header_fixture(500,160),self.row('Ethereum',178,552,2)]
 
     def button_picture(self,button_x=1400,button_y=542,state='enabled',size=34):
         picture=Image.new('RGB',(1600,1100),'white')
         colors=self.scope['palette']()
         fill=colors['button'] if state=='enabled' else colors['disabled']
         border=colors['border'] if state=='enabled' else tuple(round(.45*a+.55*b) for a,b in zip(colors['border'],colors['surface']))
-        ImageDraw.Draw(picture).rounded_rectangle((button_x,button_y,button_x+size-1,button_y+size-1),radius=7,fill=fill,outline=border)
+        for left in (button_x,button_x+size+8):
+            ImageDraw.Draw(picture).rounded_rectangle((left,button_y,left+size-1,button_y+size-1),radius=7,fill=fill,outline=border)
         return picture
 
     def test_measures_complete_copy_button_at_hosted_origin_instead_of_window_edge(self):
@@ -703,6 +708,27 @@ class WailsMainRowCopy(unittest.TestCase):
         self.assertEqual(point,(1416,558))
         self.assertNotEqual(point,(1465,559))
         self.assertEqual(self.report['mainRowCopy']['controlState'],'enabled')
+
+    def test_copy_selects_the_left_icon_and_qr_selects_the_right_icon_from_the_same_pair(self):
+        picture=self.button_picture()
+        self.assertEqual(self.scope['main_row_copy_target'](self.overview(),picture,self.geometry),(1416,558))
+        self.assertEqual(self.scope['main_row_copy_target'](self.overview(),picture,self.geometry,action='qr'),(1458,558))
+        self.assertEqual(self.report['mainRowCopy']['copyButtonCenter'],[1416,558])
+        self.assertEqual(self.report['mainRowCopy']['qrButtonCenter'],[1458,558])
+
+    def test_busy_disabled_qr_keeps_the_separate_public_copy_icon_available(self):
+        picture=self.button_picture();colors=self.scope['palette']()
+        border=tuple(round(.45*a+.55*b) for a,b in zip(colors['border'],colors['surface']))
+        ImageDraw.Draw(picture).rounded_rectangle((1442,542,1475,575),radius=7,fill=colors['disabled'],outline=border)
+        self.assertEqual(self.scope['main_row_copy_target'](self.overview(),picture,self.geometry),(1416,558))
+        self.assertIsNone(self.scope['main_row_copy_target'](self.overview(),picture,self.geometry,action='qr'))
+        self.assertEqual(self.report['mainRowCopy']['controlState'],'disabled')
+
+    def test_a_lone_complete_icon_never_authorizes_copy_when_the_pair_is_not_visible(self):
+        picture=self.button_picture()
+        ImageDraw.Draw(picture).rectangle((1440,530,1485,585),fill='white')
+        self.assertIsNone(self.scope['main_row_copy_target'](self.overview(),picture,self.geometry))
+        self.desktop.click.assert_not_called()
 
     def test_new_42_pixel_copy_icon_is_measured_and_disabled_state_is_preserved(self):
         picture=self.button_picture(button_y=538,size=42)
@@ -713,7 +739,7 @@ class WailsMainRowCopy(unittest.TestCase):
 
     def test_new_window_offset_and_width_remeasure_actual_row_and_button(self):
         self.geometry=(20,60,1540,950)
-        rows=[self.row('Network',100,450),self.row('Native',260,450),self.row('balance',360,450),self.row('Receive',490,450),self.row('address',595,450),self.row('Ethereum',118,512,2)]
+        rows=[*wallet_header_fixture(450,100),self.row('Ethereum',118,512,2)]
         picture=self.button_picture(1470,502)
         self.assertEqual(self.scope['main_row_copy_target'](rows,picture,self.geometry),(1486,518))
 
@@ -723,7 +749,7 @@ class WailsMainRowCopy(unittest.TestCase):
 
     def test_right_clipping_requires_reveal_and_never_exposes_a_partial_click_target(self):
         picture=self.button_picture(1462)
-        ImageDraw.Draw(picture).rectangle((1487,500,1519,600),fill='white')
+        ImageDraw.Draw(picture).rectangle((1507,500,1550,600),fill='white')
         self.assertIsNone(self.scope['main_row_copy_target'](self.overview(),picture,self.geometry))
         self.assertEqual(self.report['mainRowCopy']['controlState'],'clipped')
 
@@ -900,7 +926,7 @@ class WailsMainRowCopy(unittest.TestCase):
 class WailsPublicKeyboardCopy(unittest.TestCase):
     def setUp(self):
         tree=ast.parse((ROOT/'scripts/wails-wallet-test.py').read_text())
-        names=('address_phrase_bounds','address_selection_target','address_selection_single_line','native_copy_shortcut','public_words_position','wallet_page_visible','account_overview_visible')
+        names=('address_phrase_bounds','receive_address_label','address_selection_target','address_selection_single_line','native_copy_shortcut','public_words_position','wallet_page_visible','account_overview_headers','account_overview_visible')
         functions=[node for node in tree.body if isinstance(node,ast.FunctionDef) and node.name in names]
         self.desktop=SimpleNamespace(d=object())
         self.clock=SimpleNamespace(sleep=mock.Mock())
@@ -921,20 +947,19 @@ class WailsPublicKeyboardCopy(unittest.TestCase):
     def fixture(self,context):
         if context=='overview':
             labels=[self.word('Account',180,300,line=1),self.word('group',270,300,line=1),
-                    self.word('Network',160,500,90),self.word('Native',320,500,70),self.word('balance',400,500,75),
-                    self.word('Receive',500,500,75),self.word('address',585,500,80),self.word('Ethereum',178,552,line=2)]
+                    *wallet_header_fixture(500,160),self.word('Ethereum',178,552,line=2)]
             top=552
         elif context=='wallet':
             labels=[self.word('Receive',180,490,line=2),self.word('address',275,490,line=2)]
             top=490
         else:
             labels=[self.word('Receive',180,520,line=1),self.word('address',275,520,line=1)]
-            top=520
+            top=550
         return labels+[self.word(self.address,500,top,700,line=3)],(850,top+9)
 
     def target(self,context,rows,geometry,diagnostic=None):
         diagnostic={} if diagnostic is None else diagnostic
-        if context in ('overview','wallet','receive'):
+        if context in ('overview','wallet'):
             cy=561 if context=='overview' else 499 if context=='wallet' else 529
             diagnostic['copyIcon']=[1300,cy-17,1334,cy+17]
         return self.scope['address_selection_target'](context,rows,geometry,diagnostic)
@@ -951,7 +976,7 @@ class WailsPublicKeyboardCopy(unittest.TestCase):
                 self.assertEqual(self.target(context,rows,self.geometry),point)
                 self.assertEqual(rows[-1][11],self.address)
 
-    def test_receive_dialog_title_cannot_masquerade_as_its_copy_bound_body_label(self):
+    def test_receive_dialog_title_cannot_masquerade_as_its_standalone_body_label(self):
         rows,point=self.fixture('receive')
         rows=[self.word('Verify',150,280,70),self.word('receive',230,280,75),self.word('address',315,280,80)]+rows
         self.assertEqual(self.target('receive',rows,self.geometry),point)
@@ -1049,7 +1074,7 @@ class WailsPublicKeyboardCopy(unittest.TestCase):
         rows,_=self.fixture('overview')
         for extra in ([self.word('Receive',900,500,75),self.word('address',985,500,80)],
                       [self.word('Ethereum',178,616)],
-                      [self.word('Network',160,450,90),self.word('Native',320,450,70),self.word('balance',400,450,75),self.word('Receive',500,450,75),self.word('address',585,450,80)]):
+                      [*wallet_header_fixture(450,160)]):
             with self.subTest(extra=extra[0][11]),self.assertRaisesRegex(RuntimeError,'not uniquely visible|left the account overview'):
                 self.target('overview',rows+extra,self.geometry)
 
@@ -1152,7 +1177,7 @@ class WailsPublicKeyboardCopy(unittest.TestCase):
     def test_chunk_fallback_cannot_cross_address_column_or_copy_button(self):
         for context in ('overview','wallet','receive'):
             rows,_=self.fixture(context);top=int(rows[-1][7]);rows.pop()
-            for left,width in ((480,60),(1450,150)) if context=='overview' else ((70,80),(1250,120)):
+            for left,width in ((480,60),(1450,150)) if context=='overview' else ((70,80),(1450,120)) if context=='receive' else ((70,80),(1250,120)):
                 candidate=rows+[self.word('0x',500,top,20),self.word('a'*12,left,top,width)]
                 with self.subTest(context=context,left=left),self.assertRaisesRegex(RuntimeError,'clipped|not uniquely visible'):
                     self.target(context,candidate,self.geometry)
@@ -1347,7 +1372,7 @@ class WailsNearTokenPresentation(unittest.TestCase):
 class WailsNearNavigation(unittest.TestCase):
     def setUp(self):
         tree=ast.parse((ROOT/'scripts/wails-wallet-test.py').read_text())
-        names=('near_navigation_state','near_section_targets','wait_near_navigation','public_words_position','account_overview_visible','address_phrase_bounds')
+        names=('near_navigation_state','near_section_targets','wait_near_navigation','public_words_position','account_overview_headers','account_overview_visible','address_phrase_bounds')
         functions=[node for node in tree.body if isinstance(node,ast.FunctionDef) and node.name in names]
         self.clock=SimpleNamespace(now=0)
         self.clock.monotonic=lambda:self.clock.now
@@ -1371,7 +1396,7 @@ class WailsNearNavigation(unittest.TestCase):
                 for i,word in enumerate(words.split())]
 
     def overview(self):
-        return self.row('Network Native balance Receive address',590,3)+self.row('NEAR',650,2)
+        return self.row('Network Native balance USD balance Receive address',590,3)+self.row('NEAR',650,2)
 
     def wallet(self,network='NEAR'):
         return (self.row(network+' mainnet · '+network,280,1)+self.row('Receive address',400,2)
@@ -2787,10 +2812,92 @@ class WailsExactPhraseObservation(unittest.TestCase):
         self.assertEqual(order[4:],['accept','challenge','accept'])
 
 
+class WailsReceiveQR(unittest.TestCase):
+    def setUp(self):
+        tree=ast.parse((ROOT/'scripts/wails-wallet-test.py').read_text())
+        names=('receive_address_label','receive_dialog_observation','receive_qr_campaign','address_phrase_bounds','public_icon_rectangles','palette')
+        self.scope={'appearance':{'theme':'light'},'re':re}
+        exec(compile(ast.Module(body=[node for node in tree.body if isinstance(node,ast.FunctionDef) and node.name in names],type_ignores=[]),'receive-qr-controls','exec'),self.scope)
+        self.bounds=(80,100,900,650)
+    def row(self,text,x,y,width=70):
+        return ['5','1','1','1','1','1',str(x),str(y),str(width),'18','99',text]
+    def fixture(self):
+        rows=[self.row('Verify',150,150),self.row('receive',230,150),self.row('address',310,150),
+              self.row('Receive',150,400,75),self.row('address',235,400,80),
+              self.row('0x'+'1'*40,150,440,600),self.row('Network:',150,530,90),self.row('Ethereum',250,530,100),
+              self.row('Close',850,700,50)]
+        colors=self.scope['palette']();picture=Image.new('RGB',(1600,1100),colors['surface'])
+        ImageDraw.Draw(picture).rounded_rectangle((825,688,925,735),radius=7,fill=colors['primary'],outline=colors['primary'])
+        return rows,picture
+    def test_qr_dialog_has_a_standalone_body_address_and_one_close_without_internal_copy(self):
+        for theme in ('light','dark'):
+            self.scope['appearance']['theme']=theme;rows,picture=self.fixture()
+            observation=self.scope['receive_dialog_observation'](rows,picture,self.bounds)
+            self.assertEqual(observation['closeLabel'],[850,700,900,718])
+            self.assertEqual(observation['bodyAddressLabel'],[150,400,315,418])
+            self.assertTrue(observation['internalCopyAbsent']);self.assertTrue(observation['cancelAndDoneAbsent'])
+            self.assertNotIn('0x',json.dumps(observation))
+    def test_removed_copy_icon_extra_footer_actions_and_duplicate_close_are_rejected(self):
+        rows,picture=self.fixture()
+        for word in ('Copy','Cancel','Done','Close'):
+            with self.subTest(word=word),self.assertRaisesRegex(RuntimeError,'removed|one complete Close'):
+                self.scope['receive_dialog_observation'](rows+[self.row(word,680,700,70)],picture,self.bounds)
+        colors=self.scope['palette']()
+        ImageDraw.Draw(picture).rounded_rectangle((830,430,871,471),radius=7,fill=colors['button'],outline=colors['border'])
+        with self.assertRaisesRegex(RuntimeError,'internal icon'):
+            self.scope['receive_dialog_observation'](rows,picture,self.bounds)
+    def test_title_only_wrapped_or_duplicate_body_labels_do_not_authorize_receive_selection(self):
+        rows,_=self.fixture()
+        for changed in (rows[:3]+rows[5:],rows+[self.row('Receive',150,600,75),self.row('address',235,600,80)]):
+            with self.subTest(rows=len(changed)),self.assertRaisesRegex(RuntimeError,'body label'):
+                self.scope['receive_address_label'](changed,self.bounds)
+    def campaign_scope(self,overview=False,visible='Receive address Send'):
+        sentinel='public-fresh-receive-sentinel'
+        desktop=SimpleNamespace(wait=mock.Mock(return_value=(17,'owned')),prompt_geometry=lambda _:self.bounds,
+                                image=lambda:Image.new('RGB',(1600,1100)),secret_window=mock.Mock(return_value=False),
+                                geometry=lambda _:self.bounds,focus=mock.Mock(),click=mock.Mock(),park_pointer=mock.Mock(),
+                                accept=mock.Mock(),key=mock.Mock())
+        report={}
+        self.scope.update(desktop=desktop,report=report,stage=mock.Mock(),passed=mock.Mock(),
+                          reset_public_clipboard=mock.Mock(return_value=sentinel),clipboard=mock.Mock(return_value=sentinel),
+                          click=mock.Mock(),private_primary=mock.Mock(),private_rows=mock.Mock(return_value=[]),
+                          receive_dialog_observation=mock.Mock(side_effect=lambda *args:{}),selected_address_copy=mock.Mock(),
+                          public_rows=mock.Mock(return_value=([],object(),self.bounds)),main_row_copy_target=mock.Mock(return_value=(900,500)),
+                          account_overview_visible=mock.Mock(return_value=overview),wallet_page_visible=mock.Mock(return_value=not overview),
+                          wait=mock.Mock(side_effect=lambda predicate,seconds:predicate()),text=mock.Mock(return_value=visible))
+        return desktop,report
+    def test_close_and_escape_use_the_owned_qr_view_without_any_internal_copy_request(self):
+        desktop,report=self.campaign_scope()
+        self.scope['clipboard'].side_effect=['public-fresh-receive-sentinel','0x'+'1'*40]*2
+        self.scope['receive_qr_campaign']('0x'+'1'*40,select_address=True)
+        self.assertEqual(self.scope['click'].call_args_list,[mock.call('Receive QR')]*2)
+        desktop.accept.assert_called_once_with('Verify receive address');desktop.key.assert_called_once_with('Escape')
+        self.assertEqual(self.scope['selected_address_copy'].call_args_list,[mock.call('receive','0x'+'1'*40)]*2)
+        self.assertEqual([item['dismissal'] for item in report['receiveQR']],['Close','Escape'])
+        self.assertTrue(all(item['normalDismissal'] for item in report['receiveQR']))
+    def test_overview_campaign_requests_the_measured_qr_icon_and_retains_its_overview(self):
+        desktop,report=self.campaign_scope(overview=True)
+        self.scope['receive_qr_campaign']('0x'+'1'*40,overview=True)
+        self.assertEqual(self.scope['main_row_copy_target'].call_args_list,[mock.call([],mock.ANY,self.bounds,action='qr')]*2)
+        self.scope['click'].assert_not_called();self.assertEqual(desktop.click.call_count,2)
+        self.assertTrue(all(item['view']=='overview' for item in report['receiveQR']))
+    def test_operation_errors_and_unexpected_clipboard_changes_cannot_be_reported_as_normal_dismissal(self):
+        _,report=self.campaign_scope(visible='REQUEST_DENIED Operation failed')
+        with self.assertRaisesRegex(RuntimeError,'operation error'):self.scope['receive_qr_campaign']()
+        self.assertNotIn('receiveQR',report)
+        _,report=self.campaign_scope();self.scope['clipboard'].return_value='unexpected-public-value'
+        with self.assertRaisesRegex(RuntimeError,'clipboard'):self.scope['receive_qr_campaign']()
+        self.assertNotIn('receiveQR',report)
+        _,report=self.campaign_scope()
+        self.scope['clipboard'].side_effect=['public-fresh-receive-sentinel','unexpected-after-close']
+        with self.assertRaisesRegex(RuntimeError,'Dismissing.*clipboard'):
+            self.scope['receive_qr_campaign']('0x'+'1'*40,select_address=True)
+        self.assertNotIn('receiveQR',report)
+
 class WailsIconControls(unittest.TestCase):
     def setUp(self):
         tree=ast.parse((ROOT/'scripts/wails-wallet-test.py').read_text())
-        names=('palette','public_icon_rectangles','address_icon_target','address_phrase_bounds','utility_icon_targets','wallet_page_visible','account_overview_visible','public_words_position','history_icon_targets','settings_subtab_rows','click_settings_subtab','dismiss_receive_copy_hover','wait')
+        names=('address_action_pair','palette','public_icon_rectangles','address_icon_target','address_phrase_bounds','utility_icon_targets','wallet_page_visible','account_overview_headers','account_overview_visible','public_words_position','history_icon_targets','settings_subtab_rows','click_settings_subtab','dismiss_receive_copy_hover','wait')
         self.scope={'appearance':{'theme':'light'},'re':re}
         exec(compile(ast.Module(body=[node for node in tree.body if isinstance(node,ast.FunctionDef) and node.name in names],type_ignores=[]),'observed-public-icons','exec'),self.scope)
         self.geometry=(80,32,1440,1036)
@@ -2818,17 +2925,19 @@ class WailsIconControls(unittest.TestCase):
             self.scope['public_icon_rectangles'](picture,(-1,250,1200,400))
     def test_address_icon_is_bound_to_its_unique_public_label_and_complete_button(self):
         rows=[self.word('Receive',150,280,75),self.word('address',235,280,75)]
-        picture=self.picture([(1010,268,1051,309)])
+        picture=self.picture([(1010,268,1051,309),(1060,268,1101,309)])
         self.assertEqual(self.scope['address_icon_target'](rows,picture,self.geometry),((1030,288),(1010,268,1051,309)))
+        self.assertEqual(self.scope['address_icon_target'](rows,picture,self.geometry,'qr'),((1080,288),(1060,268,1101,309)))
         with self.assertRaisesRegex(RuntimeError,'not uniquely identified'):
             self.scope['address_icon_target'](rows+rows,picture,self.geometry)
-        ImageDraw.Draw(picture).rounded_rectangle((1100,268,1141,309),radius=7,fill=self.scope['palette']()['button'],outline=self.scope['palette']()['border'])
+        ImageDraw.Draw(picture).rounded_rectangle((1140,268,1181,309),radius=7,fill=self.scope['palette']()['button'],outline=self.scope['palette']()['border'])
         with self.assertRaisesRegex(RuntimeError,'not uniquely identified'):
             self.scope['address_icon_target'](rows,picture,self.geometry)
-    def test_verified_receive_dialog_can_label_its_code_and_copy_row_from_above(self):
+    def test_removed_internal_receive_copy_row_cannot_authorize_an_icon_click(self):
         rows=[self.word('Receive',150,240,75),self.word('address',235,240,75)]
         picture=self.picture([(1010,268,1051,309)])
-        self.assertEqual(self.scope['address_icon_target'](rows,picture,self.geometry)[0],(1030,288))
+        with self.assertRaisesRegex(RuntimeError,'not uniquely identified'):
+            self.scope['address_icon_target'](rows,picture,self.geometry)
     def test_copy_icon_with_top_border_clipped_by_wallet_tabs_cannot_supply_input(self):
         rows=[self.word('Receive',150,162,75),self.word('address',235,162,75)]
         picture=self.picture([(1010,155,1051,196)])
@@ -2836,11 +2945,11 @@ class WailsIconControls(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError,'not uniquely identified'):
             self.scope['address_icon_target'](rows,picture,self.geometry)
 
-    def test_receive_title_words_are_disambiguated_by_the_actual_body_icon(self):
+    def test_title_words_cannot_authorize_a_header_icon_pair_on_another_baseline(self):
         rows=[self.word('Verify',150,180,70),self.word('receive',230,180,75),self.word('address',315,180,80),
               self.word('Receive',150,500,75),self.word('address',235,500,75)]
-        picture=self.picture([(1010,538,1051,579)])
-        self.assertEqual(self.scope['address_icon_target'](rows,picture,self.geometry),((1030,558),(1010,538,1051,579)))
+        picture=self.picture([(1010,488,1051,529),(1060,488,1101,529)])
+        self.assertEqual(self.scope['address_icon_target'](rows,picture,self.geometry),((1030,508),(1010,488,1051,529)))
 
     def test_header_utilities_require_four_actual_buttons_in_a_row(self):
         rows=[self.word('CryptoWallet',150,55,140)]
@@ -2940,7 +3049,7 @@ class WailsIconControls(unittest.TestCase):
     def test_wallet_marker_uses_owned_address_label_and_excludes_overview(self):
         rows=[self.word('Receive',150,280,75),self.word('address',235,280,75)]
         self.assertTrue(self.scope['wallet_page_visible'](rows))
-        headers=[self.word('Network',150,200,90),self.word('Native',320,200,80),self.word('balance',410,200,80),self.word('Receive',600,200,75),self.word('address',685,200,75)]
+        headers=[*wallet_header_fixture(200,150)]
         self.assertFalse(self.scope['wallet_page_visible'](headers+rows))
         self.assertTrue(self.scope['account_overview_visible'](headers))
         self.assertFalse(self.scope['account_overview_visible'](headers+headers))
@@ -3055,7 +3164,7 @@ class WailsExchangeStepNavigation(unittest.TestCase):
 class WailsAccountLayout(unittest.TestCase):
     def setUp(self):
         tree=ast.parse((ROOT/'scripts/wails-wallet-test.py').read_text())
-        names=('account_overview_visible','address_phrase_bounds','action_row_targets','account_header_observation','table_refresh_target','wallet_child_tab_observation','public_tab_bands','utility_icon_targets','palette','public_icon_rectangles','public_label_boxes','account_add_target','public_tab_point','public_tab_crop_bounds','public_tab_ocr_rows','public_tab_static_rows','verify_public_tab_frame','click_public_tab','click','overview_layout','wait','tab_menu_targets','recipient_input_geometry','native_tab_menu_shortcut','observe_invalid_recipient_geometry')
+        names=('account_overview_headers','account_overview_visible','address_phrase_bounds','action_row_targets','account_header_observation','table_refresh_target','wallet_child_tab_observation','public_tab_bands','utility_icon_targets','palette','public_icon_rectangles','public_label_boxes','account_add_target','public_tab_point','public_tab_crop_bounds','public_tab_ocr_rows','public_tab_static_rows','verify_public_tab_frame','click_public_tab','click','overview_layout','wait','tab_menu_targets','recipient_input_geometry','native_tab_menu_shortcut','observe_invalid_recipient_geometry')
         self.scope={'appearance':{'theme':'light','fontSize':18},'re':re,'io':io,'Image':Image,'ImageOps':ImageOps,
                     'subprocess':SimpleNamespace(check_output=mock.Mock(return_value=b'header\n'),DEVNULL=subprocess.DEVNULL)}
         exec(compile(ast.Module(body=[n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name in names],type_ignores=[]),'account-layout-observations','exec'),self.scope)
@@ -3063,7 +3172,7 @@ class WailsAccountLayout(unittest.TestCase):
     def row(self,text,x,y,width=70):
         return ['5','1','1','1','1','1',str(x),str(y),str(width),'18','99',text]
     def headers(self):
-        return [self.row('Network',150,300,90),self.row('Native',320,300,70),self.row('balance',400,300,75),self.row('Receive',550,300,75),self.row('address',635,300,80)]
+        return [*wallet_header_fixture(300,150)]
     def picture(self,rects):
         colors=self.scope['palette']();picture=Image.new('RGB',(1600,1100),colors['surface'])
         for rect in rects:ImageDraw.Draw(picture).rounded_rectangle(rect,radius=7,fill=colors['button'],outline=colors['border'])
@@ -3133,29 +3242,22 @@ class WailsAccountLayout(unittest.TestCase):
                 self.scope['account_header_observation'](changed,self.picture(rects),self.bounds)
     def test_action_phrases_require_one_send_baseline_and_reject_wrapping_or_duplicate_controls(self):
         rows=[self.row('Receive',150,220,75),self.row('address',235,220,80)]
-        words=(('Send',150,360),('Receive',250,360),('Track',390,360),('new',470,360),('token',515,360),('Hide',650,360),('wallet',700,360))
+        words=(('Send',150,360),('Track',390,360),('new',470,360),('token',515,360),('Hide',650,360),('wallet',700,360))
         rows += [self.row(word,x,y,40 if word in ('new','Hide') else 70) for word,x,y in words]
-        labels=('Send','Receive','Track new token','Hide wallet')
+        labels=('Send','Track new token','Hide wallet')
         targets=self.scope['action_row_targets'](rows,labels)
         self.assertEqual(set(targets),set(labels));self.assertEqual(len({p[1] for p in targets.values()}),1)
         wrapped=[list(row) for row in rows];wrapped[-1][7]='410'
         for bad in (wrapped,rows+[self.row('Send',900,360,70)]):
             with self.subTest(rows=bad),self.assertRaisesRegex(RuntimeError,'one row'):
                 self.scope['action_row_targets'](bad,labels)
-    def test_receive_action_excludes_address_label_and_the_bounded_save_receive_qr_phrase(self):
-        words=(('Receive',150,220,75),('address',235,220,80),('Send',150,360,70),('Receive',250,360,70),
-               ('Hide',650,360,40),('wallet',700,360,70),('Save',880,360,40),('receive',930,360,70),('QR',1010,360,30))
-        rows=[self.row(*word) for word in words]
-        targets=self.scope['action_row_targets'](rows,('Send','Receive','Hide wallet'))
-        self.assertEqual(targets['Receive'],(285,369))
-        missing=[row for row in rows if row[11]!='Receive' or int(row[7])!=360]
-        with self.assertRaisesRegex(RuntimeError,'one row'):
-            self.scope['action_row_targets'](missing,('Send','Receive','Hide wallet'))
-        # A lookalike or detached phrase cannot hide a second candidate.
-        for attribute,value in ((11,'QO'),(7,'410')):
-            changed=[list(row) for row in rows];changed[-1][attribute]=value
-            with self.subTest(attribute=attribute),self.assertRaisesRegex(RuntimeError,'one row'):
-                self.scope['action_row_targets'](changed,('Send','Receive','Hide wallet'))
+    def test_action_row_rejects_removed_receive_and_save_qr_controls(self):
+        rows=[self.row('Send',150,360,70),self.row('Hide',650,360,40),self.row('wallet',700,360,70)]
+        self.assertEqual(set(self.scope['action_row_targets'](rows,('Send','Hide wallet'))),{'Send','Hide wallet'})
+        for extra in ([self.row('Receive',250,360,70)],
+                      [self.row('Save',880,360,40),self.row('receive',930,360,70),self.row('QR',1010,360,30)]):
+            with self.subTest(extra=extra[0][11]),self.assertRaisesRegex(RuntimeError,'removed'):
+                self.scope['action_row_targets'](rows+extra,('Send','Hide wallet'))
     def test_table_refresh_needs_its_complete_icon_on_the_receive_header_baseline(self):
         point,rect=self.scope['table_refresh_target'](self.headers(),self.picture([(1380,288,1421,329)]),self.bounds)
         self.assertEqual(point,(1400,308));self.assertEqual(rect,(1380,288,1421,329))

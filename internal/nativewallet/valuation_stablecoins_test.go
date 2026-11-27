@@ -13,7 +13,7 @@ import (
 // Core USDC8 cannot be interpreted using the six-decimal HyperEVM token policy.
 func TestPortfolioDefaultStablecoinsUseExactLedgerPrecisionAndObservedUSDCPrice(t *testing.T) {
 	now := time.Now()
-	a := &App{environment: "mainnet", state: snapshot{RecoveryConfirmed: true}, balances: map[string][]model.Balance{}, balanceErrors: map[string]bool{}, marketPrices: marketdata.Snapshot{FetchedAt: now.UnixMilli(), Quotes: map[string]marketdata.Quote{"USDCUSDT": {Pair: "USDCUSDT", Price: "0.98", ObservedAt: now.UnixMilli(), Source: "Bybit public spot"}}}}
+	a := &App{environment: "mainnet", state: snapshot{RecoveryConfirmed: true}, balances: map[string][]model.Balance{}, balanceErrors: map[string]bool{}, marketPrices: marketdata.Snapshot{USDTUSD: &marketdata.Quote{Pair: "USDTUSD", Price: "1", ObservedAt: now.UnixMilli(), Source: "Coinbase public exchange rates"}, FetchedAt: now.UnixMilli(), Quotes: map[string]marketdata.Quote{"USDCUSDT": {Pair: "USDCUSDT", Price: "0.98", ObservedAt: now.UnixMilli(), Source: "Bybit public spot"}}}}
 	for _, r := range []struct {
 		network, family, chain, symbol, contract, id string
 		decimals                                     uint8
@@ -46,13 +46,13 @@ func TestPortfolioDefaultStablecoinsUseExactLedgerPrecisionAndObservedUSDCPrice(
 		a.balances[r.network] = append(a.balances[r.network], model.Balance{Asset: asset.ID, Atomic: "1" + strings.Repeat("0", int(r.decimals)), State: "provider-observed", At: "verified-ledger-position"})
 	}
 	total := a.portfolioValuation(0, now)
-	if total.State != "ready" || total.PricedAssets != 8 || total.UnpricedAssets != 0 || total.USDT != "7.90" {
+	if total.State != "ready" || total.PricedAssets != 8 || total.UnpricedAssets != 0 || total.USD != "7.90" {
 		t.Fatal("stablecoins or Core precision misvalued", total)
 	}
 	// A missing USDC quote leaves a three-USDT subtotal, not an invented five-dollar peg.
 	a.marketPrices.Quotes = map[string]marketdata.Quote{}
 	total = a.portfolioValuation(0, now)
-	if total.State != "partial" || total.PricedAssets != 3 || total.UnpricedAssets != 5 || total.USDT != "3.00" {
+	if total.State != "partial" || total.PricedAssets != 3 || total.UnpricedAssets != 5 || total.USD != "3.00" {
 		t.Fatal("USDC peg or missing price invented", total)
 	}
 	for _, network := range []string{"ethereum-mainnet", "arbitrum-mainnet", "base-mainnet", "hyperevm-mainnet", "hypercore-mainnet"} {

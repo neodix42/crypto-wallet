@@ -106,6 +106,7 @@ func (a *App) accountPresentationEvent(kind, id string) bool {
 		return true
 	}
 	a.pausePendingPayments()
+	a.stopStakingPortfolio(true)
 	a.stopBalanceRefresh(true)
 	a.stopPaymentQuote()
 	if a.historyCancel != nil {

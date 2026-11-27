@@ -329,6 +329,10 @@ func StakingEffects(p model.Plan) (string, bool) {
 		return "", false
 	}
 	call := d.Staking
+	arguments, valid := StakingArgumentDetails(*call)
+	if !valid {
+		return "", false
+	}
 	deposit, _ := amount.Format(call.Deposit, 24)
 	effect, _ := amount.Format(p.Amount, 24)
 	action := "Deposit and stake " + effect + " NEAR; funds leave the spendable wallet balance."
@@ -340,7 +344,7 @@ func StakingEffects(p model.Plan) (string, bool) {
 	case "withdraw_all":
 		action = "Withdraw ALL available unstaked funds to " + p.Account.Address + "; observed " + effect + " NEAR. The executed amount can change."
 	}
-	return fmt.Sprintf("NEAR staking pool contract: %s\nMethod: %s\nArguments: %s\nAttached NEAR: %s NEAR (%s yoctoNEAR)\nPrepaid gas: %s gas (100 Tgas)\nExpected action: %s\nUnstaking normally requires four epochs; the pool determines actual withdrawal availability.\nFee is a protocol-assessed estimate reserve, not a signed maximum fee. A successful call does not prove validator performance or future rewards.", p.Recipient, call.Method, call.Args, deposit, call.Deposit, call.Gas, action), true
+	return fmt.Sprintf("NEAR staking pool contract: %s\nMethod: %s\n%s\nAttached NEAR: %s NEAR (%s yoctoNEAR)\nPrepaid gas: %s gas (100 Tgas)\nExpected action: %s\nUnstaking normally requires four epochs; the pool determines actual withdrawal availability.\nFee is a protocol-assessed estimate reserve, not a signed maximum fee. A successful call does not prove validator performance or future rewards.", p.Recipient, call.Method, arguments, deposit, call.Deposit, call.Gas, action), true
 }
 
 type receiptOutcome struct {
