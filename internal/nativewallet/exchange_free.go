@@ -457,9 +457,6 @@ func (a *App) freeExchangePage(step int, disabled bool) []webui.Node {
 		assetLabel = "Asset to deposit"
 	}
 	nodes := []webui.Node{a.freeStablecoinBalances(), a.button("freeRefreshBalances", "Refresh balances", disabled || !sourceOK || a.busy)}
-	if step == 1 || step == 5 {
-		nodes = append(nodes, a.freeInventoryNodes(step, disabled)...)
-	}
 	nodes = append(nodes, a.freeAutomaticReadNodes()...)
 	if step == 1 || step == 3 {
 		selection := row(a.combo("freeAccount", "Network / source account", accounts), a.combo("freeAsset", assetLabel, assets))
@@ -605,6 +602,9 @@ func (a *App) freeExchangePage(step int, disabled bool) []webui.Node {
 			field.Error = "Use the selected network's minimum and precision, within the verified available balance."
 		}
 		nodes = append(nodes, field, a.button("freeWithdraw", "Withdraw", blocked || !valid || a.freeWithdrawalBlocked(d)))
+	}
+	if step == 1 || step == 5 {
+		nodes = append(nodes, a.freeInventoryNodes(step, disabled)...)
 	}
 	if step == 5 {
 		nodes = append(nodes, a.freeWithdrawalHistoryNodes(disabled)...)
