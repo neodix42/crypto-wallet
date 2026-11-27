@@ -2815,8 +2815,8 @@ class WailsExactPhraseObservation(unittest.TestCase):
 class WailsReceiveQR(unittest.TestCase):
     def setUp(self):
         tree=ast.parse((ROOT/'scripts/wails-wallet-test.py').read_text())
-        names=('receive_address_label','receive_dialog_observation','receive_qr_campaign','address_phrase_bounds','public_icon_rectangles','palette')
-        self.scope={'appearance':{'theme':'light'},'re':re}
+        names=('receive_address_label','receive_dialog_rows','receive_close_button','receive_dialog_observation','receive_qr_campaign','address_phrase_bounds','public_icon_rectangles','palette')
+        self.scope={'appearance':{'theme':'light'},'re':re,'io':io,'Image':Image,'ImageOps':ImageOps,'report':{}}
         exec(compile(ast.Module(body=[node for node in tree.body if isinstance(node,ast.FunctionDef) and node.name in names],type_ignores=[]),'receive-qr-controls','exec'),self.scope)
         self.bounds=(80,100,900,650)
     def row(self,text,x,y,width=70):
@@ -2835,6 +2835,7 @@ class WailsReceiveQR(unittest.TestCase):
             observation=self.scope['receive_dialog_observation'](rows,picture,self.bounds)
             self.assertEqual(observation['closeLabel'],[850,700,900,718])
             self.assertEqual(observation['bodyAddressLabel'],[150,400,315,418])
+            self.assertEqual(observation['closeButton'],[825,688,926,736])
             self.assertTrue(observation['internalCopyAbsent']);self.assertTrue(observation['cancelAndDoneAbsent'])
             self.assertNotIn('0x',json.dumps(observation))
     def test_removed_copy_icon_extra_footer_actions_and_duplicate_close_are_rejected(self):
@@ -2846,21 +2847,96 @@ class WailsReceiveQR(unittest.TestCase):
         ImageDraw.Draw(picture).rounded_rectangle((830,430,871,471),radius=7,fill=colors['button'],outline=colors['border'])
         with self.assertRaisesRegex(RuntimeError,'internal icon'):
             self.scope['receive_dialog_observation'](rows,picture,self.bounds)
+    def test_extra_icon_outside_the_measured_close_fill_remains_rejected(self):
+        rows,picture=self.fixture();colors=self.scope['palette']()
+        ImageDraw.Draw(picture).rounded_rectangle((700,688,741,729),radius=7,fill=colors['button'],outline=colors['border'])
+        with self.assertRaisesRegex(RuntimeError,'internal icon'):
+            self.scope['receive_dialog_observation'](rows,picture,self.bounds)
+    def test_close_fill_cannot_be_missing_clipped_or_cover_the_entire_footer(self):
+        rows,picture=self.fixture();label=(850,700,900,718)
+        for invalid in (Image.new('RGB',(1600,1100),'white'),Image.new('RGB',(1600,1100),self.scope['palette']()['primary'])):
+            with self.subTest(),self.assertRaisesRegex(RuntimeError,'fill|geometry'):
+                self.scope['receive_close_button'](invalid,self.bounds,label)
     def test_title_only_wrapped_or_duplicate_body_labels_do_not_authorize_receive_selection(self):
         rows,_=self.fixture()
         for changed in (rows[:3]+rows[5:],rows+[self.row('Receive',150,600,75),self.row('address',235,600,80)]):
             with self.subTest(rows=len(changed)),self.assertRaisesRegex(RuntimeError,'body label'):
                 self.scope['receive_address_label'](changed,self.bounds)
+    def footer_decoder(self,footers,body_footer=()):
+        calls=[]
+        def decode(command,**options):
+            mode=int(command[4]);calls.append(mode)
+            self.assertEqual(command,['tesseract','stdin','stdout','--psm',str(mode),'tsv'])
+            self.assertEqual(options['timeout'],20)
+            with Image.open(io.BytesIO(options['input'])) as image:
+                self.assertEqual(image.size,(2700,1950) if mode==6 else (3600,400))
+            tokens=[('Receive',70,300,75,18),('address',155,300,80,18),('PRIVATE_FULL_FRAME_CANARY',70,340,200,18),*body_footer] if mode==6 else footers[mode]
+            scale=3 if mode==6 else 4
+            return ('header\n'+'\n'.join('\t'.join(['5','1','1','1','1','1',str(x*scale),str(y*scale),str(w*scale),str(h*scale),'99',text]) for text,x,y,w,h in tokens)+'\n').encode()
+        self.scope['subprocess']=SimpleNamespace(check_output=mock.Mock(side_effect=decode),DEVNULL=subprocess.DEVNULL)
+        return calls
+    def test_footer_ocr_uses_one_immutable_frame_and_exact_crop_coordinates_without_retaining_raw_text(self):
+        calls=self.footer_decoder({11:[('Close',770,50,50,18)]})
+        _,picture=self.fixture();rows=self.scope['receive_dialog_rows'](picture,self.bounds)
+        self.assertEqual(calls,[6,11]);self.assertEqual(self.scope['address_phrase_bounds']('Close',rows),[(850,700,900,718)])
+        self.assertNotIn('PRIVATE_FULL_FRAME_CANARY',json.dumps(self.scope['report']))
+        self.assertEqual(self.scope['report']['receiveFooterOCR'][0]['bounds'],[80,650,900,100])
+    def test_footer_single_line_retry_never_hides_duplicate_or_removed_actions(self):
+        _,picture=self.fixture()
+        calls=self.footer_decoder({11:[('Cancel',620,50,70,18)],7:[('Close',770,50,50,18)]})
+        rows=self.scope['receive_dialog_rows'](picture,self.bounds)
+        self.assertEqual(calls,[6,11,7])
+        with self.assertRaisesRegex(RuntimeError,'removed'):
+            self.scope['receive_dialog_observation'](rows,picture,self.bounds)
+    def test_full_frame_forbidden_or_duplicate_footer_evidence_survives_the_cropped_pass(self):
+        _,picture=self.fixture()
+        self.footer_decoder({11:[('Close',770,50,50,18)]},[('Cancel',620,600,70,18)])
+        rows=self.scope['receive_dialog_rows'](picture,self.bounds)
+        with self.assertRaisesRegex(RuntimeError,'removed'):
+            self.scope['receive_dialog_observation'](rows,picture,self.bounds)
+        self.footer_decoder({11:[('Close',770,50,50,18)]},[('Close',620,600,50,18),('Close',770,600,50,18)])
+        with self.assertRaisesRegex(RuntimeError,'multiple Close'):
+            self.scope['receive_dialog_rows'](picture,self.bounds)
+        self.footer_decoder({11:[('Close',770,50,50,18)]},[('Close',770,600,50,18)])
+        rows=self.scope['receive_dialog_rows'](picture,self.bounds)
+        self.assertEqual(len(self.scope['address_phrase_bounds']('Close',rows)),1)
+        calls=self.footer_decoder({11:[('Close',620,50,50,18),('Close',770,50,50,18)]})
+        rows=self.scope['receive_dialog_rows'](picture,self.bounds)
+        self.assertEqual(calls,[6,11])
+        with self.assertRaisesRegex(RuntimeError,'one complete Close'):
+            self.scope['receive_dialog_observation'](rows,picture,self.bounds)
+    def test_footer_ocr_rejects_crop_escape_and_timeout_propagates_without_private_payload(self):
+        _,picture=self.fixture();self.footer_decoder({11:[('Close',880,50,50,18)]})
+        with self.assertRaisesRegex(RuntimeError,'immutable crop'):
+            self.scope['receive_dialog_rows'](picture,self.bounds)
+        self.scope['subprocess'].check_output.side_effect=subprocess.TimeoutExpired('tesseract',20)
+        with self.assertRaises(subprocess.TimeoutExpired):self.scope['receive_dialog_rows'](picture,self.bounds)
+        self.assertNotIn('PRIVATE_FULL_FRAME_CANARY',json.dumps(self.scope['report']))
+    def test_actual_sparse_green_close_footer_is_decoded_from_the_bounded_owned_frame(self):
+        from PIL import ImageFont
+        _,picture=self.fixture();font=ImageFont.truetype('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',18)
+        draw=ImageDraw.Draw(picture);draw.text((150,400),'Receive address',font=font,fill='black')
+        draw.text((852,700),'Close',font=font,fill='white')
+        self.scope['subprocess']=subprocess
+        rows=self.scope['receive_dialog_rows'](picture,self.bounds)
+        self.assertEqual(len(self.scope['address_phrase_bounds']('Close',rows)),1)
+        # White glyphs inside the filled button may look like smaller icon
+        # borders. Only the whole connected Close fill can exclude them.
+        observation=self.scope['receive_dialog_observation'](rows,picture,self.bounds)
+        self.assertEqual(observation['closeButton'],[825,688,926,736])
     def campaign_scope(self,overview=False,visible='Receive address Send'):
         sentinel='public-fresh-receive-sentinel'
         desktop=SimpleNamespace(wait=mock.Mock(return_value=(17,'owned')),prompt_geometry=lambda _:self.bounds,
                                 image=lambda:Image.new('RGB',(1600,1100)),secret_window=mock.Mock(return_value=False),
                                 geometry=lambda _:self.bounds,focus=mock.Mock(),click=mock.Mock(),park_pointer=mock.Mock(),
                                 accept=mock.Mock(),key=mock.Mock())
+        desktop.dialog_capture=mock.Mock(return_value=(17,Image.new('RGB',(1600,1100)),self.bounds))
+        desktop.assert_dialog_owner=mock.Mock()
         report={}
         self.scope.update(desktop=desktop,report=report,stage=mock.Mock(),passed=mock.Mock(),
                           reset_public_clipboard=mock.Mock(return_value=sentinel),clipboard=mock.Mock(return_value=sentinel),
                           click=mock.Mock(),private_primary=mock.Mock(),private_rows=mock.Mock(return_value=[]),
+                          dialog_heading_matches=mock.Mock(return_value=True),receive_dialog_rows=mock.Mock(return_value=[]),
                           receive_dialog_observation=mock.Mock(side_effect=lambda *args:{}),selected_address_copy=mock.Mock(),
                           public_rows=mock.Mock(return_value=([],object(),self.bounds)),main_row_copy_target=mock.Mock(return_value=(900,500)),
                           account_overview_visible=mock.Mock(return_value=overview),wallet_page_visible=mock.Mock(return_value=not overview),
@@ -2885,6 +2961,13 @@ class WailsReceiveQR(unittest.TestCase):
         _,report=self.campaign_scope(visible='REQUEST_DENIED Operation failed')
         with self.assertRaisesRegex(RuntimeError,'operation error'):self.scope['receive_qr_campaign']()
         self.assertNotIn('receiveQR',report)
+    def test_changed_capture_owner_or_geometry_cannot_authorize_dismissal(self):
+        desktop,report=self.campaign_scope();desktop.dialog_capture.return_value=(18,object(),self.bounds)
+        with self.assertRaisesRegex(RuntimeError,'immutable capture'):self.scope['receive_qr_campaign']()
+        desktop.accept.assert_not_called();desktop.key.assert_not_called()
+        desktop,report=self.campaign_scope();desktop.prompt_geometry=lambda _: (81,100,900,650)
+        with self.assertRaisesRegex(RuntimeError,'before dismissal'):self.scope['receive_qr_campaign']()
+        desktop.accept.assert_not_called();desktop.key.assert_not_called()
         _,report=self.campaign_scope();self.scope['clipboard'].return_value='unexpected-public-value'
         with self.assertRaisesRegex(RuntimeError,'clipboard'):self.scope['receive_qr_campaign']()
         self.assertNotIn('receiveQR',report)
@@ -3164,7 +3247,7 @@ class WailsExchangeStepNavigation(unittest.TestCase):
 class WailsAccountLayout(unittest.TestCase):
     def setUp(self):
         tree=ast.parse((ROOT/'scripts/wails-wallet-test.py').read_text())
-        names=('account_overview_headers','account_overview_visible','address_phrase_bounds','action_row_targets','account_header_observation','table_refresh_target','wallet_child_tab_observation','public_tab_bands','utility_icon_targets','palette','public_icon_rectangles','public_label_boxes','account_add_target','public_tab_point','public_tab_crop_bounds','public_tab_ocr_rows','public_tab_static_rows','verify_public_tab_frame','click_public_tab','click','overview_layout','wait','tab_menu_targets','recipient_input_geometry','native_tab_menu_shortcut','observe_invalid_recipient_geometry')
+        names=('account_overview_headers','account_overview_visible','address_phrase_bounds','action_row_targets','account_header_observation','table_refresh_target','wallet_child_tab_observation','public_tab_bands','utility_icon_targets','palette','public_icon_rectangles','public_label_boxes','account_add_target','public_tab_point','public_tab_crop_bounds','public_tab_ocr_rows','public_tab_static_rows','verify_public_tab_frame','click_public_tab','show_account_zero_overview','click','overview_layout','wait','tab_menu_targets','recipient_input_geometry','native_tab_menu_shortcut','observe_invalid_recipient_geometry')
         self.scope={'appearance':{'theme':'light','fontSize':18},'re':re,'io':io,'Image':Image,'ImageOps':ImageOps,
                     'subprocess':SimpleNamespace(check_output=mock.Mock(return_value=b'header\n'),DEVNULL=subprocess.DEVNULL)}
         exec(compile(ast.Module(body=[n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name in names],type_ignores=[]),'account-layout-observations','exec'),self.scope)
@@ -3319,6 +3402,37 @@ class WailsAccountLayout(unittest.TestCase):
         desktop.click.assert_called_once_with(197,194,button=1)
         capture.assert_called_once_with(with_picture=True,with_geometry=True)
         desktop.focus.assert_called_once_with(17)
+    def test_post_setup_account_readiness_uses_guarded_exact_tab_retry_then_complete_overview(self):
+        desktop,_=self.tab_click_fixture(self.account_words(450)+self.headers())
+        self.scope['subprocess'].check_output.return_value=self.tab_crop_tsv()
+        stage=mock.Mock()
+        def ready(predicate):self.assertTrue(predicate())
+        wait=mock.Mock(side_effect=ready)
+        self.scope.update(stage=stage,wait=wait)
+        self.scope['show_account_zero_overview']()
+        stage.assert_called_once_with('Open verified Account 0 overview after wallet setup')
+        desktop.click.assert_called_once_with(197,194,button=1)
+        wait.assert_called_once_with(self.scope['account_overview_visible'])
+        self.assertTrue(self.scope['report']['tabNavigationOCR'][0]['matched'])
+    def test_post_setup_account_readiness_rejects_private_or_wrong_row_labels_before_overview_wait(self):
+        for changed in ('private','wrong-row'):
+            desktop,_=self.tab_click_fixture(self.account_words(450)+self.headers())
+            self.scope['subprocess'].check_output.return_value=self.tab_crop_tsv('O')
+            if changed=='private':desktop.secret_window.return_value=True
+            wait=mock.Mock()
+            self.scope.update(stage=mock.Mock(),wait=wait)
+            with self.subTest(changed=changed),self.assertRaisesRegex(RuntimeError,'Unexpected dialog|native tab not found'):
+                self.scope['show_account_zero_overview']()
+            desktop.click.assert_not_called();wait.assert_not_called()
+    def test_post_setup_account_tab_alone_does_not_establish_an_overview(self):
+        desktop,_=self.tab_click_fixture(self.account_words(185))
+        def not_ready(predicate):
+            self.assertFalse(predicate())
+            raise RuntimeError('Overview still unavailable')
+        self.scope.update(stage=mock.Mock(),wait=not_ready)
+        with self.assertRaisesRegex(RuntimeError,'Overview still unavailable'):
+            self.scope['show_account_zero_overview']()
+        desktop.click.assert_called_once_with(197,194,button=1)
     def test_top_account_click_rejects_other_rows_lookalikes_ambiguity_and_detached_index(self):
         detached=self.account_words(185);detached[1][7]='215'
         for rows in (self.account_words(130),self.account_words(235),self.account_words(450),self.account_words(185,'O'),

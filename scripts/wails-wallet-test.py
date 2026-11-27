@@ -1598,6 +1598,87 @@ def clipboard_campaign(expected_address,secret):
     click("Account 0",top=True)
     passed("Ordinary Ctrl+V password entry authenticates the exact recovery phrase in a dialog inside the main application window")
 
+def receive_dialog_rows(picture,geometry):
+    # A single immutable, ownership-checked Receive frame supplies both OCR
+    # passes. Footer sparsity beside a QR image is a separate decoding task;
+    # it never permits spelling repair or a missing/duplicate Close label.
+    x,y,w,h=geometry
+    if picture.mode!="RGB" or x<0 or y<0 or x+w>picture.width or y+h>picture.height or h<150:
+        raise RuntimeError("Receive OCR exceeds its owned dialog capture")
+    def decode(bounds,scale,mode):
+        left,top,right,bottom=bounds
+        image=picture.crop(bounds).convert("L")
+        if appearance["theme"]=="dark":image=ImageOps.invert(image)
+        data=io.BytesIO();image.resize(((right-left)*scale,(bottom-top)*scale),Image.Resampling.LANCZOS).save(data,format="PNG")
+        raw=subprocess.check_output(["tesseract","stdin","stdout","--psm",str(mode),"tsv"],input=data.getvalue(),stderr=subprocess.DEVNULL,timeout=20)
+        result=[]
+        for line in raw.decode().splitlines()[1:]:
+            row=line.split("\t")
+            if len(row)!=12 or not row[11].strip():continue
+            xx,yy,ww,hh=(int(row[index])//scale for index in (6,7,8,9))
+            if min(xx,yy)<0 or ww<=0 or hh<=0 or xx+ww>right-left or yy+hh>bottom-top:
+                raise RuntimeError("Receive OCR token exceeds its immutable crop")
+            row[6:10]=[str(left+xx),str(top+yy),str(ww),str(hh)]
+            result.append(row)
+        return result
+    footer_top=y+h-100
+    rows=decode((x,y,x+w,y+h),3,6)
+    full_footer=[row for row in rows if int(row[7])+int(row[9])>footer_top]
+    full_close=address_phrase_bounds("Close",full_footer)
+    forbidden=[row for row in full_footer if row[11].lower().strip(".,:") in ("copy","cancel","done")]
+    report.setdefault("receiveFullFooterOCR",[]).append({"closeLabels":[list(box) for box in full_close],
+        "removedActionCounts":{word:sum(row[11].lower().strip(".,:")==word for row in forbidden) for word in ("copy","cancel","done")},"rawOCRRetained":False})
+    if len(full_close)>1:raise RuntimeError("Receive dialog full-frame OCR contains multiple Close footer actions")
+    rows=[row for row in rows if int(row[7])+int(row[9])<=footer_top]
+    footer=[]
+    for mode in (11,7):
+        observed=decode((x,footer_top,x+w,y+h),4,mode)
+        close=address_phrase_bounds("Close",observed)
+        report.setdefault("receiveFooterOCR",[]).append({"bounds":[x,footer_top,w,100],"mode":mode,"closeLabels":[list(box) for box in close],
+            "removedActionCounts":{word:sum(row[11].lower().strip(".,:")==word for row in observed) for word in ("copy","cancel","done")},"recognizedWords":len(observed),"rawOCRRetained":False})
+        footer.extend(observed)
+        if close:break
+    # A retry can add a missed exact label; it cannot erase negative evidence
+    # from the full frame. Merge only overlapping readings of the same Close.
+    for row in full_footer:
+        if row[11].lower().strip(".,:")!="close":continue
+        left,top,width,height=(int(row[index]) for index in (6,7,8,9))
+        if not any(max(left,box[0])<min(left+width,box[2]) and max(top,box[1])<min(top+height,box[3])
+                   and abs(left+width//2-(box[0]+box[2])//2)<=8 and abs(top+height//2-(box[1]+box[3])//2)<=8
+                   for box in address_phrase_bounds("Close",footer)):
+            footer.append(row)
+    return rows+footer+forbidden
+
+def receive_close_button(picture,geometry,label):
+    # The filled Close button can produce small false icon rectangles between
+    # its white letters. Measure its complete connected primary-color fill;
+    # only fragments wholly inside this one proven button can be ignored.
+    x,y,w,h=geometry
+    left,top,right,bottom=label
+    footer_top=y+h-100
+    if not (x<left<right<x+w and footer_top<top<bottom<y+h):
+        raise RuntimeError("Close label exceeds its owned footer")
+    primary=palette()["primary"]
+    filled=lambda xx,yy:max(abs(a-b) for a,b in zip(picture.getpixel((xx,yy)),primary))<=3
+    seeds=[(xx,yy) for yy in range(top,bottom) for xx in range(left,right) if filled(xx,yy)]
+    if not seeds:raise RuntimeError("Close label has no enabled primary button fill")
+    pending=[seeds[0]];seen=set();pixels=[]
+    while pending:
+        point=pending.pop()
+        if point in seen:continue
+        seen.add(point)
+        if len(seen)>65536:raise RuntimeError("Close fill exceeded its bounded button geometry")
+        xx,yy=point
+        if not (x<=xx<x+w and footer_top<=yy<y+h) or not filled(xx,yy):continue
+        pixels.append(point)
+        pending.extend(((xx-1,yy),(xx+1,yy),(xx,yy-1),(xx,yy+1)))
+    rect=(min(xx for xx,_ in pixels),min(yy for _,yy in pixels),max(xx for xx,_ in pixels)+1,max(yy for _,yy in pixels)+1)
+    l,t,r,b=rect
+    if not (x<l<left<right<r<x+w and footer_top<t<top<bottom<b<y+h
+            and 26<=r-l<=256 and 26<=b-t<=80 and len(pixels)>=(r-l)*(b-t)//2):
+        raise RuntimeError("Close fill did not form one complete enabled footer button")
+    return rect
+
 def receive_dialog_observation(rows,picture,geometry):
     x,y,w,h=geometry
     label=receive_address_label(rows,geometry)
@@ -1606,10 +1687,13 @@ def receive_dialog_observation(rows,picture,geometry):
     if len(close)!=1:raise RuntimeError("Receive dialog did not show one complete Close footer action")
     if any(row[11].lower().strip(".,:")==word for row in rows for word in ("copy","cancel","done")):
         raise RuntimeError("Receive dialog retained a removed Copy, Cancel or Done action")
+    close_button=receive_close_button(picture,geometry,close[0])
     controls=public_icon_rectangles(picture,(x+12,max(y,label[1]-8),x+w-12,y+h-12))
-    if any(not (rect[0]<=close[0][0]<close[0][2]<=rect[2] and rect[1]<=close[0][1]<close[0][3]<=rect[3]) for rect in controls):
+    unexpected=[rect for rect in controls if not (close_button[0]<=rect[0]<rect[2]<=close_button[2] and close_button[1]<=rect[1]<rect[3]<=close_button[3])]
+    if unexpected:
+        report["receiveIconGeometryFailure"]={"dialog":list(geometry),"bodyLabel":list(label),"closeLabel":list(close[0]),"detectedRectangles":[list(rect) for rect in controls],"unexpectedRectangles":[list(rect) for rect in unexpected]}
         raise RuntimeError("Receive dialog retained an internal icon button")
-    return {"closeLabel":list(close[0]),"bodyAddressLabel":list(label),"internalCopyAbsent":True,"cancelAndDoneAbsent":True}
+    return {"closeLabel":list(close[0]),"closeButton":list(close_button),"bodyAddressLabel":list(label),"internalCopyAbsent":True,"cancelAndDoneAbsent":True}
 
 def receive_qr_campaign(expected_address=None,overview=False,select_address=False):
     # Actual pixels and fresh native clipboard reads only. Dialog pixels/OCR
@@ -1627,15 +1711,29 @@ def receive_qr_campaign(expected_address=None,overview=False,select_address=Fals
         else:click("Receive QR")
         window,_=desktop.wait("Verify receive address",30)
         private_primary("Verify receive address")
-        geometry=desktop.prompt_geometry("Verify receive address")
-        rows=[list(row) for row in private_rows("Verify receive address")]
-        for row in rows:
-            row[6]=str(int(row[6])+geometry[0]);row[7]=str(int(row[7])+geometry[1])
-        observation=receive_dialog_observation(rows,desktop.image().convert("RGB"),geometry)
+        captured=desktop.dialog_capture()
+        if not captured or captured[0]!=window or not dialog_heading_matches(captured[1],captured[2],"Verify receive address"):
+            raise RuntimeError("Receive dialog changed before its owned immutable capture")
+        desktop.assert_dialog_owner(window)
+        _,picture,geometry=captured
+        rows=receive_dialog_rows(picture,geometry)
+        try:observation=receive_dialog_observation(rows,picture,geometry)
+        except RuntimeError:
+            # This exact Go-owned Receive prompt contains only the public
+            # address/network/QR, never phrase/password/credential fields.
+            # Other private dialogs remain excluded from retained images.
+            if desktop.wait("Verify receive address",30)[0]==window and desktop.prompt_geometry("Verify receive address")==geometry:
+                desktop.assert_dialog_owner(window)
+                path=REPORTS/(args.report_name+"-receive-public-failure.png")
+                x,y,w,h=geometry;picture.crop((x,y,x+w,y+h)).save(path)
+                report["receivePublicFailureCapture"]={"artifact":path.name,"sha256":hashlib.sha256(path.read_bytes()).hexdigest(),"scope":"Exact owned Go Receive address/network/QR view only; no phrase/password/credential fields","immutableFrame":True}
+            raise
         if clipboard()!=sentinel:raise RuntimeError("Opening receive QR unexpectedly changed the native clipboard")
         if select_address:
             if expected_address is None:raise RuntimeError("Receive address selection requires an independent fixture address")
             selected_address_copy("receive",expected_address)
+        if desktop.wait("Verify receive address",30)[0]!=window or desktop.prompt_geometry("Verify receive address")!=geometry:
+            raise RuntimeError("Receive dialog changed before dismissal")
         if dismissal=="Close":desktop.accept("Verify receive address")
         else:desktop.focus(window);desktop.key("Escape")
         wait(lambda:not desktop.secret_window(),15)
@@ -2412,6 +2510,14 @@ def click_public_tab(title,kind,button=1):
         temporary.unlink(missing_ok=True)
     report["publicNavigationFailureImage"]=path.name
     raise RuntimeError("Public native tab not found: "+title)
+
+def show_account_zero_overview():
+    # Creation/restoration can finish with the index in a separate OCR block.
+    # Use the same exact owning-row and guarded crop retry as normal tab input,
+    # then independently observe the complete overview before setup passes.
+    stage("Open verified Account 0 overview after wallet setup")
+    click_public_tab("Account 0","group")
+    wait(account_overview_visible)
 
 def tab_menu_targets(rows,picture,bounds,anchor):
     x,y,w,h=bounds
@@ -3916,7 +4022,7 @@ try:
             desktop.wait("Imported account recovery limits",30)
             desktop.accept("Imported account recovery limits")
             wait(lambda:not desktop.secret_window())
-            wait(lambda:"Account 0" in text())
+            show_account_zero_overview()
             if args.recovery_layout_only:
                 overview_layout()
                 click("Settings",top=True)
@@ -3988,7 +4094,7 @@ try:
             stage("Read generated twelve-word phrase")
             recorded = record_phrase()
             wait(lambda: not desktop.secret_window(), 30)
-            wait(lambda: "Account 0" in text(), 30)
+            show_account_zero_overview()
             passed("Single Go executable generates a random phrase after masked app-password entry and verifies recorded words in dialogs inside the same main application window")
             overview_layout()
             staking_page()
@@ -4023,7 +4129,7 @@ try:
             desktop.wait("Imported account recovery limits",30)
             desktop.accept("Imported account recovery limits")
             wait(lambda:not desktop.secret_window(),30)
-            wait(lambda:"Account 0" in text(),30)
+            show_account_zero_overview()
             if addresses()!=expected:
                 raise RuntimeError("Fresh native app restored different wallet addresses")
             passed("Fresh independent app copy restores the same nine wallets from its recorded phrase and a different local app password")
