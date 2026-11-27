@@ -16,6 +16,11 @@ NEAR uses FastNear RPC and Base uses PublicNode by default; custom saved endpoin
 
 The account total and each network row’s **USD balance** include native currency, every tracked token with an available verified price, and supported NEAR pool positions (staked plus unstaked funds, including compounded rewards). Prices use exact token contracts or reviewed spot identities and an observed USDT/USD conversion; USDT is not assumed to equal one dollar. Missing balances, prices or pool observations remain explicitly partial/unavailable. Hidden wallets and exchange custody are excluded. Price requests carry public token identities, never wallet addresses, holdings or credentials. [USD valuation, staking scope and price sources](docs/PORTFOLIO_USD.md). TON pages show contract state and allow an explicit fee-paying V5R1 deployment after funding an uninitialized address; existing contract IDs/addresses never change. New TON wallets use standard V5 subwallet 42; original subwallet-0 addresses remain available for explicit recovery in Settings → Wallet. [Details, provider sources and verification checklist](docs/RPC_TON_ARBITRUM_VALUATION.md).
 
+Bybit USDT deposits validate each network independently, so incomplete metadata
+for an unrelated network does not block valid Ethereum or TON routes. The selected
+route still needs its exact full token contract, current deposit availability,
+checked destination and exact TON memo. [Deposit metadata validation](docs/BYBIT_DEPOSIT_METADATA.md).
+
 TON wallet IDs have separate receive addresses and histories. An older wallet may use the original subwallet-0 profile; open it if listed, or recover it under **Settings → Wallet → TON recovery profiles** using the original account index. The app never moves history between these accounts. [History checks and troubleshooting](docs/TON_HISTORY_REFRESH.md).
 
 Wallet balances refresh concurrently across up to four independent RPC authorities, with each result displayed as it arrives. Shared-provider rate limits still apply. TON recovery opens the selected profile and can restore an already stored hidden profile. Saved unresolved operations appear in a dialog after unlock or wallet selection; **Later** leaves their original records unchanged. [Behavior and verification checklist](docs/PARALLEL_REFRESH_AND_RECOVERY.md).

@@ -200,39 +200,63 @@ func (c *Client) CoinInfoForDeposit(ctx context.Context, coin string) (Coin, err
 
 func (c *Client) coinInfo(ctx context.Context, coin string, depositOnly bool) (Coin, error) {
 	var raw json.RawMessage
-	var result struct {
-		Rows []Coin `json:"rows"`
-	}
 	if e := c.get(ctx, "/v5/asset/coin/query-info", url.Values{"coin": {coin}}, true, &raw); e != nil {
 		return Coin{}, e
 	}
 	var shape struct {
 		Rows []struct {
+			Name   string            `json:"name"`
+			Coin   string            `json:"coin"`
 			Chains []json.RawMessage `json:"chains"`
 		} `json:"rows"`
 	}
-	if json.Unmarshal(raw, &result) != nil || json.Unmarshal(raw, &shape) != nil {
+	if json.Unmarshal(raw, &shape) != nil {
 		return Coin{}, &CoinMetadataError{Field: "IDENTITY"}
 	}
-	if len(result.Rows) != 1 || result.Rows[0].Coin != coin || !boundedText(result.Rows[0].Name, 120, false) || len(result.Rows[0].Chains) == 0 || len(result.Rows[0].Chains) > 128 {
+	if len(shape.Rows) != 1 || shape.Rows[0].Coin != coin || !boundedText(shape.Rows[0].Name, 120, false) || len(shape.Rows[0].Chains) == 0 || len(shape.Rows[0].Chains) > 128 {
 		return Coin{}, ErrInvalidResponse
 	}
+	result := Coin{Name: shape.Rows[0].Name, Coin: coin, InvalidChains: map[string]string{}}
 	seen := map[string]bool{}
-	result.Rows[0].InvalidChains = map[string]string{}
 	validCount := 0
-	for i, chain := range result.Rows[0].Chains {
-		if !required(shape.Rows[0].Chains[i], "chain", "chainType", "contractAddress") {
+	for _, rawChain := range shape.Rows[0].Chains {
+		// A network identifier must remain unambiguous, including on an invalid
+		// row. Other malformed fields are local to that network; USDT commonly
+		// has many unrelated networks in the same authenticated response.
+		var identity struct {
+			Chain           string          `json:"chain"`
+			ChainType       json.RawMessage `json:"chainType"`
+			ContractAddress json.RawMessage `json:"contractAddress"`
+		}
+		if json.Unmarshal(rawChain, &identity) != nil || !required(rawChain, "chain") || !identifier(identity.Chain, 40) {
 			return Coin{}, &CoinMetadataError{Field: "IDENTITY"}
 		}
-		if !identifier(chain.Chain, 40) || !boundedText(chain.ChainType, 120, false) || !boundedText(chain.ContractAddress, 256, true) {
-			return Coin{}, &CoinMetadataError{Field: "IDENTITY"}
-		}
-		if seen[chain.Chain] {
+		if seen[identity.Chain] {
 			return Coin{}, &CoinMetadataError{Field: "DUPLICATE_CHAIN"}
 		}
-		seen[chain.Chain] = true
+		seen[identity.Chain] = true
+		var chain Chain
+		if json.Unmarshal(rawChain, &chain) != nil {
+			// Retain independently decoded route identity for ambiguity checks.
+			// A malformed alternate route must not make a competing valid row
+			// win by losing its matching label/contract. No limits or flags from
+			// the partial decode can authorize a deposit or withdrawal.
+			chain = Chain{Chain: identity.Chain}
+			if json.Unmarshal(identity.ChainType, &chain.ChainType) != nil || !boundedText(chain.ChainType, 120, false) {
+				chain.ChainType = ""
+			}
+			if json.Unmarshal(identity.ContractAddress, &chain.ContractAddress) != nil || !boundedText(chain.ContractAddress, 256, true) {
+				chain.ContractAddress = ""
+			}
+			result.Chains = append(result.Chains, chain)
+			result.InvalidChains[identity.Chain] = "IDENTITY"
+			continue
+		}
+		result.Chains = append(result.Chains, chain)
 		field := ""
 		switch {
+		case !required(rawChain, "chainType", "contractAddress") || !boundedText(chain.ChainType, 120, false) || !boundedText(chain.ContractAddress, 256, true):
+			field = "IDENTITY"
 		case chain.ChainDeposit != "0" && chain.ChainDeposit != "1" || !depositOnly && chain.ChainWithdraw != "0" && chain.ChainWithdraw != "1":
 			field = "FLAGS"
 		case !decimal(chain.DepositMin, false):
@@ -250,15 +274,15 @@ func (c *Client) coinInfo(ctx context.Context, coin string, depositOnly bool) (C
 			}
 		}
 		if field != "" {
-			result.Rows[0].InvalidChains[chain.Chain] = field
+			result.InvalidChains[chain.Chain] = field
 		} else {
 			validCount++
 		}
 	}
 	if validCount == 0 {
-		return Coin{}, &CoinMetadataError{Field: result.Rows[0].InvalidChains[result.Rows[0].Chains[0].Chain]}
+		return Coin{}, &CoinMetadataError{Field: result.InvalidChains[result.Chains[0].Chain]}
 	}
-	return result.Rows[0], nil
+	return result, nil
 }
 
 func (c *Client) DepositAddress(ctx context.Context, coin, chain string) (Deposit, error) {
