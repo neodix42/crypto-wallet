@@ -159,8 +159,27 @@ func TestLocalNEP141TokenCycle(t *testing.T) {
 		if json.Unmarshal(p.Payload, &details) != nil || details.Token == nil {
 			t.Fatal("invalid exact token plan")
 		}
-		for _, exact := range []string{details.Token.Policy.Asset.Contract, details.Token.Policy.CodeHash, details.Token.Method, details.Token.Args, near.TokenGas, details.Token.Deposit, p.Account.Address, p.Recipient} {
-			if !strings.Contains(ui.summaries[len(ui.summaries)-1], exact) {
+		summary := ui.summaries[len(ui.summaries)-1]
+		exactAuthority := []string{details.Token.Policy.Asset.Contract, details.Token.Policy.CodeHash, details.Token.Method, near.TokenGas, details.Token.Deposit, p.Account.Address, p.Recipient, "Estimated fee reserve (NEAR protocol has no signed fee cap): " + p.MaxFee + " " + p.FeeAsset}
+		switch details.Token.Method {
+		case "storage_deposit":
+			if details.Token.Args != `{"account_id":"`+p.Account.Address+`","registration_only":true}` {
+				t.Fatal("registration wire arguments differ from exact approved authority")
+			}
+			exactAuthority = append(exactAuthority, "Registration account argument: "+p.Account.Address, "Registration only: true")
+		case "ft_transfer":
+			if details.Token.Args != `{"receiver_id":"`+p.Recipient+`","amount":"`+p.Amount+`"}` {
+				t.Fatal("transfer wire arguments differ from exact approved authority")
+			}
+			exactAuthority = append(exactAuthority, "Recipient argument: "+p.Recipient, "Amount argument: "+p.Amount+" atomic token units")
+		default:
+			t.Fatal("unexpected token method", details.Token.Method)
+		}
+		if strings.Contains(summary, `{"`) || strings.Contains(summary, details.Token.Args) {
+			t.Fatal("Go approval exposed raw token argument JSON")
+		}
+		for _, exact := range exactAuthority {
+			if !strings.Contains(summary, exact) {
 				t.Fatal("Go approval omitted exact token authority", exact)
 			}
 		}
