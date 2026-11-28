@@ -118,8 +118,9 @@ func (c *core) exchangeWizardAt(message ipc.Message, epoch uint64) (any, error) 
 			Coin            strictjson.Text    `json:"coin"`
 			ExistingFunds   exchangeActionFlag `json:"existingFunds,omitempty"`
 			SourceAccountID strictjson.Text    `json:"sourceAccountId,omitempty"`
+			CoinBased       exchangeActionFlag `json:"coinBased,omitempty"`
 		}
-		if strictjson.Decode(message.Body, &in) != nil || !exactExchangeModeField(message.Body, "existingFunds") || !bool(in.ExistingFunds) && in.SourceAccountID != "" {
+		if strictjson.Decode(message.Body, &in) != nil || !exactExchangeModeField(message.Body, "existingFunds") || !exactExchangeModeField(message.Body, "coinBased") || !bool(in.ExistingFunds) && (in.SourceAccountID != "" || bool(in.CoinBased)) {
 			return nil, errExchange
 		}
 		if bool(in.ExistingFunds) {
@@ -129,6 +130,12 @@ func (c *core) exchangeWizardAt(message ipc.Message, epoch uint64) (any, error) 
 			source, err := c.account(string(in.SourceAccountID))
 			if err != nil {
 				return nil, err
+			}
+			if bool(in.CoinBased) {
+				if !exactExchangeModeField(message.Body, "coin") || !exactExchangeModeField(message.Body, "sourceAccountId") {
+					return nil, ipc.NewRequestError("INVALID_ARGUMENT")
+				}
+				return c.exchangeCoinWithdrawalChoicesAt(epoch, ctx, client, status, string(in.Coin), source.GroupIndex())
 			}
 			return c.exchangeWithdrawalChoicesAt(ctx, client, string(in.Coin), source.GroupIndex())
 		}
@@ -275,7 +282,7 @@ func (c *core) exchangeWithdrawalQuoteAt(epoch uint64, client exchangeAPI, accou
 	if !known || provider.ID != "bybit" {
 		return q, chain, info, errExchange
 	}
-	account, asset, _, err := c.exchangeAsset(accountID, assetID)
+	account, asset, _, err := c.exchangeWithdrawalAsset(accountID, assetID)
 	if err != nil {
 		return q, chain, info, err
 	}

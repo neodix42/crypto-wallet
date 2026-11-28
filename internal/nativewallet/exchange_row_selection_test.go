@@ -11,8 +11,8 @@ import (
 	"localwallet/internal/webui"
 )
 
-// A ledger observation establishes display and row selection, never permission
-// to move the displayed wallet balance. Tests seed safe availability separately.
+// A ledger observation establishes display and a transfer draft, never backend
+// permission to move its wallet balance. Execution rechecks exact-coin authority.
 func seedTransferLedger(t *testing.T, a *App, from string, values map[string]string) {
 	t.Helper()
 	connection, _, valid := a.freeTrackingStatus()
@@ -71,7 +71,15 @@ func seedTransferPin(t *testing.T, a *App, pool, coin string) {
 	if u.transferSelections == nil {
 		u.transferSelections = map[string]freeTransferSelection{}
 	}
-	u.transferSelections[pool] = freeTransferSelection{connection: connection, coin: coin, version: u.transferVersion, generation: a.core.Generation()}
+	row, found := a.freeInventoryAsset(coin)
+	if !found {
+		t.Fatal("selection fixture lacks its displayed row")
+	}
+	maximum := row.Funding.WalletBalance
+	if pool == "UNIFIED" {
+		maximum = row.Unified.WalletBalance
+	}
+	u.transferSelections[pool] = freeTransferSelection{connection: connection, coin: coin, maximum: maximum, version: u.transferVersion, generation: a.core.Generation()}
 	key, _, _, _ := transferSelectionFields(pool)
 	a.fields[key] = coin
 }
@@ -83,15 +91,10 @@ func TestTransferRowSelectionFillsExactSourceMaximumWithoutAutomaticTransfer(t *
 			a, ui, backend := transferNativeFixture(t, step)
 			seedTransferLedger(t, a, pool, map[string]string{"USDT": "1549.606", "BTC": "0.12345678"})
 			reads := 0
-			backend.handler = func(_ uint64, method string, body, out any) error {
-				fields := freeRequestFields(t, body)
-				if method != "exchangeTransferOptions" || fields["fromAccountType"] != pool || fields["coin"] != "USDT" || len(fields) > 3 {
-					t.Error("row selection acquired unrelated authority", method, fields)
-				}
+			backend.handler = func(_ uint64, method string, _, _ any) error {
 				reads++
-				page := nativeTransferPage(pool, "USDT")
-				page.Coins[0].Available = "1549.606"
-				return answer(out, page)
+				t.Error("row selection requested backend authority", method)
+				return fmt.Errorf("unexpected row-selection request")
 			}
 			before := a.exchangePage()
 			if _, found := findNode(before, "field/"+key); found {
@@ -105,28 +108,28 @@ func TestTransferRowSelectionFillsExactSourceMaximumWithoutAutomaticTransfer(t *
 				t.Fatal("ledger refresh silently selected or filled an asset")
 			}
 			a.event(webui.Event{ID: button.ID})
-			callback := depositPollCallback(t, ui)
 			page := a.exchangePage()
 			table, _ := findNode(page, "freeExchangeBalancesTable")
 			move, _ := findNode(page, action)
-			if table.Value != "USDT" || a.fields[key] != "USDT" || a.fields[amount] != "1549.606" || !move.Disabled || len(a.freeData().operations) != 0 {
-				t.Fatal("selection lost exact source maximum or gained premature authority", table.Value, a.fields[amount], move)
+			if table.Value != "USDT" || a.fields[key] != "USDT" || a.fields[amount] != "1549.606" || move.Disabled || len(a.freeData().operations) != 0 {
+				t.Fatal("selection lost exact source maximum or remained blocked on an unrelated read", table.Value, a.fields[amount], move)
 			}
 			inline, _ := findNode(page, "freeTransferAmountRow/"+pool)
 			if inline.Kind != "row" || len(inline.Children) != 2 || inline.Children[0].ID != "field/"+amount || inline.Children[1].ID != action {
 				t.Fatal("amount and transfer action are not adjacent", inline)
 			}
-			callback()
 			move, _ = findNode(a.exchangePage(), action)
-			if move.Disabled || reads != 1 || len(a.freeData().operations) != 0 || a.busy || a.background {
-				t.Fatal("fresh verified positive funds did not enable only the explicit action", move, reads)
+			if move.Disabled || reads != 0 || len(a.freeData().operations) != 0 || a.busy || a.background {
+				t.Fatal("positive displayed funds did not enable only the explicit action", move, reads)
 			}
 			a.event(webui.Event{ID: "field/" + amount, Value: "1.25"})
 			a.event(webui.Event{ID: button.ID})
 			if a.fields[amount] != "1549.606" || a.fields[key] != "USDT" {
 				t.Fatal("reselecting the same row did not restore its maximum")
 			}
-			ui.apply(t)
+			if len(ui.queue) != 0 {
+				t.Fatal("selection scheduled a separate asynchronous gate")
+			}
 			if len(a.freeData().operations) != 0 {
 				t.Fatal("reselection submitted an economic operation")
 			}
@@ -134,37 +137,36 @@ func TestTransferRowSelectionFillsExactSourceMaximumWithoutAutomaticTransfer(t *
 	}
 }
 
-func TestTransferLedgerMaximumDoesNotAuthorizeUnavailableOrRestrictedFunds(t *testing.T) {
+func TestTransferLedgerMaximumStillRequiresFreshBackendAuthority(t *testing.T) {
 	for _, scenario := range []string{"restricted", "zero", "failed"} {
 		t.Run(scenario, func(t *testing.T) {
 			a, ui, backend := transferNativeFixture(t, 2)
 			seedTransferLedger(t, a, "FUND", map[string]string{"USDT": "1549.606"})
-			backend.handler = func(_ uint64, method string, _, out any) error {
-				if method != "exchangeTransferOptions" {
-					t.Error("unverified displayed funds requested a transfer", method)
+			writes := 0
+			backend.handler = func(_ uint64, method string, body, out any) error {
+				if method == "exchangeWizardLoad" {
+					return answer(out, map[string]any{"operations": []any{}})
 				}
+				writes++
+				fields := freeRequestFields(t, body)
+				if method != "exchangeVenueTransfer" || len(fields) != 3 || fields["coin"] != "USDT" || fields["amount"] != "1549.606" || fields["fromAccountType"] != "FUND" {
+					t.Error("explicit transfer lost its exact candidate binding", method, fields)
+				}
+				code := "INSUFFICIENT_FUNDS"
 				if scenario == "failed" {
-					return ipc.NewRequestError("PROVIDER_UNAVAILABLE")
+					code = "PROVIDER_UNAVAILABLE"
 				}
-				page := nativeTransferPage("FUND", "USDT")
-				page.Coins[0].Available = "100"
-				if scenario == "zero" {
-					page.Coins = []freeTransferOption{}
-				}
-				return answer(out, page)
+				return ipc.NewRequestError(code)
 			}
 			a.event(webui.Event{ID: "freeSelectTransfer/FUND/USDT"})
-			ui.apply(t)
 			button, _ := findNode(a.exchangePage(), "freeMove")
-			if !button.Disabled && !exchangeInputAtLeast("100", a.fields["freeMoveAmount"]) || len(a.freeData().operations) != 0 {
-				t.Fatal("wallet amount was treated as transferable authority", scenario)
+			if button.Disabled || writes != 0 || len(a.freeData().operations) != 0 {
+				t.Fatal("candidate selection performed an action or remained stuck", scenario)
 			}
-			if scenario == "restricted" {
-				a.event(webui.Event{ID: "field/freeMoveAmount", Value: "100"})
-				button, _ = findNode(a.exchangePage(), "freeMove")
-				if button.Disabled {
-					t.Fatal("explicit affordable edit did not use fresh safe availability")
-				}
+			a.event(webui.Event{ID: "freeMove"})
+			ui.apply(t)
+			if writes != 1 || len(a.freeData().operations) != 0 || a.fields["freeMoveAmount"] != "1549.606" || a.busy || len(a.errorQueue) == 0 {
+				t.Fatal("backend refusal created an operation or erased the exact draft", scenario, a.fields)
 			}
 		})
 	}
@@ -233,8 +235,10 @@ func TestTransferRowSupersedesOldCoinReadAndRefreshKeepsEditedDraft(t *testing.T
 		return answer(out, page)
 	}
 	a.event(webui.Event{ID: "freeSelectTransfer/FUND/USDT"})
+	a.startFreeTransferOptionsForCoin("FUND", true, "USDT")
 	old := depositPollCallback(t, ui)
 	a.event(webui.Event{ID: "freeSelectTransfer/FUND/BTC"})
+	a.startFreeTransferOptionsForCoin("FUND", true, "BTC")
 	current := depositPollCallback(t, ui)
 	old()
 	if a.fields["freeMoveAsset"] != "BTC" || a.fields["freeMoveAmount"] != "0.12345678" || !a.freeData().transferOptions["FUND"].checking {

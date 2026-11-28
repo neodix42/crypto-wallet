@@ -17,13 +17,12 @@ import (
 )
 
 type paymentQuoteRequest struct {
-	AccountID  string `json:"accountId"`
-	Asset      string `json:"asset"`
-	Recipient  string `json:"recipient"`
-	Amount     string `json:"amount"`
-	Memo       string `json:"memo"`
-	Maximum    bool   `json:"maximum"`
-	AmountOnly bool   `json:"amountOnly,omitempty"`
+	AccountID string `json:"accountId"`
+	Asset     string `json:"asset"`
+	Recipient string `json:"recipient"`
+	Amount    string `json:"amount"`
+	Memo      string `json:"memo"`
+	Maximum   bool   `json:"maximum"`
 }
 
 type paymentQuoteState struct {

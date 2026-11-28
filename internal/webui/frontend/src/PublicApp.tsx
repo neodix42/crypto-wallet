@@ -65,20 +65,22 @@ function StablecoinBalances({ node }: { node: Node }) {
 }
 
 function isExchangeBalancesTable(node: Node): boolean {
-  const rows = node.Children || [], headers = ['Asset', 'Funding balance', 'Unified balance'];
+  const rows = node.Children || [], unifiedOnly = rows[0]?.Children?.length === 2;
+  const headers = unifiedOnly ? ['Asset', 'Unified balance'] : ['Asset', 'Funding balance', 'Unified balance'];
   const primitive = (cell: Node) => !cell.Children?.length && !cell.Options?.length;
-  if (node.ID !== 'freeExchangeBalancesTable' || !rows.length || !rows.every(row => row.Kind === 'row' && row.Children?.length === 3 && row.Children.every(primitive))) return false;
+  if (node.ID !== 'freeExchangeBalancesTable' || !rows.length || !rows.every(row => row.Kind === 'row' && row.Children?.length === headers.length && row.Children.every(primitive))) return false;
   if (!rows[0].Children!.every(cell => cell.Kind === 'label')) return false;
   if (!rows[0].Children!.every((cell, index) => cell.Text === headers[index])) return false;
   const seen = new Set<string>(), pools = new Set<string>();
   return rows.slice(1).every(row => {
     if (!row.ID.startsWith('freeBalance/') || row.ID === 'freeBalance/' || seen.has(row.ID)) return false;
-    const [asset, funding, unified] = row.Children!;
-    if (funding.Kind !== 'label' || unified.Kind !== 'label') return false;
+    const [asset, ...balances] = row.Children!;
+    if (!balances.every(cell => cell.Kind === 'label')) return false;
     if (asset.Kind === 'button') {
-      const coin = row.ID.slice('freeBalance/'.length), action = /^freeSelectTransfer\/(FUND|UNIFIED)\/([A-Z0-9]{1,24})$/.exec(asset.ID);
-      if (!action || action[2] !== coin || asset.Text !== coin) return false;
-      pools.add(action[1]);
+      if (unifiedOnly) return false;
+      const coin = row.ID.slice('freeBalance/'.length), transfer = /^freeSelectTransfer\/(FUND|UNIFIED)\/([A-Z0-9]{1,24})$/.exec(asset.ID), withdrawal = /^freeSelectWithdrawal\/([A-Z0-9]{1,24})$/.exec(asset.ID);
+      if ((!transfer || transfer[2] !== coin) && (!withdrawal || withdrawal[1] !== coin) || asset.Text !== coin) return false;
+      pools.add(transfer ? transfer[1] : 'WITHDRAWAL');
       if (pools.size !== 1) return false;
     } else if (asset.Kind !== 'label') return false;
     seen.add(row.ID); return true;
@@ -87,7 +89,8 @@ function isExchangeBalancesTable(node: Node): boolean {
 
 function ExchangeBalances({ node, emit }: { node: Node; emit: Emit }) {
   const [head, ...rows] = node.Children!;
-  return <div className="exchange-balances-wrap exchange-compact-balances" role="region" aria-label="Bybit Funding and Unified balances" tabIndex={0}><table className="exchange-balances" aria-label="Bybit Funding and Unified balances"><caption>Bybit Funding and Unified balances</caption><thead><tr>{head.Children!.map((cell, index) => <th key={index} scope="col">{cell.Text}</th>)}</tr></thead><tbody>{rows.map(row => {
+  const title = head.Children!.length === 2 ? 'Bybit Unified balances' : 'Bybit Funding and Unified balances';
+  return <div className="exchange-balances-wrap exchange-compact-balances" role="region" aria-label={title} tabIndex={0}><table className="exchange-balances" aria-label={title}><caption>{title}</caption><thead><tr>{head.Children!.map((cell, index) => <th key={index} scope="col">{cell.Text}</th>)}</tr></thead><tbody>{rows.map(row => {
     const asset = row.Children![0], selectable = asset.Kind === 'button', selected = selectable && node.Value === row.ID.slice('freeBalance/'.length);
     return <tr key={row.ID} className={selectable ? `exchange-selectable-balance${selected ? ' selected' : ''}${asset.Disabled ? ' unavailable' : ''}` : undefined} onClick={selectable ? event => {
       if (!asset.Disabled && event.target instanceof Element && !event.target.closest('button,input,label,select,a')) emit(asset.ID);
@@ -232,10 +235,9 @@ function PublicNodeView({ node, emit }: { node: Node; emit: Emit }): ReactElemen
         }
       }
       if (node.ID === 'freeDepositAmountRow') {
-        const [amount, ...actions] = node.Children || [];
-        const expected = actions.length === 1 ? ['freeDepositMax'] : actions.length === 2 ? ['freeDeposit', 'freeDepositMax'] : [];
-        if (amount?.Kind === 'entry' && amount.ID === 'field/freeDepositAmount' && expected.length && actions.every((action, index) => action.Kind === 'button' && action.ID === expected[index])) {
-          return <div className="exchange-deposit-amount"><Field node={amount} emit={emit} hideInlineError/>{actions.map(action => <PublicNode key={action.ID} node={action} emit={emit}/>)}{amount.Error && <span className="field-error exchange-deposit-amount-error" id={fieldErrorID(amount)} role="alert">{amount.Error}</span>}</div>;
+        const [amount, deposit] = node.Children || [];
+        if (node.Children?.length === 2 && amount.Kind === 'entry' && amount.ID === 'field/freeDepositAmount' && deposit.Kind === 'button' && deposit.ID === 'freeDeposit') {
+          return <div className="exchange-deposit-amount"><Field node={amount} emit={emit} hideInlineError/><PublicNode node={deposit} emit={emit}/>{amount.Error && <span className="field-error exchange-deposit-amount-error" id={fieldErrorID(amount)} role="alert">{amount.Error}</span>}</div>;
         }
       }
       if (node.ID === 'exchangeSteps') return <ExchangeSteps node={node} emit={emit}/>;
@@ -270,9 +272,8 @@ function PublicNodeView({ node, emit }: { node: Node; emit: Emit }): ReactElemen
       const refreshState = node.ID === 'refresh', lock = node.ID === 'lock';
       const icon = copy ? 'Copy address' : receive ? 'Show receive QR code' : refreshHistory ? 'Refresh history' : refreshState ? 'Refresh wallet state' : lock ? 'Lock wallet' : '';
       const loadAddress = node.ID.startsWith('addressBookLoad/'), saveAddress = node.ID.startsWith('addressBookSave/');
-      const depositMax = node.ID === 'freeDepositMax';
       const primary = /^(create12|unlock|confirmRecovery|send\/|prepare\/|stakingSend\/|exchangeConnect|exchangeSwap|wizardDeposit$|wizardMove$|wizardSwap$|wizardWithdraw$)/.test(node.ID);
-      return <button type="button" autoFocus={node.ID === 'unlock'} data-action={node.ID} className={`${copy ? 'copy-button icon-button' : icon ? 'icon-button' : ''} ${primary ? 'primary' : ''} ${loadAddress || saveAddress ? 'addressbook-action' : ''} ${depositMax ? 'deposit-max-button' : ''}`} disabled={node.Disabled} title={depositMax ? [node.Text, node.Tooltip].filter(Boolean).join('\n') : icon || node.Tooltip || (loadAddress || saveAddress ? node.Text : undefined)} aria-label={depositMax ? node.Text : icon || (loadAddress || saveAddress ? node.Text : undefined)} onClick={() => copy ? emit(node.ID, node.Value) : emit(node.ID)}>{copy ? <CopyIcon/> : receive ? <QRIcon/> : refreshHistory || refreshState ? <RefreshIcon/> : lock ? <LockIcon/> : loadAddress ? <AddressBookIcon/> : saveAddress ? <SaveAddressIcon/> : depositMax ? <span className="deposit-max-label">{node.Text}</span> : node.Text}</button>;
+      return <button type="button" autoFocus={node.ID === 'unlock'} data-action={node.ID} className={`${copy ? 'copy-button icon-button' : icon ? 'icon-button' : ''} ${primary ? 'primary' : ''} ${loadAddress || saveAddress ? 'addressbook-action' : ''}`} disabled={node.Disabled} title={icon || node.Tooltip || (loadAddress || saveAddress ? node.Text : undefined)} aria-label={icon || (loadAddress || saveAddress ? node.Text : undefined)} onClick={() => copy ? emit(node.ID, node.Value) : emit(node.ID)}>{copy ? <CopyIcon/> : receive ? <QRIcon/> : refreshHistory || refreshState ? <RefreshIcon/> : lock ? <LockIcon/> : loadAddress ? <AddressBookIcon/> : saveAddress ? <SaveAddressIcon/> : node.Text}</button>;
     }
   }
 }

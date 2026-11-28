@@ -43,6 +43,29 @@ it('updates one exact observation to unknown without preserving a formerly obser
   expect(row.querySelectorAll('th[scope="row"]')).toHaveLength(1);
 });
 
+it('shows only Unified balances on Swap without deriving transfer actions from the table', async () => {
+  const table = balances(), emit = vi.fn();
+  table.Children = table.Children!.map(row => ({ ...row, Children: [row.Children![0], row.Children![2]] }));
+  table.Children[1].Children![1].Text = '9007199254740993.12345678';
+  await render(table, emit);
+  const rendered = host.querySelector('table[aria-label="Bybit Unified balances"]')!;
+  expect(rendered.querySelector('caption')!.textContent).toBe('Bybit Unified balances');
+  expect([...rendered.querySelectorAll('thead th')].map(cell => cell.textContent)).toEqual(['Asset', 'Unified balance']);
+  expect([...rendered.querySelectorAll('tbody tr')].map(row => [...row.children].map(cell => cell.textContent))).toEqual([['BTC', '9007199254740993.12345678'], ['ZEN', 'Unavailable']]);
+  expect(host.textContent).not.toContain('Funding');
+  expect(host.querySelector('button,input,select,a,[data-action]')).toBeNull();
+  await act(async () => { rendered.querySelector('td')!.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+  expect(emit).not.toHaveBeenCalled();
+});
+
+it('does not specialize a Unified-only snapshot containing an unexpected action cell', async () => {
+  const table = balances();
+  table.Children = table.Children!.map(row => ({ ...row, Children: [row.Children![0], row.Children![2]] }));
+  table.Children[1].Children![0] = node('button', 'freeSelectTransfer/UNIFIED/BTC', 'BTC');
+  await render(table);
+  expect(host.querySelector('table,input[type="radio"]')).toBeNull();
+});
+
 it.each(['header', 'width', 'duplicate', 'interactive'])('preserves generic public nodes when a compact balance table has malformed %s data', async bad => {
   const table = balances(), emit = vi.fn();
   if (bad === 'header') table.Children![0].Children![1].Text = 'Unexpected balance';

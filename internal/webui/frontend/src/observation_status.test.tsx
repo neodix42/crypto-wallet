@@ -10,7 +10,7 @@ let root: Root, host: HTMLDivElement;
 beforeEach(() => { Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true }); host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
 afterEach(async () => { await act(async () => { root.unmount(); }); host.remove(); });
 
-it.each(['exchangeConnection', 'exchangeDeposit', 'exchangeInventory', 'exchangeDepositMax', 'spotCatalogue', 'spotMarket', 'transferOptions/FUND', 'transferOptions/UNIFIED'])('does not display the retired %s observation button, gear or automatic detail paragraph', async scope => {
+it.each(['exchangeConnection', 'exchangeDeposit', 'exchangeInventory', 'spotCatalogue', 'spotMarket', 'transferOptions/FUND', 'transferOptions/UNIFIED'])('does not display the retired %s observation button, gear or automatic detail paragraph', async scope => {
   const status = node('label', 'observationStatus/' + scope, 'Read observation', 'loading'), emit = vi.fn();
   for (const state of ['idle', 'loading', 'ready', 'error']) {
     status.Value = state;

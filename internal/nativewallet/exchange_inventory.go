@@ -48,6 +48,10 @@ func (a *App) stopFreeObservationReads() {
 		cancel()
 		delete(u.readCancels, key)
 	}
+	if r := u.coinWithdrawal; r != nil {
+		r.serial++
+		r.loading = false
+	}
 	u.balanceSerial++
 	u.balanceChecking = false
 	if r := u.automatic; r != nil {
@@ -275,13 +279,20 @@ func (a *App) freeInventoryNodes(step int, disabled bool) []webui.Node {
 	if current && r.checking {
 		status = "Reading Bybit assets and networks…"
 	}
-	balances := webui.Node{Kind: "column", ID: "freeExchangeBalancesTable", Children: []webui.Node{row(label("Asset"), label("Funding balance"), label("Unified balance"))}}
+	headers := row(label("Asset"), label("Funding balance"), label("Unified balance"))
+	if step == 3 {
+		headers = row(label("Asset"), label("Unified balance"))
+	}
+	balances := webui.Node{Kind: "column", ID: "freeExchangeBalancesTable", Children: []webui.Node{headers}}
 	from, key := "", ""
 	if step == 2 {
 		from, key = "FUND", "freeMoveAsset"
 	}
 	if step == 4 {
 		from, key = "UNIFIED", "freeReturnAsset"
+	}
+	if step == 5 && a.freeCoinWithdrawalCurrent() {
+		balances.Value = a.fields["freeWithdrawCoin"]
 	}
 	if from != "" && a.freeTransferSelectionCurrent(from) {
 		balances.Value = a.fields[key]
@@ -305,7 +316,11 @@ func (a *App) freeInventoryNodes(step int, disabled bool) []webui.Node {
 			status += " Some owned-wallet route links could not be enumerated."
 		}
 		for _, asset := range p.Rows {
-			if showZero.Value == "true" || !inventoryPoolZero(asset.Funding) || !inventoryPoolZero(asset.Unified) {
+			hideZero := inventoryPoolZero(asset.Funding) && inventoryPoolZero(asset.Unified)
+			if step == 3 {
+				hideZero = inventoryPoolZero(asset.Unified)
+			}
+			if showZero.Value == "true" || !hideZero {
 				selection := label(asset.Coin)
 				if from != "" {
 					pool := asset.Funding
@@ -315,7 +330,13 @@ func (a *App) freeInventoryNodes(step int, disabled bool) []webui.Node {
 					selection = a.button("freeSelectTransfer/"+from+"/"+asset.Coin, asset.Coin, disabled || a.busy || !inventoryPoolPositive(pool))
 					selection.Tooltip = "Select " + asset.Coin + " and fill its maximum source balance. Availability is checked before moving funds."
 				}
+				if step == 5 {
+					selection = a.button("freeSelectWithdrawal/"+asset.Coin, asset.Coin, disabled || a.busy || !inventoryPoolPositive(asset.Funding))
+				}
 				line := row(selection, inventoryBalanceCell(asset.Funding), inventoryBalanceCell(asset.Unified))
+				if step == 3 {
+					line = row(selection, inventoryBalanceCell(asset.Unified))
+				}
 				line.ID = "freeBalance/" + asset.Coin
 				balances.Children = append(balances.Children, line)
 			}

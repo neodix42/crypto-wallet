@@ -24,7 +24,7 @@ func (e *Engine) CancelExchangeConfirmed(id string) error {
 	if !known || provider.ID != x.Selected() {
 		return ErrDenied
 	}
-	account, asset, err := e.exchangeAsset(o.AccountID, o.AssetID)
+	account, asset, err := e.exchangeOperationAsset(*o)
 	if err != nil {
 		return err
 	}

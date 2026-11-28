@@ -50,6 +50,36 @@ it.each(['FUND', 'UNIFIED'])('selects and reselects only exact authored %s balan
   expect(rows[1].classList.contains('selected')).toBe(true); expect(radios[1].checked).toBe(true); expect(radios[0].checked).toBe(false);
 });
 
+it('selects an unowned SLP funding row for withdrawal without inventing a wallet, route or economic request', async () => {
+  const page = transferPage(), emit = vi.fn(), table = page.Nodes![1];
+  page.Nodes!.pop();
+  const slp = table.Children![1]; slp.ID = 'freeBalance/SLP'; slp.Children![0].Text = 'SLP';
+  for (const row of table.Children!.slice(1)) row.Children![0].ID = 'freeSelectWithdrawal/' + row.ID.slice('freeBalance/'.length);
+  table.Value = '';
+  await render(page, emit);
+  const rows = host.querySelectorAll('tbody tr'), radios = host.querySelectorAll<HTMLInputElement>('input[type="radio"]');
+  expect(radios).toHaveLength(3); expect(radios[0].labels![0].textContent).toBe('SLP');
+  await act(async () => { rows[0].querySelector('td')!.click(); });
+  expect(emit.mock.calls).toEqual([['freeSelectWithdrawal/SLP']]);
+  table.Value = 'SLP'; await render(page, emit);
+  expect(host.querySelector('tbody tr')).toBe(rows[0]); expect(rows[0].classList.contains('selected')).toBe(true); expect(radios[0].checked).toBe(true);
+  emit.mockClear();
+  await act(async () => { radios[0].click(); });
+  expect(emit.mock.calls).toEqual([['freeSelectWithdrawal/SLP']]);
+  emit.mockClear();
+  await act(async () => { radios[2].click(); rows[2].querySelector('td')!.click(); });
+  expect(emit).not.toHaveBeenCalled();
+  expect(host.querySelector('[data-action="freeWithdraw"],input[type="text"],select')).toBeNull();
+});
+
+it.each(['mismatched-coin', 'mixed-kind'])('does not specialize withdrawal rows with %s action identity', async scenario => {
+  const page = transferPage(), table = page.Nodes![1];
+  if (scenario === 'mismatched-coin') table.Children![1].Children![0].ID = 'freeSelectWithdrawal/SLP';
+  else table.Children![1].Children![0].ID = 'freeSelectWithdrawal/USDT';
+  await render(page);
+  expect(host.querySelector('table,input[type="radio"]')).toBeNull();
+});
+
 it('preserves selected row, zero-balance checkbox and edited amount through a balance-only refresh', async () => {
   const page = transferPage(), emit = vi.fn(); await render(page, emit);
   const input = host.querySelector<HTMLInputElement>('[id="wallet-field/freeMoveAmount"]')!, checkbox = host.querySelector<HTMLInputElement>('input[type="checkbox"]')!, selected = host.querySelector('tbody tr')!, radio = selected.querySelector('input')!;

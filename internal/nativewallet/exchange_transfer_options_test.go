@@ -167,7 +167,7 @@ func TestTransferOptionsPaginateAllCoinsAndKeepEditedDraftDuringRefresh(t *testi
 	}
 }
 
-func TestTransferSelectionKeepsDraftButLosesAuthorityWhenAvailabilityExpiresOrFails(t *testing.T) {
+func TestTransferSelectionKeepsLedgerCandidateWhenSeparateOptionsExpireOrFail(t *testing.T) {
 	for _, scenario := range []string{"zero", "unknown", "expired", "failed"} {
 		t.Run(scenario, func(t *testing.T) {
 			a, ui, backend := transferNativeFixture(t, 2)
@@ -198,8 +198,8 @@ func TestTransferSelectionKeepsDraftButLosesAuthorityWhenAvailabilityExpiresOrFa
 			view := a.exchangePage()
 			table, _ := findNode(view, "freeExchangeBalancesTable")
 			button, _ := findNode(view, "freeMove")
-			if len(a.freeTransferChoices("freeMoveAsset")) != 0 || table.Value != "USDT" || !button.Disabled || a.fields["freeMoveAmount"] != "2" {
-				t.Fatal("unverified funds retained authority or replaced a draft", scenario, table.Value, button, a.fields["freeMoveAmount"])
+			if len(a.freeTransferChoices("freeMoveAsset")) != 0 || table.Value != "USDT" || button.Disabled || a.fields["freeMoveAmount"] != "2" {
+				t.Fatal("separate observation blocked the explicit fresh-check action or replaced a draft", scenario, table.Value, button, a.fields["freeMoveAmount"])
 			}
 		})
 	}
@@ -241,7 +241,6 @@ func TestVenueTransferActionSendsOnlyExactCoinAmountDirectionOnceAndNoticeCannot
 			}
 			seedTransferLedger(t, a, from, map[string]string{"VENUECOIN": "7.123456789123456789"})
 			a.event(webui.Event{ID: "freeSelectTransfer/" + from + "/VENUECOIN"})
-			ui.apply(t)
 			a.event(webui.Event{ID: "field/" + amount, Value: "0.123456789123456789"})
 			a.event(webui.Event{ID: action})
 			ui.apply(t)

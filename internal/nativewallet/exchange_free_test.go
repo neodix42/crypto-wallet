@@ -168,7 +168,6 @@ func TestFreeExchangeFundingUsesActualAvailabilityWithoutCertifyingOldCredit(t *
 		t.Fatal("a safe observation silently selected a new transfer")
 	}
 	a.event(webui.Event{ID: "freeSelectTransfer/FUND/ETH"})
-	ui.apply(t)
 	if a.fields["freeMoveAmount"] != "5.99998566" {
 		t.Fatal("Funding default is not affordable", a.fields["freeMoveAmount"])
 	}
@@ -185,7 +184,7 @@ func TestFreeExchangeFundingUsesActualAvailabilityWithoutCertifyingOldCredit(t *
 	if moves != 1 || creditReads != 0 || a.wizard.credit.Ready || a.wizard.state.TransferOperation != "" || a.wizard.state.DepositOperation != saved.DepositOperation {
 		t.Fatal("custody transfer changed the old workflow or falsely approved credit")
 	}
-	if balanceReads != 3 || len(a.freeTransferChoices("freeMoveAsset")) != 0 || a.freeTransferSelectionCurrent("FUND") || a.fields["freeAccount"] != source.ID {
+	if balanceReads != 2 || len(a.freeTransferChoices("freeMoveAsset")) != 0 || a.freeTransferSelectionCurrent("FUND") || a.fields["freeAccount"] != source.ID {
 		t.Fatal("confirmed transfer retained stale safe source funds or changed deposit identity")
 	}
 }
@@ -247,19 +246,20 @@ func TestFreeExchangeInvalidMoveAmountsRequestNoAuthority(t *testing.T) {
 
 func TestFreeExchangeWithdrawalUsesExistingBalancesAndOwnedDestination(t *testing.T) {
 	a, ui, backend, source, saved := freeNativeFixture(t)
+	autoStatus(t, a)
 	a.event(webui.Event{ID: "wizardStep/5"})
-	destination := wizardDestination{AccountID: source.ID, AssetID: saved.SourceAsset, Coin: "ETH", NetworkName: "Ethereum", Address: source.Address, Precision: "8", Minimum: "0.001", Fee: "0.0001", PercentageFee: "0", Index: source.Index}
+	destination := wizardDestination{AccountID: source.ID, AssetID: saved.SourceAsset, Network: source.Network, Chain: "ETH", Coin: "ETH", NetworkName: "Ethereum", Address: source.Address, Precision: "8", Minimum: "0.001", Fee: "0.0001", PercentageFee: "0", Index: source.Index}
 	withdrawals := 0
 	backend.handler = func(_ uint64, method string, body, out any) error {
 		switch method {
+		case "exchangeInventory":
+			page := nativeInventoryPage("ETH")
+			page.Rows[0].Funding = freeInventoryPool{State: "observed", WalletBalance: "5.123456789"}
+			page.Rows[0].Unified = freeInventoryPool{State: "observed", WalletBalance: "2"}
+			return answer(out, page)
 		case "exchangeWithdrawOptions":
-			fields := freeRequestFields(t, body)
-			if fields["coin"] != "ETH" || fields["existingFunds"] != true || fields["sourceAccountId"] != source.ID {
-				t.Error("withdrawal route discovery lost owned source/current-funds scope", fields)
-			}
-			return answer(out, []wizardDestination{destination})
-		case "exchangeFundingBalances":
-			return answer(out, map[string]any{"balances": []wizardBalance{{AccountType: "FUND", Coin: "ETH", Available: "5.123456789"}, {AccountType: "UNIFIED", Coin: "ETH", Available: "2"}}})
+			assertCoinWithdrawalRead(t, method, body, source, "ETH")
+			return answer(out, readyRegisteredWithdrawalReply(destination, "", "5.123456789"))
 		case "exchangeWithdraw":
 			fields := freeRequestFields(t, body)
 			if fields["existingFunds"] != true || fields["fundingOnly"] != true || fields["accountId"] != destination.AccountID || fields["assetId"] != destination.AssetID || fields["amount"] != "5.12345678" || fields["wizardId"] != nil || fields["address"] != nil {
@@ -274,11 +274,15 @@ func TestFreeExchangeWithdrawalUsesExistingBalancesAndOwnedDestination(t *testin
 			return errors.New("unexpected withdrawal method")
 		}
 	}
-	a.wizardAction("freeRefreshWithdraw")
+	a.nextFreeInventory()
 	ui.apply(t)
-	if a.fields["freeWithdrawAmount"] != "5.12345678" || !strings.Contains(viewText(a.exchangePage()), source.Address) {
-		t.Fatal("withdrawal did not default to current balances and selected network precision")
+	a.event(webui.Event{ID: "freeSelectWithdrawal/ETH"})
+	ui.apply(t)
+	a.event(webui.Event{ID: "field/freeWithdrawalNetwork", Value: source.ID + "|ETH|"})
+	if a.fields["freeWithdrawAmount"] != "5.123456789" || !strings.Contains(viewText(a.exchangePage()), source.Address) {
+		t.Fatal("withdrawal route selection overwrote exact table MAX or lost owned address")
 	}
+	a.event(webui.Event{ID: "field/freeWithdrawAmount", Value: "5.12345678"})
 	if button, _ := findNode(a.exchangePage(), "freeWithdraw"); button.Disabled {
 		t.Fatal("missing historical swap prevented an independent affordable withdrawal")
 	}

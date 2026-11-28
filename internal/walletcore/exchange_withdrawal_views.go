@@ -217,7 +217,7 @@ func providerWithdrawalReason(status string) (string, string) {
 
 func (c *core) exchangeWithdrawalAddressStatusAt(epoch uint64, ctx context.Context, client exchangeAPI, accountID, assetID string) (exchangeWithdrawalAddressStatus, error) {
 	view := exchangeWithdrawalAddressStatus{State: "unknown", Reason: "The selected address-book entry has not been verified. This is not a global whitelist setting.", ObservedAt: time.Now().UTC().Format(time.RFC3339)}
-	account, asset, _, err := c.exchangeAsset(accountID, assetID)
+	account, asset, _, err := c.exchangeWithdrawalAsset(accountID, assetID)
 	if err != nil {
 		return view, err
 	}

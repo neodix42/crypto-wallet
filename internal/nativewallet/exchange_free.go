@@ -41,10 +41,10 @@ type exchangeFreeUI struct {
 	automatic                               *freeExchangeAutomatic
 	inventory                               *freeExchangeInventory
 	readCancels                             map[string]context.CancelFunc
-	depositMax                              *freeDepositMaximum
 	spot                                    *freeSpotUI
 	transferOptions                         map[string]*freeTransferOptions
 	transferSelections                      map[string]freeTransferSelection
+	coinWithdrawal                          *freeCoinWithdrawal
 	transferVersion                         uint64
 }
 
@@ -229,6 +229,9 @@ func (a *App) freeExchangeField(key string) bool {
 	if !strings.HasPrefix(key, "free") {
 		return false
 	}
+	if a.freeCoinWithdrawalField(key) {
+		return true
+	}
 	if a.freeSpotField(key) {
 		return true
 	}
@@ -259,6 +262,9 @@ func (a *App) freeExchangeField(key string) bool {
 		}
 	}
 	if key == "freeAccount" || key == "freeAsset" {
+		u.coinWithdrawal = nil
+		delete(a.fields, "freeWithdrawCoin")
+		delete(a.fields, "freeWithdrawalNetwork")
 		u.preview, u.balances, u.pairs, u.quote, u.destinations = nil, nil, nil, nil, nil
 		u.outputCoin, u.outputAmount, u.outputAccount = "", "", ""
 		u.transferDefaults, u.transferEdited = nil, nil
@@ -306,6 +312,18 @@ func (a *App) freePair() (wizardPair, bool) {
 }
 
 func (a *App) freeDestination() (wizardDestination, bool) {
+	if a.fields["freeWithdrawCoin"] != "" {
+		network, selected := a.freeCoinWithdrawalNetwork()
+		if !selected {
+			return wizardDestination{}, false
+		}
+		for _, destination := range a.freeData().destinations {
+			if destination.AccountID+"|"+destination.AssetID == a.fields["freeDestination"] && a.freeDestinationAllowed(destination) && a.freeCoinDestinationMatches(network, destination) {
+				return destination, true
+			}
+		}
+		return wizardDestination{}, false
+	}
 	for _, d := range a.freeData().destinations {
 		if d.AccountID+"|"+d.AssetID == a.fields["freeDestination"] && a.freeDestinationAllowed(d) {
 			return d, true
@@ -315,6 +333,22 @@ func (a *App) freeDestination() (wizardDestination, bool) {
 }
 
 func (a *App) freeDestinationAllowed(d wizardDestination) bool {
+	if a.fields["freeWithdrawCoin"] != "" {
+		if !a.freeCoinWithdrawalCurrent() {
+			return false
+		}
+		source, sourceOK := a.freeCoinWithdrawalSource()
+		account, owned := a.account(d.AccountID)
+		if !sourceOK || !owned || account.GroupIndex() != source.GroupIndex() || d.Network != account.Network || d.Address != account.Address || d.Coin != a.fields["freeWithdrawCoin"] {
+			return false
+		}
+		for _, asset := range a.network(account.Network).Assets {
+			if asset.ID == d.AssetID && exchange.LedgerAsset(asset).Symbol == d.Coin && (exchangeAssetAllowed(account, asset) || account.Family == "evm" && asset.Contract != "") {
+				return true
+			}
+		}
+		return false
+	}
 	source, _, sourceOK := a.freeSource()
 	_, selected, selectedOK := a.freeSelectedAsset("freeWithdrawAsset")
 	account, owned := a.account(d.AccountID)
@@ -371,6 +405,16 @@ func (a *App) freeHasPending(stage int, account, asset string) bool {
 }
 
 func (a *App) freeWithdrawalAvailable(coin string) string {
+	if a.fields["freeWithdrawCoin"] != "" {
+		if !a.freeCoinWithdrawalPageCurrent() || a.fields["freeWithdrawCoin"] != coin {
+			return ""
+		}
+		page := a.freeData().coinWithdrawal.page
+		if page.FundingState != "ready" {
+			return ""
+		}
+		return page.FundingAvailable
+	}
 	// Step 5 spends Funding only. Unified balances require an explicit step-4
 	// transfer; viewing or withdrawing never moves them implicitly.
 	value := wizardAvailable(a.freeData().balances, "FUND", coin)
@@ -490,7 +534,7 @@ func (a *App) freeExchangePage(step int, disabled bool) []webui.Node {
 			field.Error = "Enter a positive " + asset.Symbol + " amount with at most " + strconv.Itoa(int(asset.Decimals)) + " decimal places."
 		}
 		deposit := a.button("freeDeposit", "Deposit", blocked || !valid || !a.freePreviewCurrent() || a.freeHasPending(1, account.ID, asset.ID))
-		amountRow := row(field, deposit, a.freeDepositMaxButton(account, asset, blocked))
+		amountRow := row(field, deposit)
 		amountRow.ID = "freeDepositAmountRow"
 		nodes = append(nodes, amountRow)
 	case 2, 4:
@@ -498,37 +542,9 @@ func (a *App) freeExchangePage(step int, disabled bool) []webui.Node {
 	case 3:
 		nodes = append(nodes, a.freeSpotPage(disabled)...)
 	case 5:
-		nodes = append(nodes, heading("5. Withdraw to wallet"), a.freeAssetSelector("freeWithdrawAsset", "Asset to withdraw"), label("Withdraw from Funding only. Move Unified funds in step 4 first. Choose a supported owned-wallet destination; the total debit includes the withdrawal fee."), a.button("freeRefreshWithdraw", "Refresh withdrawal networks and balances", blocked))
-		var destinations []webui.Option
-		for _, d := range u.destinations {
-			if !a.freeDestinationAllowed(d) {
-				continue
-			}
-			destinations = append(destinations, webui.Option{ID: d.AccountID + "|" + d.AssetID, Text: d.NetworkName + " · " + d.Coin + " · " + a.groupScopeTitle(d.Index)})
-		}
-		nodes = append(nodes, a.combo("freeDestination", "Withdrawal network / wallet", destinations))
-		d, chosen := a.freeDestination()
-		if chosen {
-			nodes = append(nodes, row(node("address", "", "Owned receiving address", d.Address), node("button", "copyReceive/exchange-free-withdrawal", "Copy address", d.Address)), label("Withdrawal fee: "+d.Fee+" "+d.Coin+" · Percentage fee: "+d.PercentageFee+" · Minimum: "+d.Minimum+" · Decimals: "+d.Precision))
-		}
-		if chosen {
-			nodes = append(nodes, a.freeWithdrawalAddressNodes(d)...)
-		}
-		_, withdrawAsset, _ := a.freeSelectedAsset("freeWithdrawAsset")
-		field := a.entry("freeWithdrawAmount", "Total withdrawal debit ("+withdrawAsset.Symbol+")")
-		field.InputMode = "decimal"
-		precision, err := strconv.ParseUint(d.Precision, 10, 8)
-		available := a.freeWithdrawalAvailable(d.Coin)
-		if available != "" {
-			nodes = append(nodes, label("Funding available: "+available+" "+d.Coin))
-		}
-		valid := chosen && err == nil && precision <= 36 && wizardPositive(field.Value, uint8(precision)) && exchangeInputAtLeast(field.Value, d.Minimum) && exchangeInputAtLeast(available, field.Value)
-		if field.Value != "" && !valid {
-			field.Error = "Use the selected network's minimum and precision, within the verified available balance."
-		}
-		nodes = append(nodes, field, a.button("freeWithdraw", "Withdraw", blocked || !valid || a.freeWithdrawalBlocked(d)))
+		nodes = append(nodes, a.freeCoinWithdrawalPage(disabled)...)
 	}
-	if step != 2 && step != 4 {
+	if step != 2 && step != 4 && step != 5 {
 		nodes = append(nodes, a.freeInventoryNodes(step, disabled)...)
 	}
 	if step == 5 {
@@ -855,10 +871,10 @@ func (a *App) freeExchangeAction(id string) bool {
 	if a.selectedExchangeProvider().ID != "bybit" || a.state.Locked || !a.state.RecoveryConfirmed {
 		return true
 	}
-	if a.freeDepositMaxAction(id) {
+	if a.freeSpotAction(id) {
 		return true
 	}
-	if a.freeSpotAction(id) {
+	if a.freeCoinWithdrawalAction(id) {
 		return true
 	}
 	if a.freeVenueTransferAction(id) {
@@ -869,12 +885,8 @@ func (a *App) freeExchangeAction(id string) bool {
 	}
 	if id == "freeRefreshBalances" {
 		a.startFreeInventory(false, true)
-		if a.wizard != nil && (a.wizard.viewStep == 2 || a.wizard.viewStep == 4) {
-			from := "FUND"
-			if a.wizard.viewStep == 4 {
-				from = "UNIFIED"
-			}
-			a.startFreeTransferOptions(from, true)
+		if a.wizard != nil && a.wizard.viewStep == 5 {
+			a.startFreeCoinWithdrawalRead(true)
 		}
 		return true
 	}
@@ -1216,8 +1228,8 @@ func (a *App) nextFreeBalanceRefresh() bool {
 	if a.closed || a.state.Locked || !a.state.RecoveryConfirmed || a.busy || a.background || a.active != "exchange" || a.wizard == nil || a.wizard.free == nil || a.selectedExchangeProvider().ID != "bybit" {
 		return false
 	}
-	if a.wizard.viewStep == 2 || a.wizard.viewStep == 4 {
-		return a.nextFreeTransferOptions()
+	if a.wizard.viewStep == 2 || a.wizard.viewStep == 4 || a.wizard.viewStep == 5 && a.fields["freeWithdrawCoin"] != "" {
+		return false
 	}
 	u := a.wizard.free
 	connection, _, valid := a.freeTrackingStatus()

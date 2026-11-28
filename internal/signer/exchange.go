@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"localwallet/internal/amount"
+	"localwallet/internal/chains/evm"
 	"localwallet/internal/exchange"
 	"localwallet/internal/exchange/bybit"
 	"localwallet/internal/ipc"
@@ -407,7 +408,13 @@ func (e *Engine) prepareExchange(in ExchangeIntent, currentFunds bool) (vault.Ex
 			return vault.ExchangeOperation{}, ErrDenied
 		}
 	}
-	a, asset, err := e.exchangeAsset(in.AccountID, in.AssetID)
+	var a model.Account
+	var asset model.Asset
+	if in.Kind == "withdraw" && x.Selected() == "bybit" {
+		a, asset, err = e.exchangeWithdrawalAsset(in.AccountID, in.AssetID)
+	} else {
+		a, asset, err = e.exchangeAsset(in.AccountID, in.AssetID)
+	}
 	if err != nil {
 		return vault.ExchangeOperation{}, err
 	}
@@ -611,6 +618,9 @@ func exchangeApproval(o vault.ExchangeOperation, a model.Account, asset model.As
 			summary += fmt.Sprintf("Withdraw to your selected owned wallet\nDestination: %s\nNetwork label: %s\nExact service chain identifier: %s\nToken contract: %s\nExact withdrawal API amount: %s %s\nFee policy: %s\nEstimated additional withdrawal fee reserved: %s %s\nFees and actual recipient credit are controlled by the exchange. The API amount is preserved exactly; estimated fees are not a guaranteed maximum. Only on-chain withdrawal to this owned address is authorized.\n", withdrawal.Address, o.ChainType, withdrawal.Chain, o.ContractAddress, withdrawal.Amount, withdrawal.Coin, withdrawal.FeeMode, o.Fee, o.FeeCoin)
 			break
 		}
+		if asset.Contract != "" && !evm.IsPinnedAsset(a.Network, asset.ID) {
+			summary += fmt.Sprintf("Tracked ERC-20 receiving contract: %s\nToken symbol (untrusted metadata): %s\nToken decimals: %d\nTracking does not establish issuer or proxy safety. This authorizes only receipt at the owned wallet below.\n", asset.Contract, asset.Symbol, asset.Decimals)
+		}
 		net := "unknown"
 		if o.Fee != "" && o.FeeCoin == withdrawal.Coin {
 			gross, e1 := amount.Parse(withdrawal.Amount, 36)
@@ -671,7 +681,7 @@ func (e *Engine) AuthorizeExchange(id string) (vault.ExchangeOperation, error) {
 	var a model.Account
 	var asset model.Asset
 	if o.Venue == nil {
-		a, asset, err = e.exchangeAsset(o.AccountID, o.AssetID)
+		a, asset, err = e.exchangeOperationAsset(*o)
 		if err != nil {
 			return vault.ExchangeOperation{}, err
 		}
@@ -774,7 +784,7 @@ func (e *Engine) ExchangeAuth(req bybit.AuthRequest) (bybit.Auth, error) {
 		var account model.Account
 		var asset model.Asset
 		if found.Venue == nil {
-			account, asset, err = e.exchangeAsset(found.AccountID, found.AssetID)
+			account, asset, err = e.exchangeOperationAsset(*found)
 			if err != nil {
 				return bybit.Auth{}, ErrDenied
 			}

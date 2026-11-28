@@ -50,6 +50,11 @@ func TestFreeAllReportedAssetsRemainVisibleOnAllFiveIndependentPages(t *testing.
 	observed.Rows[0].Unified = freeInventoryPool{State: "observed", WalletBalance: "12.5"}
 	observed.Rows[1].Funding.WalletBalance = "8.125"
 	observed.Rows[1].Unified = freeInventoryPool{State: "observed", WalletBalance: "9.5"}
+	observed.Rows = append(observed.Rows,
+		freeInventoryRow{Coin: "FUNDONLY", Funding: freeInventoryPool{State: "observed", WalletBalance: "4.5"}, Unified: freeInventoryPool{State: "observed", WalletBalance: "0"}},
+		freeInventoryRow{Coin: "ALLZERO", Funding: freeInventoryPool{State: "observed", WalletBalance: "0.000"}, Unified: freeInventoryPool{State: "observed", WalletBalance: "0"}},
+	)
+	observed.Total = len(observed.Rows)
 	a.freeData().inventory = &freeExchangeInventory{page: &observed, connection: connection}
 	backend.handler = func(_ uint64, method string, _, _ any) error {
 		t.Error("navigation acquired backend authority", method)
@@ -59,22 +64,55 @@ func TestFreeAllReportedAssetsRemainVisibleOnAllFiveIndependentPages(t *testing.
 		a.event(webui.Event{ID: "wizardStep/" + step})
 		page := a.exchangePage()
 		summary, ok := findNode(page, "freeExchangeBalancesTable")
-		if !ok || summary.Kind != "column" || len(summary.Children) != 6 {
+		columns, rows := 3, 7
+		if step == "3" {
+			columns, rows = 2, 6
+		}
+		if !ok || summary.Kind != "column" || len(summary.Children) != rows {
 			t.Fatal("complete reported-asset balances missing", step, summary)
 		}
-		for _, expected := range []string{"Funding balance", "Unified balance", "USDT", "USDC", "ZEN", "BTC", "VENUECOIN", "12.5", "8.125", "9.5"} {
+		for _, expected := range []string{"Unified balance", "USDT", "USDC", "ZEN", "BTC", "VENUECOIN", "12.5", "9.5"} {
 			if !strings.Contains(viewText(summary), expected) {
 				t.Fatal("reported asset balance missing", step, expected)
 			}
 		}
-		if summary.Children[1].Children[1].Text != "0" {
-			t.Fatal("observed zero was converted to unknown", summary)
+		usdt, _ := findNode(summary.Children, "freeBalance/USDT")
+		if step == "3" {
+			if summary.Children[0].Children[1].Text != "Unified balance" || usdt.Children[1].Text != "12.5" || strings.Contains(viewText(summary), "Funding balance") || strings.Contains(viewText(summary), "8.125") {
+				t.Fatal("Swap projected Funding amounts into its Unified-only table", summary)
+			}
+		} else if summary.Children[0].Children[1].Text != "Funding balance" || usdt.Children[1].Text != "0" || !strings.Contains(viewText(summary), "8.125") {
+			t.Fatal("Funding/Unified observations or explicit zero were lost", summary)
 		}
 		for _, line := range summary.Children {
-			if line.Kind != "row" || len(line.Children) != 3 {
+			if line.Kind != "row" || len(line.Children) != columns {
 				t.Fatal("compact balances repeated network rows", step, line)
 			}
+			if step == "3" {
+				for _, cell := range line.Children {
+					if cell.Kind != "label" {
+						t.Fatal("Unified-only observations acquired row-selection authority", cell)
+					}
+				}
+			}
 		}
+		if _, found := findNode(summary.Children, "freeBalance/ALLZERO"); found {
+			t.Fatal("known zero in both pools was visible by default", step)
+		}
+		_, fundingOnly := findNode(summary.Children, "freeBalance/FUNDONLY")
+		if fundingOnly == (step == "3") {
+			t.Fatal("zero filtering did not follow the visible balance columns", step)
+		}
+		checkbox, found := findNode(page, "field/freeShowZeroBalances")
+		if !found || checkbox.Kind != "check" || checkbox.Value != "false" {
+			t.Fatal("zero-balance visibility is not explicitly default-off", checkbox)
+		}
+		a.event(webui.Event{ID: "field/freeShowZeroBalances", Value: "true"})
+		shown, _ := findNode(a.exchangePage(), "freeExchangeBalancesTable")
+		if len(shown.Children) != 8 {
+			t.Fatal("showing zero balances failed to restore each reported row", step, shown)
+		}
+		a.event(webui.Event{ID: "field/freeShowZeroBalances", Value: "false"})
 		_, catalogue := findNode(page, "freeExchangeInventoryTable")
 		if catalogue != (step == "1" || step == "5") {
 			t.Fatal("network catalogue appears outside Deposit/Withdraw", step)
@@ -195,10 +233,10 @@ func TestFreeWithdrawalSelectsUSDCAndUSDTWithExactOwnedNetworkRoutes(t *testing.
 	for _, coin := range []string{"USDT", "USDC"} {
 		t.Run(coin, func(t *testing.T) {
 			a, ui, backend, source := stablecoinFreeFixture(t)
+			autoStatus(t, a)
 			a.wizard.viewStep = 5
 			choice := freeChoiceForCoin(t, a, coin)
-			a.event(webui.Event{ID: "field/freeWithdrawAsset", Value: choice.id()})
-			d := wizardDestination{AccountID: choice.account.ID, AssetID: choice.asset.ID, Coin: coin, Address: choice.account.Address, NetworkName: a.network(choice.account.Network).Name, Index: choice.account.Index, Precision: "6", Minimum: "1", Fee: "0.1", PercentageFee: "0"}
+			d := wizardDestination{AccountID: choice.account.ID, AssetID: choice.asset.ID, Network: choice.account.Network, Chain: "ETH", Coin: coin, Address: choice.account.Address, NetworkName: a.network(choice.account.Network).Name, Index: choice.account.GroupIndex(), Precision: "6", Minimum: "1", Fee: "0.1", PercentageFee: "0"}
 			wrong := d
 			wrong.Coin = "GRAM"
 			wrongAddress := d
@@ -206,14 +244,16 @@ func TestFreeWithdrawalSelectsUSDCAndUSDTWithExactOwnedNetworkRoutes(t *testing.
 			withdrawals := 0
 			backend.handler = func(_ uint64, method string, body, out any) error {
 				switch method {
+				case "exchangeInventory":
+					page := nativeInventoryPage(coin)
+					page.Rows[0].Funding = freeInventoryPool{State: "observed", WalletBalance: "8.125"}
+					page.Rows[0].Unified = freeInventoryPool{State: "observed", WalletBalance: "100"}
+					return answer(out, page)
 				case "exchangeWithdrawOptions":
-					f := freeRequestFields(t, body)
-					if f["coin"] != coin || f["sourceAccountId"] != source.ID || f["existingFunds"] != true {
-						t.Error("withdrawal route did not use the independent stablecoin within its original group", f)
-					}
-					return answer(out, []wizardDestination{wrong, wrongAddress, d})
-				case "exchangeFundingBalances":
-					return answer(out, map[string]any{"balances": []wizardBalance{{AccountType: "FUND", Coin: coin, Available: "8.125"}, {AccountType: "UNIFIED", Coin: coin, Available: "100"}}})
+					assertCoinWithdrawalRead(t, method, body, source, coin)
+					response := readyRegisteredWithdrawalReply(d, choice.asset.Contract, "8.125")
+					response["destinations"] = []wizardDestination{wrong, wrongAddress, d}
+					return answer(out, response)
 				case "exchangeWithdraw":
 					f := freeRequestFields(t, body)
 					if f["accountId"] != d.AccountID || f["assetId"] != d.AssetID || f["amount"] != "5.125" || f["fundingOnly"] != true || f["existingFunds"] != true || f["address"] != nil {
@@ -228,8 +268,11 @@ func TestFreeWithdrawalSelectsUSDCAndUSDTWithExactOwnedNetworkRoutes(t *testing.
 					return errors.New("unexpected withdrawal method")
 				}
 			}
-			a.freeExchangeAction("freeRefreshWithdraw")
+			a.nextFreeInventory()
 			ui.apply(t)
+			a.event(webui.Event{ID: "freeSelectWithdrawal/" + coin})
+			ui.apply(t)
+			a.event(webui.Event{ID: "field/freeWithdrawalNetwork", Value: d.AccountID + "|ETH|" + choice.asset.Contract})
 			if len(a.freeData().destinations) != 1 || a.fields["freeWithdrawAmount"] != "8.125" {
 				t.Fatal("wrong coin/foreign address retained or Funding default lost", a.freeData().destinations, a.fields)
 			}
@@ -246,7 +289,7 @@ func TestFreeWithdrawalSelectsUSDCAndUSDTWithExactOwnedNetworkRoutes(t *testing.
 	}
 }
 
-func TestFreeStablecoinAutomaticRefreshIsReadOnlyAndDiscardsStaleObservations(t *testing.T) {
+func TestFreeStablecoinOptionalTransferReadIsReadOnlyAndDiscardsStaleObservations(t *testing.T) {
 	for _, change := range []string{"none", "view", "provider", "generation", "newer-funds", "error"} {
 		t.Run(change, func(t *testing.T) {
 			a, ui, backend, _ := stablecoinFreeFixture(t)
@@ -264,7 +307,7 @@ func TestFreeStablecoinAutomaticRefreshIsReadOnlyAndDiscardsStaleObservations(t 
 				page.Coins[0].Available = "7"
 				return answer(out, page)
 			}
-			if !a.nextFreeBalanceRefresh() || a.busy || a.background || a.nextFreeBalanceRefresh() || a.lastActivity != lastActivity {
+			if !a.nextFreeTransferOptions() || a.busy || a.background || a.nextFreeTransferOptions() || a.lastActivity != lastActivity {
 				t.Fatal("overview read blocked navigation, extended activity or duplicated its request")
 			}
 			switch change {
@@ -283,7 +326,7 @@ func TestFreeStablecoinAutomaticRefreshIsReadOnlyAndDiscardsStaleObservations(t 
 				t.Fatal("read-only refresh retained work or exposed an error dialog")
 			}
 			choices := a.freeTransferChoices("freeReturnAsset")
-			if change == "none" && (len(choices) != 1 || choices[0].Coin != "USDC" || choices[0].Available != "7" || a.nextFreeBalanceRefresh()) {
+			if change == "none" && (len(choices) != 1 || choices[0].Coin != "USDC" || choices[0].Available != "7" || a.nextFreeTransferOptions()) {
 				t.Fatal("fresh stablecoin pools missing or polling throttle lost")
 			}
 			if change == "newer-funds" && (len(choices) != 1 || choices[0].Available != "3") {
@@ -302,7 +345,7 @@ func TestFreeStablecoinAutomaticRefreshIsReadOnlyAndDiscardsStaleObservations(t 
 	}
 }
 
-func TestFreeStablecoinAutomaticRefreshKeepsTypedTransferAndQuoteAge(t *testing.T) {
+func TestFreeStablecoinOptionalTransferReadKeepsTypedTransferAndQuoteAge(t *testing.T) {
 	a, ui, backend, _ := stablecoinFreeFixture(t)
 	a.wizard.viewStep = 4
 	seedTransferFunds(t, a, "UNIFIED", map[string]string{"USDC": "9.5"})
@@ -319,7 +362,7 @@ func TestFreeStablecoinAutomaticRefreshKeepsTypedTransferAndQuoteAge(t *testing.
 		return answer(out, page)
 	}
 	a.freeData().transferOptions["UNIFIED"].checkedAt = time.Now().Add(-time.Minute)
-	if !a.nextFreeBalanceRefresh() {
+	if !a.nextFreeTransferOptions() {
 		t.Fatal("automatic stablecoin overview did not start")
 	}
 	ui.apply(t)

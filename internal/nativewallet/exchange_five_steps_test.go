@@ -33,8 +33,8 @@ func TestFiveStepExchangeReturnUsesUnifiedOnlyAndSeparateOriginalIdentity(t *tes
 	u.balances = []wizardBalance{{AccountType: "FUND", Coin: "ETH", Available: "100"}, {AccountType: "UNIFIED", Coin: "ETH", Available: "2.75"}}
 	u.outputCoin, u.outputAmount, u.outputAccount = "ETH", "2.5", source.ID
 	seedTransferFunds(t, a, "UNIFIED", map[string]string{"ETH": "2.75"})
-	if button, _ := findNode(a.exchangePage(), "freeReturn"); button.Disabled || a.fields["freeReturnAmount"] != "2.5" {
-		t.Fatal("verified net output did not default to an affordable Unified return")
+	if button, _ := findNode(a.exchangePage(), "freeReturn"); button.Disabled || a.fields["freeReturnAmount"] != "2.75" {
+		t.Fatal("selected Unified ledger maximum was overwritten by prior swap output")
 	}
 	a.fields["freeReturnAmount"] = "3"
 	if button, _ := findNode(a.exchangePage(), "freeReturn"); !button.Disabled {
@@ -80,13 +80,35 @@ func TestFiveStepExchangeReturnUsesUnifiedOnlyAndSeparateOriginalIdentity(t *tes
 
 func TestFiveStepExchangeWithdrawalNeverCountsUnifiedOrRequiresItsAvailability(t *testing.T) {
 	for _, unified := range []string{"", "0", "1000000"} {
-		a, _, _, source, saved := freeNativeFixture(t)
+		a, ui, backend, source, saved := freeNativeFixture(t)
+		autoStatus(t, a)
 		a.event(webui.Event{ID: "wizardStep/5"})
 		a.freeData().balances = []wizardBalance{{AccountType: "FUND", Coin: "ETH", Available: "1.25"}, {AccountType: "UNIFIED", Coin: "ETH", Available: unified}}
-		d := wizardDestination{AccountID: source.ID, AssetID: saved.SourceAsset, Coin: "ETH", Address: source.Address, Precision: "8", Minimum: "0.001", Fee: "0.0001", PercentageFee: "0"}
-		a.freeData().destinations = []wizardDestination{d}
-		a.fields["freeDestination"] = d.AccountID + "|" + d.AssetID
-		a.freeWithdrawDefault()
+		d := wizardDestination{AccountID: source.ID, AssetID: saved.SourceAsset, Network: source.Network, NetworkName: "Ethereum", Chain: "ETH", Coin: "ETH", Address: source.Address, Precision: "8", Minimum: "0.001", Fee: "0.0001", PercentageFee: "0"}
+		backend.handler = func(g uint64, method string, body, out any) error {
+			switch method {
+			case "exchangeInventory":
+				assertInventoryRead(t, g, method, body)
+				page := nativeInventoryPage("ETH")
+				page.Rows[0].Funding = freeInventoryPool{State: "observed", WalletBalance: "1.25"}
+				page.Rows[0].Unified = freeInventoryPool{State: "unknown"}
+				if unified != "" {
+					page.Rows[0].Unified = freeInventoryPool{State: "observed", WalletBalance: unified}
+				}
+				return answer(out, page)
+			case "exchangeWithdrawOptions":
+				assertCoinWithdrawalRead(t, method, body, source, "ETH")
+				return answer(out, readyRegisteredWithdrawalReply(d, "", "1.25"))
+			default:
+				t.Error("withdrawal observation acquired economic authority", method)
+				return errors.New("unexpected withdrawal observation")
+			}
+		}
+		a.nextFreeInventory()
+		ui.apply(t)
+		a.event(webui.Event{ID: "freeSelectWithdrawal/ETH"})
+		ui.apply(t)
+		a.event(webui.Event{ID: "field/freeWithdrawalNetwork", Value: source.ID + "|ETH|"})
 		if a.freeWithdrawalAvailable("ETH") != "1.25" || a.fields["freeWithdrawAmount"] != "1.25" {
 			t.Fatal("withdrawal used Unified funds or blocked known Funding", unified)
 		}

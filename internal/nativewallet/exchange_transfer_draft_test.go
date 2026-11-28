@@ -211,7 +211,6 @@ func TestRestoredGRAMTransferRefreshesSpotAndRequiresExplicitReturnSelection(t *
 	}
 	seedTransferLedger(t, a, "UNIFIED", map[string]string{"GRAM": "5"})
 	a.event(webui.Event{ID: "freeSelectTransfer/UNIFIED/GRAM"})
-	ui.apply(t)
 	page = a.exchangePage()
 	if a.fields["freeReturnAsset"] != "GRAM" || a.fields["freeReturnAmount"] != "5" {
 		t.Fatal("fresh exact five-GRAM venue funds did not replace the absent return option", a.fields)
@@ -219,7 +218,7 @@ func TestRestoredGRAMTransferRefreshesSpotAndRequiresExplicitReturnSelection(t *
 	if button, _ := findNode(page, "freeReturn"); button.Disabled {
 		t.Fatal("fresh five-GRAM return remained disabled")
 	}
-	if strings.Join(calls, ",") != "exchangeReconcile,exchangeFundingBalances,exchangeSpotQuote,exchangeTransferOptions,exchangeTransferOptions" {
+	if strings.Join(calls, ",") != "exchangeReconcile,exchangeFundingBalances,exchangeSpotQuote,exchangeTransferOptions" {
 		t.Fatal("read-only recovery acquired extra authority", calls)
 	}
 	if strings.Contains(viewText(page), "Check original") || strings.Contains(viewText(page), "Refresh original operation") {

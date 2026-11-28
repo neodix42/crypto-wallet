@@ -384,7 +384,7 @@ func (a *App) tick() {
 	if a.nextFreeAutomaticRead() {
 		return
 	}
-	if a.nextFreeDepositMax() {
+	if a.nextFreeCoinWithdrawalRead() {
 		return
 	}
 	if a.nextFreeSpotRead() {

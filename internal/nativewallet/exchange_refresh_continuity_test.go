@@ -155,8 +155,8 @@ func TestFreeBalanceReadUpdatesOnlyObservationsWhileAmountIsEdited(t *testing.T)
 			}
 			callback()
 			selected, ok := a.freeTransferSelected("freeReturnAsset")
-			if !ok || selected.Available != "5" || !reflect.DeepEqual(before, a.fields) {
-				t.Fatal("balance callback ignored a current observation or changed form state")
+			if !ok || selected.Available != "4" || !reflect.DeepEqual(before, a.fields) {
+				t.Fatal("separate safe-options callback changed the selected ledger candidate or form state")
 			}
 			var quote struct{ ObservedAt int64 }
 			if json.Unmarshal(a.freeData().quote, &quote) != nil || quote.ObservedAt != at {

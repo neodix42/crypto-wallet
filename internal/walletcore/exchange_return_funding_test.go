@@ -120,7 +120,13 @@ func TestExchangeFundingOnlyWithdrawalNeverQueriesOrMovesUnified(t *testing.T) {
 				return b, nil
 			}
 			out, err := c.handle(exchangeMessage("exchangeWithdraw", map[string]any{"amount": "0.1", "existingFunds": true, "fundingOnly": true}))
-			if !reflect.DeepEqual(queried, []string{"FUND:ETH"}) || loadWizard(t, c) != before || api.transfer.TransferID != "" {
+			queries := []string{"FUND:ETH"}
+			if scenario == "funded" {
+				// The same Funding source is checked again after exact consent;
+				// neither observation grants an implicit Unified transfer.
+				queries = append(queries, "FUND:ETH")
+			}
+			if !reflect.DeepEqual(queried, queries) || loadWizard(t, c) != before || api.transfer.TransferID != "" {
 				t.Fatal("withdrawal changed its account source, inferred transfer authority or changed historical wizard", queried, api.transfer)
 			}
 			if scenario == "funded" {

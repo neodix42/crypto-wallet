@@ -3267,7 +3267,7 @@ class WailsIconControls(unittest.TestCase):
 class WailsExchangeStepNavigation(unittest.TestCase):
     def setUp(self):
         tree=ast.parse((ROOT/'scripts/wails-wallet-test.py').read_text())
-        names=('exchange_step_target','click_exchange_step','exchange_public_field','public_label_boxes','exchange_inventory_headers','exchange_balance_headers','exchange_disconnected_context','retain_exchange_control_failure','blur_exchange_deposit_amount','exchange_transfer_geometry','exchange_zero_filter_state','observe_exchange_zero_filter_toggle','click_unverified_exchange_move','observe_exchange_inventory','account_overview_headers','address_phrase_bounds','exchange_return_visibility','observe_exchange_return','exchange_scroll_return_campaign')
+        names=('exchange_step_target','click_exchange_step','exchange_public_field','public_label_boxes','exchange_inventory_headers','exchange_balance_headers','exchange_balance_caption','exchange_unselected_withdrawal','exchange_disconnected_context','retain_exchange_control_failure','blur_exchange_deposit_amount','exchange_transfer_geometry','exchange_zero_filter_state','observe_exchange_zero_filter_toggle','click_unverified_exchange_move','observe_exchange_inventory','account_overview_headers','address_phrase_bounds','exchange_return_visibility','observe_exchange_return','exchange_scroll_return_campaign')
         self.scope={'re':re}
         exec(compile(ast.Module(body=[n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name in names],type_ignores=[]),'exchange-step-navigation','exec'),self.scope)
         self.bounds=(80,32,1440,1036)
@@ -3393,20 +3393,26 @@ class WailsExchangeStepNavigation(unittest.TestCase):
         desktop=SimpleNamespace(wait=mock.Mock(return_value=(7,'CryptoWallet')),secret_window=mock.Mock(return_value=False),geometry=mock.Mock(return_value=self.bounds))
         self.scope.update(public_rows=mock.Mock(side_effect=frames),scroll_public=mock.Mock(),desktop=desktop,PrivateWindowVisible=RuntimeError,report={})
         return desktop
-    def disconnected_inventory_frame(self,network=False):
-        compact=self.inventory_fixture(650)[:5]
+    def disconnected_inventory_frame(self,network=False,unified=False):
+        complete=self.inventory_fixture(650)
+        compact=[complete[0],*complete[3:5]] if unified else complete[:5]
+        caption=[];xx=140
+        for word in ('Bybit Unified balances' if unified else 'Bybit Funding and Unified balances').split():
+            width=len(word)*9;caption.append(self.row(word,xx,620,width));xx+=width+8
         filter_rows,picture,_=self.filter_fixture()
-        for row in filter_rows:row[7]='600'
-        picture=Image.new('RGB',(1600,1100),'white');ImageDraw.Draw(picture).rounded_rectangle((145,603,160,618),radius=2,outline=(118,118,118),fill='white')
-        return self.fixture()+filter_rows+compact+(self.inventory_fixture(850) if network else []),picture,self.bounds
+        for row in filter_rows:row[7]='560'
+        picture=Image.new('RGB',(1600,1100),'white');ImageDraw.Draw(picture).rounded_rectangle((145,563,160,578),radius=2,outline=(118,118,118),fill='white')
+        return self.fixture()+filter_rows+caption+compact+(self.inventory_fixture(850) if network else []),picture,self.bounds
     def test_inventory_observation_scrolls_and_records_only_static_disconnected_evidence(self):
-        self.observation_scope([(self.fixture(),object(),self.bounds),([],object(),self.bounds),self.disconnected_inventory_frame()])
+        self.observation_scope([(self.fixture(),object(),self.bounds),([],object(),self.bounds),self.disconnected_inventory_frame(unified=True)])
         self.scope['observe_exchange_inventory'](3)
         self.assertEqual(self.scope['scroll_public'].call_args_list,[mock.call(4,35),mock.call(5,2)])
         observed=self.scope['report']['exchangeInventoryObservations'][0]
         self.assertEqual(observed['step'],3)
         self.assertTrue(observed['disconnectedStateObservedBeforeScroll'])
-        self.assertEqual(len(observed['balanceHeaders']),3)
+        self.assertEqual(len(observed['balanceHeaders']),2)
+        self.assertTrue(observed['unifiedOnly'])
+        self.assertEqual(observed['balanceCaption'][0],140)
         self.assertEqual(observed['networkHeaders'],[])
         self.assertFalse(observed['authenticatedRowsObserved'])
         self.assertNotIn('Connect',str(observed))
@@ -3451,6 +3457,56 @@ class WailsExchangeStepNavigation(unittest.TestCase):
         for step in (2,3,4):
             self.observation_scope([self.disconnected_inventory_frame(True)]*2)
             with self.assertRaisesRegex(RuntimeError,'outside Deposit'):self.scope['observe_exchange_inventory'](step)
+    def test_unified_only_balance_headers_require_exact_columns_without_funding_or_network_headers(self):
+        rows,_,_=self.disconnected_inventory_frame(unified=True)
+        headers=self.scope['exchange_balance_headers'](rows,self.bounds,unified_only=True)
+        self.assertEqual(len(headers),2)
+        self.assertEqual(headers[1],(560,650,740,672))
+        self.assertIsNone(self.scope['exchange_balance_headers'](rows,self.bounds))
+        for bad in (rows+[self.row('Funding',300,650,90),self.row('balance',400,650,80)],
+                    rows+[self.row('Network',820,650,100)],
+                    rows+[self.row('Asset',235,650,50)],
+                    [row for row in rows if not(row[11]=='balance' and row[7]=='650')]):
+            with self.subTest(rows=bad):self.assertIsNone(self.scope['exchange_balance_headers'](bad,self.bounds,unified_only=True))
+    def test_balance_caption_is_exact_unique_owned_and_bound_above_its_table(self):
+        for unified in (False,True):
+            rows,_,_=self.disconnected_inventory_frame(unified=unified)
+            headers=self.scope['exchange_balance_headers'](rows,self.bounds,unified_only=unified)
+            caption=self.scope['exchange_balance_caption'](rows,self.bounds,headers,unified_only=unified)
+            self.assertEqual(caption[0],140);self.assertEqual(caption[1],620)
+            for mode in ('missing','duplicate','below','remote','foreign'):
+                bad=[]
+                for row in rows:
+                    if row[7]!='620':bad.append(row);continue
+                    if mode=='missing':continue
+                    changed=list(row)
+                    if mode=='below':changed[7]='700'
+                    elif mode=='remote':changed[7]='500'
+                    elif mode=='foreign':changed[6]=str(int(changed[6])+200)
+                    bad.append(changed)
+                    if mode=='duplicate':bad.append(list(changed))
+                with self.subTest(unified=unified,mode=mode):self.assertIsNone(self.scope['exchange_balance_caption'](bad,self.bounds,headers,unified_only=unified))
+    def test_disconnected_withdrawal_has_table_guidance_without_dropdown_or_fabricated_selection(self):
+        rows=self.fixture();xx=140
+        for word in 'Select an asset in the balances table'.split():
+            width=len(word)*9;rows.append(self.row(word,xx,580,width));xx+=width+8
+        state=self.scope['exchange_unselected_withdrawal'](rows,self.bounds)
+        self.assertFalse(state['assetDropdown']);self.assertFalse(state['selectedOrWithdrawn'])
+        self.assertEqual(state['authenticatedWithdrawalRowSelection'],'NOT_RUN')
+        for mode in ('missing','duplicate','split','dropdown','selected','foreign'):
+            bad=[list(row) for row in rows]
+            guidance=[list(row) for row in rows if row[7]=='580']
+            if mode=='missing':bad=[row for row in bad if row[7]!='580']
+            elif mode=='duplicate':bad+=guidance
+            elif mode=='split':bad[-1][7]='620'
+            elif mode=='foreign':
+                for row in bad:
+                    if row[7]=='580':row[6]=str(int(row[6])-200)
+            else:
+                xx=140
+                for word in ('Asset to withdraw' if mode=='dropdown' else 'Selected asset: USDT').split():
+                    width=len(word)*9;bad.append(self.row(word,xx,720,width));xx+=width+8
+            with self.subTest(mode=mode),self.assertRaises(RuntimeError):self.scope['exchange_unselected_withdrawal'](bad,self.bounds)
     def test_deposit_blur_rechecks_exact_owned_heading_private_state_and_process(self):
         heading=[self.row('Deposit',140,580,75),self.row('to',225,580,25),self.row('Funding',260,580,90)]
         for mode in ('success','private','moved','owner','missing','duplicate'):
@@ -3518,9 +3574,6 @@ class WailsExchangeStepNavigation(unittest.TestCase):
         draw.rounded_rectangle((140,713,580,757),radius=6,fill=colors['input'],outline=colors['border'])
         faded=tuple(round(.45*a+.55*b) for a,b in zip(colors['border'],colors['surface']))
         draw.rounded_rectangle((590,713,755 if step!=1 else 685,757),radius=6,fill=colors['disabled'],outline=faded)
-        if step==1:
-            rows.extend([self.row('Deposit',709,725,63),self.row('max',780,725,27),self.row('(…)',815,725,30)])
-            draw.rounded_rectangle((695,713,900,757),radius=6,fill=colors['disabled'],outline=faded)
         return rows,picture,self.bounds
     def test_compact_transfer_and_deposit_actions_require_same_row_complete_independent_controls(self):
         for step in (1,2,4):
@@ -3528,6 +3581,10 @@ class WailsExchangeStepNavigation(unittest.TestCase):
             measured=self.scope['exchange_transfer_geometry'](step,rows,picture,bounds)
             self.assertEqual(measured['input'],[140,713,580,757]);self.assertTrue(measured['sameRow'])
             self.assertEqual(measured['button'][0],590)
+        rows,picture,bounds=self.transfer_fixture(1)
+        rows.extend([self.row('Deposit',709,725,63),self.row('max',780,725,27)])
+        with self.assertRaisesRegex(RuntimeError,'Removed Deposit Max'):
+            self.scope['exchange_transfer_geometry'](1,rows,picture,bounds)
         rows,picture,bounds=self.transfer_fixture()
         for mode in ('missing','duplicate','below','broken','enabled'):
             bad=[list(row) for row in rows];frame=picture.copy()

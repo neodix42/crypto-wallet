@@ -169,6 +169,7 @@ type exchangeIntent struct {
 	ContractAddress     string                   `json:"contractAddress,omitempty"`
 	transferObservation *exchangeTransferObservation
 	venue               *exchange.VenueLedger
+	withdrawalUID       int64
 }
 
 var errExchange = errors.New("exchange request unavailable or invalid; inspect original operation before retrying")
@@ -1329,7 +1330,7 @@ func (c *core) exchangeWithdrawWithPolicyAt(epoch uint64, client exchangeAPI, ac
 	if !quote.Route.Supported || !quote.Route.WithdrawEnabled || !exchangeWithdrawalAuthority(quote.Provider, info) || !exchangePermission(info, "Withdraw") || chain.WithdrawFee == "" || !exchangeAtLeast(value, chain.WithdrawMin) {
 		return exchangeResult{}, errExchange
 	}
-	account, asset, _, err := c.exchangeAsset(accountID, assetID)
+	account, asset, _, err := c.exchangeWithdrawalAsset(accountID, assetID)
 	if err != nil {
 		return exchangeResult{}, err
 	}
@@ -1372,17 +1373,10 @@ func (c *core) exchangeWithdrawWithPolicyAt(epoch uint64, client exchangeAPI, ac
 			return exchangeResult{}, ipc.NewRequestError("INVALID_ARGUMENT")
 		}
 		ctx, cancel := c.networkContextAt(30*time.Second, epoch)
-		balance, err := client.AccountBalance(ctx, "FUND", asset.Symbol)
+		available, err := c.exchangeOwnedFundingAvailable(ctx, client, info, asset.Symbol)
 		cancel()
 		if err != nil {
 			return exchangeResult{}, exchangeReadFailure("BALANCE", err)
-		}
-		if balance.AccountType != "FUND" || balance.Balance.Coin != asset.Symbol {
-			return exchangeResult{}, exchangeReadFailure("BALANCE", bybit.ErrInvalidResponse)
-		}
-		available, err := exchangeSafeBalance(balance)
-		if err != nil {
-			return exchangeResult{}, exchangeReadFailure("BALANCE", bybit.ErrInvalidResponse)
 		}
 		if !exchangeAtLeast(available, fundsValue) {
 			return exchangeResult{}, ipc.NewRequestError("EXCHANGE_FUNDING_INSUFFICIENT")
@@ -1404,6 +1398,7 @@ func (c *core) exchangeWithdrawWithPolicyAt(epoch uint64, client exchangeAPI, ac
 	}
 	intent := exchangeIntent{WizardID: wizardID, Kind: "withdraw", AccountID: accountID, AssetID: assetID, Withdrawal: &w, Fee: fee, FeeCoin: asset.Symbol, ChainType: chain.ChainType, ContractAddress: chain.ContractAddress}
 	if fundingOnly {
+		intent.withdrawalUID = info.UserID
 		return c.executeExchangeCurrentFundsAt(epoch, client, intent)
 	}
 	return c.executeExchangeAt(epoch, client, intent)
@@ -1509,6 +1504,16 @@ func (c *core) executeExchangeModeAt(epoch uint64, client exchangeAPI, intent ex
 		var err error
 		client, err = venueTradeClientFor(client, operation)
 		if err != nil {
+			return exchangeResult{}, err
+		}
+	}
+	if currentFunds && operation.Kind == "withdraw" {
+		if err := c.recheckOwnedWithdrawalBeforeSubmit(epoch, client, operation, intent.withdrawalUID); err != nil {
+			if cancelErr := c.childCallAt(epoch, "exchangeCancel", struct {
+				ID string `json:"id"`
+			}{operation.ID}, nil); cancelErr != nil {
+				return exchangeResult{}, cancelErr
+			}
 			return exchangeResult{}, err
 		}
 	}

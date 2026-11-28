@@ -38,7 +38,7 @@ function exchangeView(step = 1): View {
   state.Pages = [{ ID: 'exchange', Title: 'Bybit Exchange', Nodes: [
     node('heading', '', 'Bybit Exchange'), steps,
     group('column', 'freeAutomaticObservations', [connection, address]),
-    ...([1, 3].includes(step) ? [group('row', 'freeSourceSelection', [account, asset])] : []),
+    ...(step === 1 ? [group('row', 'freeSourceSelection', [account, asset])] : []),
     node('label', 'freeSourceUnavailable'),
     node('label', 'freeWalletAvailable', 'Wallet available: 0.75 BTC'),
     group('column', 'freeDepositObservation', []), amount, deposit,
@@ -56,6 +56,10 @@ function exchangeView(step = 1): View {
       ])] : []),
     ]),
   ] }];
+  if (step === 3) {
+    const balances = find(state, 'freeExchangeBalancesTable');
+    balances.Children = balances.Children!.map(row => ({ ...row, Children: [row.Children![0], row.Children![2]] }));
+  }
   return state;
 }
 
@@ -176,26 +180,27 @@ describe('Exchange read-only refresh continuity', () => {
     expect(host.querySelector('main')!.textContent).not.toContain('Refreshed public inventory observation');
   });
 
-  it.each([1, 2, 3, 4, 5])('shows compact nonstablecoin Funding/Unified balances on step %i while preserving its focused draft', async step => {
+  it.each([1, 2, 3, 4, 5])('shows the appropriate compact balances on step %i while preserving its focused draft', async step => {
     let state = exchangeView(step);
     await mount(state);
     const field = 'field/' + amountFields[step - 1];
     const input = host.querySelector<HTMLInputElement>(`[id="wallet-${field}"]`)!;
     const main = host.querySelector('main')!;
-    const table = host.querySelector('table[aria-label="Bybit Funding and Unified balances"]')!;
+    const title = step === 3 ? 'Bybit Unified balances' : 'Bybit Funding and Unified balances';
+    const table = host.querySelector(`table[aria-label="${title}"]`)!;
     const inventoryScroll = host.querySelector<HTMLElement>('.exchange-compact-balances')!;
     expect(!!host.querySelector('table[aria-label="Bybit assets and networks"]')).toBe([1, 5].includes(step));
-    expect([...table.querySelectorAll('thead th')].map(cell => cell.textContent)).toEqual(['Asset', 'Funding balance', 'Unified balance']);
+    expect([...table.querySelectorAll('thead th')].map(cell => cell.textContent)).toEqual(step === 3 ? ['Asset', 'Unified balance'] : ['Asset', 'Funding balance', 'Unified balance']);
     expect([...table.querySelectorAll('tbody th[scope="row"]')].map(cell => cell.textContent)).toEqual(['BTC', 'ETH', 'USDT']);
-    expect(table.querySelector('tbody tr:nth-child(1) td:nth-child(2)')!.textContent).toBe('0.75');
-    expect(table.querySelector('tbody tr:nth-child(2) td:nth-child(3)')!.textContent).toBe('2.5');
+    expect(table.querySelector('tbody tr:nth-child(1) td')!.textContent).toBe(step === 3 ? '0.25' : '0.75');
+    expect(table.querySelector('tbody tr:nth-child(2) td:last-child')!.textContent).toBe('2.5');
     expect(host.querySelector('table[aria-label="Bybit available stablecoin funds"]')).toBeNull();
     expect(host.querySelector('[aria-current="step"]')!.textContent).toContain(String(step));
     const draft = `${step}.125`;
     await type(input, draft);
     input.setSelectionRange(2, 2); main.scrollTop = 211; inventoryScroll.scrollTop = 75;
     state = await update(state, next => {
-      find(next, 'fundBTC').Text = '0.5';
+      find(next, step === 3 ? 'unifiedBTC' : 'fundBTC').Text = '0.5';
       find(next, 'unifiedETH').Text = '3.25';
       find(next, 'observationStatus/exchangeInventory').Tooltip = 'Fresh Bybit Funding and Unified observations.';
     });
@@ -204,10 +209,10 @@ describe('Exchange read-only refresh continuity', () => {
     expect(input.value).toBe(draft);
     expect([input.selectionStart, input.selectionEnd]).toEqual([2, 2]);
     expect(host.querySelector('main')).toBe(main); expect(main.scrollTop).toBe(211);
-    expect(host.querySelector('table[aria-label="Bybit Funding and Unified balances"]')).toBe(table);
+    expect(host.querySelector(`table[aria-label="${title}"]`)).toBe(table);
     expect(host.querySelector('.exchange-compact-balances')).toBe(inventoryScroll); expect(inventoryScroll.scrollTop).toBe(75);
-    expect(table.querySelector('tbody tr:nth-child(1) td:nth-child(2)')!.textContent).toBe('0.5');
-    expect(table.querySelector('tbody tr:nth-child(2) td:nth-child(3)')!.textContent).toBe('3.25');
+    expect(table.querySelector('tbody tr:nth-child(1) td')!.textContent).toBe('0.5');
+    expect(table.querySelector('tbody tr:nth-child(2) td:last-child')!.textContent).toBe('3.25');
     const source = host.querySelector<HTMLSelectElement>('[id="wallet-field/freeAccount"]');
     if (source) expect(source.value).toBe('bitcoin-mainnet:0');
     expect(sent.filter(event => event.ID !== 'activity')).toEqual([{ ID: field, Value: draft }]);

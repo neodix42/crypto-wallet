@@ -115,6 +115,7 @@ func TestPaymentQuoteRejectsNullUnknownFieldsAndInvalidDraftsBeforeRPC(t *testin
 		`{"accountId":"public-account","asset":"unit-testnet:native","recipient":"public","amount":"1","memo":"","maximum":null}`,
 		`{"accountId":"public-account","asset":"unit-testnet:native","recipient":"public","amount":"1","memo":"","maximum":"true"}`,
 		`{"accountId":"public-account","asset":"unit-testnet:native","recipient":"public","amount":"1","memo":"","maximum":true,"seed":"forbidden"}`,
+		`{"accountId":"public-account","asset":"unit-testnet:native","recipient":"public","amount":"1","memo":"","maximum":true,"amountOnly":true}`,
 		`{"accountId":null,"asset":"unit-testnet:native","recipient":"public","amount":"1","memo":"","maximum":true}`,
 		`{"accountId":"public-account","asset":"unit-testnet:native","recipient":" ","amount":"1","memo":"","maximum":true}`,
 		`{"accountId":"public-account","asset":"unit-testnet:native","recipient":"public","amount":"1e9","memo":"","maximum":false}`,
