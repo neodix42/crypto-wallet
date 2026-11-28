@@ -2924,14 +2924,95 @@ def exchange_deposit_gear_hover():
     rows,picture,geometry=public_rows(with_picture=True,with_geometry=True)
     gear=exchange_deposit_gear_target(rows,picture,geometry)
     if desktop.secret_window():raise PrivateWindowVisible("Private dialog appeared before observation hover")
-    if desktop.geometry(desktop.wait("CryptoWallet")[0])!=geometry:raise RuntimeError("Exchange window moved before observation hover")
+    window,_=desktop.wait("CryptoWallet")
+    if desktop.geometry(window)!=geometry:raise RuntimeError("Exchange window moved before observation hover")
+    desktop.assert_dialog_owner(window)
     mod.T.XTestFakeMotionEvent(desktop.d,-1,(gear[0]+gear[2])//2,(gear[1]+gear[3])//2,0);mod.X.XFlush(desktop.d)
-    wait(lambda:"Connect Bybit to load the selected deposit address automatically" in text())
+    expected="Connect Bybit to load the selected deposit address automatically."
+    def tooltip_matches():
+        _,frame,bounds=public_rows(with_picture=True,with_geometry=True)
+        if bounds!=geometry:raise RuntimeError("Exchange window moved during observation hover")
+        box=exchange_observation_tooltip_bounds(frame,bounds,gear)
+        if box is None:return False
+        crop=frame.crop(box).convert("L")
+        if appearance["theme"]=="dark":crop=ImageOps.invert(crop)
+        data=io.BytesIO();crop.resize((crop.width*3,crop.height*3),Image.Resampling.LANCZOS).save(data,format="PNG")
+        raw=subprocess.check_output(["tesseract","stdin","stdout","--psm","6"],input=data.getvalue(),stderr=subprocess.DEVNULL,timeout=10)
+        if " ".join(raw.decode().split())!=expected:return False
+        report["exchangeTooltipMeasurement"]={"box":list(box),"exactNormalizedGuidance":True}
+        return True
+    stage("Observe the owned deposit gear's exact safe tooltip")
+    try:
+        wait(tooltip_matches)
+    except RuntimeError:
+        retain_exchange_hover_failure(geometry,gear)
+        raise
     if desktop.secret_window():raise PrivateWindowVisible("Observation hover opened a private dialog")
     if desktop.geometry(desktop.wait("CryptoWallet")[0])!=geometry:raise RuntimeError("Exchange window moved during observation hover")
+    desktop.assert_dialog_owner(window)
     desktop.park_pointer()
-    wait(lambda:"Connect Bybit to load the selected deposit address automatically" not in text())
+    stage("Dismiss the deposit gear tooltip by moving the pointer away")
+    try:
+        def dismissed():
+            _,frame,bounds=public_rows(with_picture=True,with_geometry=True)
+            if bounds!=geometry:raise RuntimeError("Exchange window moved while dismissing observation hover")
+            return exchange_observation_tooltip_bounds(frame,bounds,gear) is None
+        wait(dismissed)
+    except RuntimeError:
+        retain_exchange_hover_failure(geometry,gear)
+        raise
     report["exchangeObservationHover"]={"gear":list(gear),"safeDepositGuidanceVisible":True,"hoverOnly":True,"privatePrompt":False}
+
+def exchange_observation_tooltip_bounds(picture,geometry,gear):
+    # Bind one complete public tooltip to the measured gear using the actual
+    # chrome fill and all four borders. Another column's text cannot join it.
+    x,y,w,h=geometry
+    if picture.mode!="RGB" or min(x,y)<0 or min(w,h)<200 or x+w>picture.width or y+h>picture.height:return None
+    width=min(520,w-32)
+    seed=max(x+26,min(gear[0]+10,x+w-width-6))
+    chrome,border=palette()["chrome"],palette()["border"]
+    candidates=set()
+    rows=list(range(gear[3]+4,min(y+h-16,gear[3]+330)))+list(range(max(y+77,gear[1]-330),gear[1]-3))
+    for yy in rows:
+        if any(box[1]<yy<box[3]-1 for box in candidates):continue
+        if picture.getpixel((seed,yy))!=chrome:continue
+        left=right=seed
+        while left>x+15 and picture.getpixel((left-1,yy))==chrome:left-=1
+        while right<x+w-16 and picture.getpixel((right+1,yy))==chrome:right+=1
+        if right-left+1!=width-2:continue
+        edge=left+8;top=bottom=yy
+        while top>y+77 and picture.getpixel((edge,top-1))==chrome:top-=1
+        while bottom<y+h-16 and picture.getpixel((edge,bottom+1))==chrome:bottom+=1
+        box=(left-1,top-1,right+2,bottom+2)
+        l,t,r,b=box
+        if not(x+15<=l<r<=x+w-15 and y+77<=t<b<=y+h-15 and 35<=b-t<=320):continue
+        adjacent=4<=t-gear[3]<=16 or 4<=gear[1]-b<=16
+        near=lambda xx,zz:max(abs(a-c) for a,c in zip(picture.getpixel((xx,zz)),border))<=3
+        if adjacent and all(near(xx,zz) for xx in (l+10,(l+r)//2,r-11) for zz in (t,b-1)) and all(near(xx,(t+b)//2) for xx in (l,r-1)):
+            candidates.add(box)
+    return next(iter(candidates)) if len(candidates)==1 else None
+
+def retain_exchange_hover_failure(geometry,gear):
+    # Only the already measured public observation region is diagnostic. Never
+    # publish a prompt, credentials, a whole desktop or unowned window pixels.
+    rows,picture,current=public_rows(with_picture=True,with_geometry=True)
+    if current!=geometry:raise RuntimeError("Exchange diagnostic window changed")
+    x,y,w,h=geometry
+    crop=(x+12,max(y+201,gear[1]-70),x+w-12,min(y+h-31,gear[3]+330))
+    if not(x<crop[0]<crop[2]<x+w and y<crop[1]<crop[3]<y+h):raise RuntimeError("Exchange diagnostic crop exceeds owned bounds")
+    window=verify_public_tab_frame(geometry)
+    desktop.assert_dialog_owner(window)
+    path=REPORTS/(args.report_name+"-public-gear-hover-failure.png")
+    with tempfile.NamedTemporaryFile(dir=REPORTS,prefix="owned-public-hover-",suffix=".png",delete=False) as output:
+        temporary=pathlib.Path(output.name)
+    try:
+        picture.crop(crop).save(temporary,format="PNG")
+        if verify_public_tab_frame(geometry)!=window:raise RuntimeError("Exchange diagnostic owner changed")
+        desktop.assert_dialog_owner(window)
+        temporary.replace(path)
+        report["exchangeHoverFailure"]={"artifact":path.name,"publicCrop":list(crop),"gear":list(gear)}
+    finally:
+        temporary.unlink(missing_ok=True)
 
 def observe_exchange_inventory(number):
     # Establish the exact owned disconnected page before scrolling its public
