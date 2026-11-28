@@ -181,6 +181,71 @@ func TestQueuedLockWinsOverDialogApprovalAndOtherUIActionsStayQueued(t *testing.
 	}
 }
 
+type gatedPromptContext struct {
+	context.Context
+	entered, release chan struct{}
+	checkOnce        sync.Once
+	releaseOnce      sync.Once
+}
+
+func (ctx *gatedPromptContext) Err() error {
+	ctx.checkOnce.Do(func() {
+		close(ctx.entered)
+		<-ctx.release
+	})
+	return ctx.Context.Err()
+}
+
+func (ctx *gatedPromptContext) resume() {
+	ctx.releaseOnce.Do(func() { close(ctx.release) })
+}
+
+func TestPromptResultArbitrationPrioritizesLifecycleQueuedDuringStateCheck(t *testing.T) {
+	for _, mode := range []string{"lock", "close"} {
+		t.Run(mode, func(t *testing.T) {
+			w := newDialogWindow(t)
+			base, cancel := context.WithCancel(context.Background())
+			t.Cleanup(cancel)
+			ctx := &gatedPromptContext{Context: base, entered: make(chan struct{}), release: make(chan struct{})}
+			t.Cleanup(ctx.resume)
+			p := promptFixture()
+			w.mu.Lock()
+			w.modal, w.activeCancel = true, cancel
+			w.dialog = &dialogState{prompt: p, epoch: w.cancelEpoch}
+			epoch := w.cancelEpoch
+			w.mu.Unlock()
+			ranOrdinary := false
+			w.Dispatch(func() { ranOrdinary = true })
+			values := []string{"synthetic"}
+			result := make(chan promptResult, 1)
+			go func() {
+				reply, err := w.resolvePromptResult(ctx, epoch, p.ID, promptResult{reply: uiprompt.Reply{PromptID: p.ID, Accepted: true, Values: values}})
+				result <- promptResult{reply, err}
+			}()
+			// The decision has acquired w.mu and reached its stale-state check.
+			// Queue lifecycle work before letting it decide whether to approve.
+			select {
+			case <-ctx.entered:
+			case <-time.After(time.Second):
+				t.Fatal("prompt approval did not reach the state-check gate")
+			}
+			if mode == "lock" {
+				w.DispatchControl(w.CancelPrompt)
+			} else {
+				w.DispatchControl(w.Close)
+			}
+			ctx.resume()
+			got := dialogResult(t, result)
+			if !errors.Is(got.err, uiprompt.ErrCancelled) || got.reply.Accepted || got.reply.PromptID != p.ID || len(got.reply.Values) != 0 || values[0] != "" {
+				t.Fatal("lifecycle work queued before approval failed to cancel and scrub the exact reply")
+			}
+			if ranOrdinary || len(w.queue) != 1 || len(w.controls) != 0 || (&DialogBridge{window: w}).Snapshot() != nil {
+				t.Fatal("approval arbitration ran unrelated actions or retained the dismissed dialog")
+			}
+		})
+	}
+}
+
 type normalClipboardRecorder struct {
 	mu      sync.Mutex
 	values  []string

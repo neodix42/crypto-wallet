@@ -200,25 +200,32 @@ func (w *Window) Prompt(p uiprompt.Prompt) (uiprompt.Reply, error) {
 			}
 			return uiprompt.Reply{PromptID: p.ID}, uiprompt.ErrCancelled
 		case result := <-state.result:
-			// A queued lock/close wins over an already queued dialog reply.
-		drainControls:
-			for {
-				select {
-				case control := <-w.controls:
-					control()
-				default:
-					break drainControls
-				}
-			}
-			w.mu.Lock()
-			stale := w.closed || w.cancelEpoch != epoch || ctx.Err() != nil
-			w.mu.Unlock()
-			if stale {
-				clearReply(&result.reply)
-				return uiprompt.Reply{PromptID: p.ID}, uiprompt.ErrCancelled
-			}
-			return result.reply, result.err
+			return w.resolvePromptResult(ctx, epoch, p.ID, result)
 		}
+	}
+}
+
+func (w *Window) resolvePromptResult(ctx context.Context, epoch uint64, promptID string, result promptResult) (uiprompt.Reply, error) {
+	for {
+		w.mu.Lock()
+		stale := w.closed || w.cancelEpoch != epoch || ctx.Err() != nil
+		// This final queue check shares the approval decision's state lock.
+		// A control arriving while that lock was contended must run first.
+		select {
+		case control := <-w.controls:
+			w.mu.Unlock()
+			// Lifecycle callbacks acquire w.mu themselves. Retry the decision
+			// after they run; unrelated wallet actions stay in w.queue.
+			control()
+			continue
+		default:
+			w.mu.Unlock()
+		}
+		if stale {
+			clearReply(&result.reply)
+			return uiprompt.Reply{PromptID: promptID}, uiprompt.ErrCancelled
+		}
+		return result.reply, result.err
 	}
 }
 
