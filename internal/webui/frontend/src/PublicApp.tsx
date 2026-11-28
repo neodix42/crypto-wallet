@@ -6,6 +6,8 @@ import { appendErrorNotice } from './error_notices';
 import { ExplorerLink, TransactionTable } from './TransactionTable';
 import { AddressBookIcon, CopyIcon, ExchangeIcon, InfoIcon, LockIcon, Mark, PlusIcon, QRIcon, RefreshIcon, SaveAddressIcon, SettingsIcon } from './icons';
 import { samePublicNode } from './public_nodes';
+import { ObservationStatus } from './ObservationStatus';
+import { SearchableMarket } from './SearchableMarket';
 
 type Emit = (id: string, value?: string) => void;
 const publicFieldLimit = 4096;
@@ -61,6 +63,22 @@ function isStablecoinBalanceTable(node: Node): boolean {
 function StablecoinBalances({ node }: { node: Node }) {
   const [head, ...rows] = node.Children!;
   return <div className="exchange-balances-wrap"><table className="exchange-balances" aria-label="Bybit available stablecoin funds"><thead><tr>{head.Children!.map((cell, index) => <th key={index} scope="col">{cell.Text}</th>)}</tr></thead><tbody>{rows.map((row, index) => <tr key={row.ID || index}>{row.Children!.map((cell, column) => column === 0 ? <th key={column} scope="row">{cell.Text}</th> : <td key={column} title={cell.Tooltip}>{cell.Text}</td>)}</tr>)}</tbody></table></div>;
+}
+
+function isExchangeBalancesTable(node: Node): boolean {
+  const rows = node.Children || [], headers = ['Asset', 'Funding balance', 'Unified balance'];
+  if (node.ID !== 'freeExchangeBalancesTable' || !rows.length || !rows.every(row => row.Kind === 'row' && row.Children?.length === 3 && row.Children.every(cell => cell.Kind === 'label' && !cell.Children?.length && !cell.Options?.length))) return false;
+  if (!rows[0].Children!.every((cell, index) => cell.Text === headers[index])) return false;
+  const seen = new Set<string>();
+  return rows.slice(1).every(row => {
+    if (!row.ID.startsWith('freeBalance/') || row.ID === 'freeBalance/' || seen.has(row.ID)) return false;
+    seen.add(row.ID); return true;
+  });
+}
+
+function ExchangeBalances({ node }: { node: Node }) {
+  const [head, ...rows] = node.Children!;
+  return <div className="exchange-balances-wrap exchange-compact-balances" role="region" aria-label="Bybit Funding and Unified balances" tabIndex={0}><table className="exchange-balances" aria-label="Bybit Funding and Unified balances"><caption>Bybit Funding and Unified balances</caption><thead><tr>{head.Children!.map((cell, index) => <th key={index} scope="col">{cell.Text}</th>)}</tr></thead><tbody>{rows.map(row => <tr key={row.ID}>{row.Children!.map((cell, column) => column === 0 ? <th key={column} scope="row" title={cell.Tooltip || undefined}>{cell.Text}</th> : <td key={column} title={cell.Tooltip || undefined}>{cell.Text}</td>)}</tr>)}</tbody></table></div>;
 }
 
 function isExchangeInventoryTable(node: Node): boolean {
@@ -185,12 +203,18 @@ function PublicNodeView({ node, emit }: { node: Node; emit: Emit }): ReactElemen
   const children = () => (node.Children || []).map((child, index) => <PublicNode key={child.ID || `${child.Kind}-${index}`} node={child} emit={emit}/>);
   switch (node.Kind) {
     case 'heading': return <h2 className="node-heading" title={node.Tooltip}>{node.Text}</h2>;
-    case 'label': if (node.ID.startsWith('usdBalance/')) return <span className={`wallet-usd-balance ${node.Value}`} title={node.Tooltip} role="status">{node.Value === 'loading' && <span className="price-spinner" aria-label="Fetching USD balance"/>}{node.Text}</span>; if (node.ID.startsWith('historyInfo/')) return <HistoryInformation node={node}/>; if (node.ID === 'portfolioValuation') return <span className="portfolio-valuation" title={node.Tooltip} role="status">{node.Value === 'loading' && <span className="price-spinner" aria-label="Fetching USD value"/>}{node.Text}</span>; return node.Text ? <p className="node-label" title={node.Tooltip}>{node.Text}</p> : null;
+    case 'label': if (node.ID.startsWith('observationStatus/')) return <ObservationStatus node={node}/>; if (node.ID.startsWith('usdBalance/')) return <span className={`wallet-usd-balance ${node.Value}`} title={node.Tooltip} role="status">{node.Value === 'loading' && <span className="price-spinner" aria-label="Fetching USD balance"/>}{node.Text}</span>; if (node.ID.startsWith('historyInfo/')) return <HistoryInformation node={node}/>; if (node.ID === 'portfolioValuation') return <span className="portfolio-valuation" title={node.Tooltip} role="status">{node.Value === 'loading' && <span className="price-spinner" aria-label="Fetching USD value"/>}{node.Text}</span>; return node.Text ? <p className="node-label" title={node.Tooltip}>{node.Text}</p> : null;
     case 'separator': return <hr/>;
     case 'transactionTable': return <TransactionTable node={node}/>;
     case 'explorer': return <ExplorerLink node={node}/>;
-    case 'column': return node.ID.startsWith('bookComposer/') ? <>{children()}</> : isAssetTable(node) ? <AssetTable node={node} emit={emit}/> : isExchangeInventoryTable(node) ? <ExchangeInventory node={node}/> : isStablecoinBalanceTable(node) ? <StablecoinBalances node={node}/> : isWithdrawalRequestsTable(node) ? <WithdrawalRequests node={node}/> : <div className="node-column">{children()}</div>;
+    case 'column': return node.ID.startsWith('bookComposer/') ? <>{children()}</> : isAssetTable(node) ? <AssetTable node={node} emit={emit}/> : isExchangeBalancesTable(node) ? <ExchangeBalances node={node}/> : isExchangeInventoryTable(node) ? <ExchangeInventory node={node}/> : isStablecoinBalanceTable(node) ? <StablecoinBalances node={node}/> : isWithdrawalRequestsTable(node) ? <WithdrawalRequests node={node}/> : <div className="node-column">{children()}</div>;
     case 'row': {
+      if (node.ID === 'freeDepositAmountRow') {
+        const [amount, maximum] = node.Children || [];
+        if (node.Children?.length === 2 && amount.Kind === 'entry' && amount.ID === 'field/freeDepositAmount' && maximum.Kind === 'button' && maximum.ID === 'freeDepositMax') {
+          return <div className="exchange-deposit-amount"><Field node={amount} emit={emit} hideInlineError/><PublicNode node={maximum} emit={emit}/>{amount.Error && <span className="field-error exchange-deposit-amount-error" id={fieldErrorID(amount)} role="alert">{amount.Error}</span>}</div>;
+        }
+      }
       if (node.ID === 'exchangeSteps') return <ExchangeSteps node={node} emit={emit}/>;
       if (node.ID.startsWith('walletSections/') || node.ID === 'settingsSections') return <nav className="wallet-sections" role="tablist" aria-label={node.Text}>{(node.Children || []).map(child => <button key={child.ID} type="button" role="tab" aria-selected={child.Text === node.Value} className={child.Text === node.Value ? 'selected' : ''} disabled={child.Disabled} data-action={child.ID} onClick={() => emit(child.ID)}>{child.Text}</button>)}</nav>;
       if (node.ID.startsWith('sendAmount/')) {
@@ -215,7 +239,7 @@ function PublicNodeView({ node, emit }: { node: Node; emit: Emit }): ReactElemen
       return <div className={rowClass} title={node.Tooltip}>{children()}</div>;
     }
     case 'address': return <div className={`address-field ${/^(Receive address|Owned wallet receive address)$/.test(node.Text) ? 'receive-address-line' : ''}`} title={node.Tooltip}>{node.Text && <span className="address-label">{node.Text}{/^(Receive address|Owned wallet receive address)$/.test(node.Text) ? ':' : ''}</span>}<code className="address">{node.Value}</code></div>;
-    case 'entry': case 'combo': case 'check': return <Field node={node} emit={emit}/>;
+    case 'entry': case 'combo': case 'check': return node.Kind === 'combo' && node.ID === 'field/freePair' ? <SearchableMarket node={node} emit={emit}/> : <Field node={node} emit={emit}/>;
     case 'button': {
       if (node.ID === 'addNextAccount' || /^(?:renameWallet|deleteWallet|renameGroup|deleteGroup)\//.test(node.ID)) return null;
       const copy = node.ID.startsWith('copyReceive/'), receive = node.ID.startsWith('receive/');
@@ -223,8 +247,9 @@ function PublicNodeView({ node, emit }: { node: Node; emit: Emit }): ReactElemen
       const refreshState = node.ID === 'refresh', lock = node.ID === 'lock';
       const icon = copy ? 'Copy address' : receive ? 'Show receive QR code' : refreshHistory ? 'Refresh history' : refreshState ? 'Refresh wallet state' : lock ? 'Lock wallet' : '';
       const loadAddress = node.ID.startsWith('addressBookLoad/'), saveAddress = node.ID.startsWith('addressBookSave/');
+      const depositMax = node.ID === 'freeDepositMax';
       const primary = /^(create12|unlock|confirmRecovery|send\/|prepare\/|stakingSend\/|exchangeConnect|exchangeSwap|wizardDeposit$|wizardMove$|wizardSwap$|wizardWithdraw$)/.test(node.ID);
-      return <button type="button" autoFocus={node.ID === 'unlock'} data-action={node.ID} className={`${copy ? 'copy-button icon-button' : icon ? 'icon-button' : ''} ${primary ? 'primary' : ''} ${loadAddress || saveAddress ? 'addressbook-action' : ''}`} disabled={node.Disabled} title={icon || node.Tooltip || (loadAddress || saveAddress ? node.Text : undefined)} aria-label={icon || (loadAddress || saveAddress ? node.Text : undefined)} onClick={() => copy ? emit(node.ID, node.Value) : emit(node.ID)}>{copy ? <CopyIcon/> : receive ? <QRIcon/> : refreshHistory || refreshState ? <RefreshIcon/> : lock ? <LockIcon/> : loadAddress ? <AddressBookIcon/> : saveAddress ? <SaveAddressIcon/> : node.Text}</button>;
+      return <button type="button" autoFocus={node.ID === 'unlock'} data-action={node.ID} className={`${copy ? 'copy-button icon-button' : icon ? 'icon-button' : ''} ${primary ? 'primary' : ''} ${loadAddress || saveAddress ? 'addressbook-action' : ''} ${depositMax ? 'deposit-max-button' : ''}`} disabled={node.Disabled} title={depositMax ? [node.Text, node.Tooltip].filter(Boolean).join('\n') : icon || node.Tooltip || (loadAddress || saveAddress ? node.Text : undefined)} aria-label={depositMax ? node.Text : icon || (loadAddress || saveAddress ? node.Text : undefined)} onClick={() => copy ? emit(node.ID, node.Value) : emit(node.ID)}>{copy ? <CopyIcon/> : receive ? <QRIcon/> : refreshHistory || refreshState ? <RefreshIcon/> : lock ? <LockIcon/> : loadAddress ? <AddressBookIcon/> : saveAddress ? <SaveAddressIcon/> : depositMax ? <span className="deposit-max-label">{node.Text}</span> : node.Text}</button>;
     }
   }
 }

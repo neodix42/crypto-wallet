@@ -134,12 +134,18 @@ func TestFreeExchangeFundingUsesActualAvailabilityWithoutCertifyingOldCredit(t *
 	moves, creditReads, balanceReads := 0, 0, 0
 	backend.handler = func(_ uint64, method string, body, out any) error {
 		switch method {
-		case "exchangeFundingBalances":
+		case "exchangeTransferOptions":
 			balanceReads++
-			return answer(out, map[string]any{"balances": balances})
-		case "exchangeFundingMove":
+			page := nativeTransferPage("FUND", "ETH")
+			if balances[0].Available == "0" {
+				page.Coins = []freeTransferOption{}
+			} else {
+				page.Coins[0].Available = balances[0].Available
+			}
+			return answer(out, page)
+		case "exchangeVenueTransfer":
 			fields := freeRequestFields(t, body)
-			if fields["accountId"] != source.ID || fields["assetId"] != saved.SourceAsset || fields["amount"] != "5.99998566" || fields["wizardId"] != nil {
+			if len(fields) != 3 || fields["coin"] != "ETH" || fields["fromAccountType"] != "FUND" || fields["amount"] != "5.99998566" {
 				t.Error("current custody transfer borrowed old deposit authority", fields)
 			}
 			moves++
@@ -168,79 +174,50 @@ func TestFreeExchangeFundingUsesActualAvailabilityWithoutCertifyingOldCredit(t *
 	}
 	a.wizardAction("freeMove")
 	ui.apply(t)
+	a.nextFreeTransferOptions()
+	ui.apply(t)
 	if moves != 1 || creditReads != 0 || a.wizard.credit.Ready || a.wizard.state.TransferOperation != "" || a.wizard.state.DepositOperation != saved.DepositOperation {
 		t.Fatal("custody transfer changed the old workflow or falsely approved credit")
 	}
-	if balanceReads != 2 || wizardAvailable(a.freeData().balances, "FUND", "ETH") != "0" || wizardAvailable(a.freeData().balances, "UNIFIED", "ETH") != "5.99998566" {
-		t.Fatal("confirmed transfer did not refresh both custody pools")
+	if balanceReads != 2 || len(a.freeTransferChoices("freeMoveAsset")) != 0 || a.fields["freeMoveAsset"] != "" || a.fields["freeAccount"] != source.ID {
+		t.Fatal("confirmed transfer retained stale safe source funds or changed deposit identity")
 	}
 }
 
 func TestFreeExchangeSwapUsesUnifiedFundsRatherThanOldTransferBudget(t *testing.T) {
-	a, ui, backend, source, saved := freeNativeFixture(t)
-	saved.Step, saved.TransferOperation, saved.TransferAmount = 3, "old-internal-transfer", "0.1"
-	a.adoptWizardState(&saved)
-	a.event(webui.Event{ID: "wizardStep/3"})
-	_, asset, ok := a.freeSource()
-	if !ok {
-		t.Fatal("free source missing")
-	}
-	pair := wizardPair{ID: "eth-usdt", AccountID: source.ID, AssetID: asset.ID, Side: "Sell", QuoteCoin: "USDT", OutputCoin: "USDT", Symbol: "ETHUSDT"}
-	a.freeData().pairs = []wizardPair{pair}
-	a.fields["freePair"], a.fields["freeTradeAmount"] = pair.ID, "1"
-	quote := exchangeValidationQuote(a, source, asset, "Sell", "USDT", time.Now())
-	fields := freeRequestFields(t, quote)
-	fields["balances"] = []wizardBalance{{AccountType: "UNIFIED", Coin: "ETH", Available: "2", WalletBalance: "2"}}
-	a.freeData().quote, _ = json.Marshal(fields)
+	a, ui, backend, market := nativeSpotFixture(t, "Sell")
+	a.wizard.state.Step, a.wizard.state.TransferOperation, a.wizard.state.TransferAmount = 3, "old-internal-transfer", "0.1"
+	original := viewText(a.wizard.state)
+	q := nativeSpotQuote(market, "Sell", "2")
+	a.freeSpotState().quote = &q
+	a.fields["freeTradeAmount"] = "1"
 	swaps := 0
 	backend.handler = func(_ uint64, method string, body, out any) error {
-		switch method {
-		case "exchangeSwap":
-			request := freeRequestFields(t, body)
-			if request["unifiedOnly"] != true || request["amount"] != "1" || request["wizardId"] != nil || request["accountId"] != source.ID || request["assetId"] != asset.ID {
-				t.Error("swap lost its explicitly selected Unified-only funding policy", request)
-			}
-			swaps++
-			return answer(out, wizardResult{ID: "new-unified-swap", Kind: "swap", State: "CONFIRMED", FilledBase: "1", FilledQuote: "100.123456789", Fees: map[string]string{"USDT": "0.1"}})
-		case "exchangeWithdrawOptions":
-			request := freeRequestFields(t, body)
-			if request["existingFunds"] != true || request["coin"] != "USDT" || request["sourceAccountId"] != source.ID {
-				t.Error("withdrawal discovery did not follow the received asset/owned group", request)
-			}
-			_, output, ok := a.freeSelectedAsset("freeWithdrawAsset")
-			if !ok {
-				t.Fatal("owned output descriptor missing")
-			}
-			return answer(out, []wizardDestination{{AccountID: source.ID, AssetID: output.ID, Address: source.Address, Coin: "USDT", NetworkName: "Ethereum", Precision: "6", Minimum: "1", Fee: "1", PercentageFee: "0", Index: source.Index}})
-		case "exchangeFundingBalances":
-			return answer(out, map[string]any{"balances": []wizardBalance{{AccountType: "FUND", Coin: "USDT", Available: "1000"}, {AccountType: "UNIFIED", Coin: "USDT", Available: "500"}}})
-		case "exchangeWizardLoad":
-			return freeSavedAnswer(out, saved, []any{})
-		default:
-			t.Error("visiting Swap moved Funding or replayed another operation", method)
-			return errors.New("unexpected Swap method")
+		if method != "exchangeSpotOrder" {
+			t.Error("visiting Swap moved Funding or used a wallet-bound route", method)
+			return errors.New("unexpected Spot method")
 		}
+		request := freeRequestFields(t, body)
+		if len(request) != 4 || request["symbol"] != market.Symbol || request["side"] != "Sell" || request["amount"] != "1" || request["slippage"] != "0.5" {
+			t.Error("order substituted wallet IDs, market or amount", request)
+		}
+		swaps++
+		return answer(out, wizardResult{ID: "new-unified-swap", Kind: "swap", State: "CONFIRMED", FilledBase: "1", FilledQuote: "100.123456789", Fees: map[string]string{"BTC": "0.1"}})
 	}
 	if button, _ := findNode(a.exchangePage(), "freeSwap"); button.Disabled {
-		t.Fatal("old transfer ceiling blocked independently available Unified funds", a.freeTradeValidation())
+		t.Fatal("old transfer ceiling blocked independently verified Unified funds", a.freeSpotValidation())
 	}
 	a.wizardAction("freeSwap")
 	ui.apply(t)
-	if swaps != 1 || a.wizard.state.TransferAmount != "0.1" || a.wizard.state.SwapOperation != "" {
-		t.Fatal("new swap rewrote or reused old operation chronology")
+	if swaps != 1 || viewText(a.wizard.state) != original || len(a.freeData().operations) != 1 {
+		t.Fatal("new order rewrote an original workflow or lost its own result")
 	}
-	if a.freeData().outputCoin != "USDT" || a.freeData().outputAmount != "100.023456789" || a.freeData().outputAccount != source.ID {
-		t.Fatal("confirmed swap did not retain exact received-asset fees/net output")
+	result := a.freeData().operations[0]
+	if result.ID != "new-unified-swap" || result.FilledQuote != "100.123456789" || result.Fees["BTC"] != "0.1" {
+		t.Fatal("exact reported fill or fee amount was lost", result)
 	}
-	a.event(webui.Event{ID: "wizardStep/5"})
-	_, receivedAsset, exists := a.freeSelectedAsset("freeWithdrawAsset")
-	if !exists || a.fields["freeAccount"] != source.ID || a.fields["freeAsset"] != saved.SourceAsset || receivedAsset.Symbol != "USDT" {
-		t.Fatal("Withdraw did not select the owned received asset", a.fields["freeAccount"], receivedAsset)
-	}
-	a.wizardAction("freeRefreshWithdraw")
-	ui.apply(t)
-	if a.fields["freeWithdrawAmount"] != "100.023456" || !strings.Contains(viewText(a.exchangePage()), source.Address) {
-		t.Fatal("withdrawal default ignored exact net receipts or network precision", a.fields["freeWithdrawAmount"])
+	if a.freeData().outputCoin != "" || a.freeData().outputAmount != "" || a.freeData().outputAccount != "" {
+		t.Fatal("venue execution fabricated an owned-wallet receipt or transferable Funding balance")
 	}
 }
 
@@ -380,12 +357,13 @@ func TestFreeExchangeWriteRetainsOriginalOutcomeAfterSourceEdit(t *testing.T) {
 	a, ui, backend, source, saved := freeNativeFixture(t)
 	a.fields["freeMoveAmount"] = "1"
 	a.freeData().balances = []wizardBalance{{AccountType: "FUND", Coin: "ETH", Available: "5"}}
+	seedTransferFunds(t, a, "FUND", map[string]string{"ETH": "5"})
 	started, release := make(chan struct{}), make(chan struct{})
 	backend.handler = func(_ uint64, method string, body, out any) error {
 		switch method {
-		case "exchangeFundingMove":
+		case "exchangeVenueTransfer":
 			fields := freeRequestFields(t, body)
-			if fields["accountId"] != source.ID || fields["assetId"] != saved.SourceAsset || fields["amount"] != "1" {
+			if len(fields) != 3 || fields["coin"] != "ETH" || fields["fromAccountType"] != "FUND" || fields["amount"] != "1" {
 				t.Error("in-flight immutable write changed", fields)
 			}
 			close(started)
@@ -412,7 +390,7 @@ func TestFreeExchangeWriteRetainsOriginalOutcomeAfterSourceEdit(t *testing.T) {
 	ui.apply(t)
 	retained := false
 	for _, operation := range a.freeData().operations {
-		if operation.ID == "original-uncertain-transfer" && operation.AccountID == source.ID && operation.AssetID == saved.SourceAsset && operation.State == "UNKNOWN" {
+		if operation.ID == "original-uncertain-transfer" && operation.AccountID == "" && operation.AssetID == "" && operation.Kind == "transfer" && operation.State == "UNKNOWN" {
 			retained = true
 		}
 	}
@@ -428,12 +406,13 @@ func TestFreeExchangeRestoredUnknownMoveDoesNotGateFreshFundingAction(t *testing
 	a.exchange, _ = json.Marshal(map[string]any{"provider": "bybit", "connected": true, "wizard": saved, "wizardDepositState": "CONFIRMED", "operations": operations})
 	a.fields["freeMoveAmount"] = "1"
 	a.freeData().balances = []wizardBalance{{AccountType: "FUND", Coin: "ETH", Available: "5"}, {AccountType: "UNIFIED", Coin: "ETH", Available: "0"}}
+	seedTransferFunds(t, a, "FUND", map[string]string{"ETH": "5"})
 	moves := 0
 	backend.handler = func(_ uint64, method string, body, out any) error {
 		switch method {
-		case "exchangeFundingMove":
+		case "exchangeVenueTransfer":
 			f := freeRequestFields(t, body)
-			if f["accountId"] != source.ID || f["assetId"] != saved.SourceAsset || f["amount"] != "1" || f["id"] != nil || f["wizardId"] != nil {
+			if len(f) != 3 || f["coin"] != "ETH" || f["fromAccountType"] != "FUND" || f["amount"] != "1" {
 				t.Error("new action reused old identity or different source", f)
 			}
 			moves++
@@ -586,70 +565,51 @@ func TestFreeExchangeTrackerRetriesTransientReadsWithoutModalOrAnotherSend(t *te
 }
 
 func TestFreeExchangeAsyncSwapRemembersOriginalPairAndNetWithdrawalAsset(t *testing.T) {
+	// Compatibility for an already tracked legacy order: lookup its original ID,
+	// preserve exact net fees, and never recreate it through the removed write route.
 	for _, editedPair := range []bool{false, true} {
 		t.Run(fmt.Sprintf("edited-pair-%t", editedPair), func(t *testing.T) {
 			a, ui, backend, source, saved := freeNativeFixture(t)
 			a.event(webui.Event{ID: "wizardStep/3"})
-			_, asset, ok := a.freeSource()
-			if !ok {
-				t.Fatal("source missing")
-			}
-			pair := wizardPair{ID: "original-async-pair", AccountID: source.ID, AssetID: asset.ID, Side: "Sell", QuoteCoin: "USDT", OutputCoin: "USDT", Symbol: "ETHUSDT"}
-			a.freeData().pairs = []wizardPair{pair}
-			a.fields["freePair"], a.fields["freeTradeAmount"] = pair.ID, "1"
-			quote := freeRequestFields(t, exchangeValidationQuote(a, source, asset, "Sell", "USDT", time.Now()))
-			quote["balances"] = []wizardBalance{{AccountType: "UNIFIED", Coin: "ETH", Available: "2"}}
-			a.freeData().quote, _ = json.Marshal(quote)
-			writes, checks := 0, 0
+			pair := wizardPair{ID: "original-async-pair", AccountID: source.ID, AssetID: saved.SourceAsset, Side: "Sell", QuoteCoin: "USDT", OutputCoin: "USDT", Symbol: "ETHUSDT"}
+			a.fields["freePair"] = pair.ID
+			a.freeData().operations = []freeExchangeOperation{{Stage: 3, AccountID: source.ID, AssetID: saved.SourceAsset, pair: pair, wizardResult: wizardResult{ID: "async-original-swap", Kind: "swap", State: "PENDING"}}}
+			checks := 0
 			backend.handler = func(_ uint64, method string, body, out any) error {
-				switch method {
-				case "exchangeSwap":
-					writes++
-					if freeRequestFields(t, body)["unifiedOnly"] != true {
-						t.Error("async order lost Unified-only intent")
-					}
-					return answer(out, wizardResult{ID: "async-original-swap", Kind: "swap", State: "PENDING"})
-				case "exchangeReconcile":
-					checks++
-					if freeRequestFields(t, body)["id"] != "async-original-swap" {
-						t.Error("async lookup replaced the order identity")
-					}
-					return answer(out, wizardResult{ID: "async-original-swap", Kind: "swap", State: "CONFIRMED", FilledBase: "1", FilledQuote: "100.123456789", Fees: map[string]string{"USDT": "0.1"}})
-				case "exchangeWizardLoad":
-					return freeSavedAnswer(out, saved, []any{})
-				default:
-					t.Error("async status lookup requested unrelated authority", method)
-					return errors.New("unexpected async order method")
+				if method != "exchangeReconcile" {
+					t.Error("legacy lookup requested another write or unrelated authority", method)
+					return errors.New("unexpected authority")
 				}
-			}
-			a.wizardAction("freeSwap")
-			ui.apply(t)
-			if len(a.freeData().operations) != 1 || a.freeData().operations[0].pair.ID != pair.ID || a.freeData().outputCoin != "" {
-				t.Fatal("pending order fabricated proceeds or lost original pair metadata")
+				f := freeRequestFields(t, body)
+				if len(f) != 2 || f["provider"] != "bybit" || f["id"] != "async-original-swap" {
+					t.Error("legacy lookup replaced original identity", f)
+				}
+				checks++
+				return answer(out, wizardResult{ID: "async-original-swap", Kind: "swap", State: "CONFIRMED", FilledBase: "1", FilledQuote: "100.123456789", Fees: map[string]string{"USDT": "0.1"}})
 			}
 			if editedPair {
 				a.event(webui.Event{ID: "field/freePair", Value: "different-user-selection"})
 			}
 			if !a.nextFreeExchangeCheck() {
-				t.Fatal("pending original order was not tracked")
+				t.Fatal("pending original order stopped being tracked")
 			}
 			ui.apply(t)
-			if writes != 1 || checks != 1 || a.freeData().operations[0].ID != "async-original-swap" || a.freeData().operations[0].State != "CONFIRMED" {
-				t.Fatal("async check replayed an order or failed to retain confirmation")
+			if checks != 1 || len(a.freeData().operations) != 1 || a.freeData().operations[0].ID != "async-original-swap" || a.freeData().operations[0].State != "CONFIRMED" {
+				t.Fatal("lookup replayed or replaced an original order")
 			}
 			if editedPair {
 				if a.freeData().outputCoin != "" {
-					t.Fatal("late fill changed an edited asset selection")
+					t.Fatal("late legacy fill changed an edited selection")
 				}
 				return
 			}
 			if a.freeData().outputCoin != "USDT" || a.freeData().outputAmount != "100.023456789" || a.freeData().outputAccount != source.ID {
-				t.Fatal("async fill lost exact original output coin/net fees")
+				t.Fatal("legacy fill lost exact original net fees")
 			}
 			a.event(webui.Event{ID: "wizardStep/5"})
 			_, output, exists := a.freeSelectedAsset("freeWithdrawAsset")
 			if !exists || output.Symbol != "USDT" || a.fields["freeAccount"] != source.ID || a.fields["freeAsset"] != saved.SourceAsset {
-				t.Fatal("async completed swap did not select its owned withdrawal asset")
+				t.Fatal("legacy recorded output lost its owned withdrawal descriptor")
 			}
 		})
 	}
@@ -679,6 +639,10 @@ func TestFreeExchangeAsyncTransferRefreshesOnlyItsSelectedOriginalPools(t *testi
 						t.Error("transfer refresh read another source", fields)
 					}
 					return answer(out, map[string]any{"balances": []wizardBalance{{AccountType: "FUND", Coin: "ETH", Available: "0.25"}, {AccountType: "UNIFIED", Coin: "ETH", Available: "4.75"}}})
+				case "exchangeTransferOptions":
+					page := nativeTransferPage("FUND", "ETH")
+					page.Coins[0].Available = "0.25"
+					return answer(out, page)
 				default:
 					t.Error("confirmed transfer tracking requested another debit", method)
 					return errors.New("unexpected transfer tracker method")
@@ -703,8 +667,12 @@ func TestFreeExchangeAsyncTransferRefreshesOnlyItsSelectedOriginalPools(t *testi
 				if u.balances != nil || a.fields["freeMoveAmount"] != "" {
 					t.Fatal("old source's pool values overwrote the selected source")
 				}
-			} else if wizardAvailable(u.balances, "FUND", "ETH") != "0.25" || wizardAvailable(u.balances, "UNIFIED", "ETH") != "4.75" || a.fields["freeMoveAmount"] != "0.25" {
-				t.Fatal("async confirmation retained stale pools or old transfer default")
+			} else {
+				a.nextFreeTransferOptions()
+				ui.apply(t)
+				if wizardAvailable(u.balances, "FUND", "ETH") != "0.25" || wizardAvailable(u.balances, "UNIFIED", "ETH") != "4.75" || a.fields["freeMoveAmount"] != "0.25" {
+					t.Fatal("async confirmation retained stale pools or old transfer default")
+				}
 			}
 		})
 	}

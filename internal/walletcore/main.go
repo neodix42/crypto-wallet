@@ -75,6 +75,7 @@ type core struct {
 	newExchange     exchangeFactory
 	marketData      marketPriceReader
 	inventory       *exchangeInventoryCache
+	transferOptions map[string]*exchangeTransferOptionsCache
 }
 
 func (c *core) lock() {
@@ -497,7 +498,7 @@ func (c *core) handleAt(m ipc.Message, epoch uint64) (out any, err error) {
 		return c.nearStakingPortfolioAt(m, epoch)
 	case "nearTokenStorage", "prepareNearTokenRegistration":
 		return c.nearTokenStorageAt(m, epoch)
-	case "exchangeSettings", "exchangeStatus", "exchangeConnect", "exchangeSelect", "exchangeDisconnect", "exchangeQuote", "exchangeDepositPreview", "exchangeDeposit", "exchangeSwap", "exchangeWithdraw", "exchangeReconcile", "exchangeCancel", "exchangeWizardSave", "exchangeWizardLoad", "exchangeWizardCancel", "exchangeFundingBalances", "exchangeFundingTransfer", "exchangeFundingMove", "exchangeUnifiedMove", "exchangeSwapOptions", "exchangeWithdrawOptions", "exchangeDepositCheck", "exchangeWithdrawals", "exchangeWithdrawalAddressStatus", "exchangeInventory":
+	case "exchangeSettings", "exchangeStatus", "exchangeConnect", "exchangeSelect", "exchangeDisconnect", "exchangeQuote", "exchangeDepositPreview", "exchangeDeposit", "exchangeSwap", "exchangeWithdraw", "exchangeReconcile", "exchangeCancel", "exchangeWizardSave", "exchangeWizardLoad", "exchangeWizardCancel", "exchangeFundingBalances", "exchangeFundingTransfer", "exchangeFundingMove", "exchangeUnifiedMove", "exchangeSwapOptions", "exchangeWithdrawOptions", "exchangeDepositCheck", "exchangeWithdrawals", "exchangeWithdrawalAddressStatus", "exchangeInventory", "exchangeTransferOptions", "exchangeVenueTransfer", "exchangeSpotCatalogue", "exchangeSpotQuote", "exchangeSpotOrder":
 		return c.exchangeAt(m, epoch)
 	case "networks":
 		var networks []model.Network

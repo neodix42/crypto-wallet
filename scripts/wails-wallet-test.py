@@ -38,7 +38,7 @@ mode.add_argument("--ton-only", action="store_true", help="Actual offline TON co
 mode.add_argument("--history-layout-only", action="store_true", help="Actual offline transaction-table headers, header utility icons, Info/Refresh controls, Settings Networks RPC cancellation and acknowledged exchange selection on a disposable public profile; no credentials or funds")
 mode.add_argument("--arbitrum-copy-only", action="store_true", help="Targeted repeated Arbitrum receive-copy diagnostics after disposable public-fixture import; no spending or public RPC")
 mode.add_argument("--appearance-only", action="store_true", help="Targeted actual appearance persistence, Enter unlock and private Bybit credential layout; cancels custody confirmation without connecting")
-mode.add_argument("--exchange-only", action="store_true", help="Actual disconnected five-step Bybit full asset-inventory headers, independent reviewed selectors and amount validation using a disposable public fixture; no credentials or funds")
+mode.add_argument("--exchange-only", action="store_true", help="Actual disconnected Bybit compact balances on five steps, Deposit/Withdraw network tables, gear hover, positive-funds guards and amount validation; no credentials or funds")
 mode.add_argument("--recovery-layout-only", action="store_true", help="Targeted actual 24-word authenticated backup, initial Copy phrase visibility and small-workarea layout after public-fixture import")
 mode.add_argument("--main-row-copy-only", action="store_true", help="Targeted actual main-account Ethereum row icon and direct address copy using a public disposable phrase; no wallet opening, RPC service or payment")
 mode.add_argument("--account-layout-only", action="store_true", help="Actual account/header/wallet-child-tab layout and recipient/amount validation on a disposable public profile; no funding, successful RPC response or approval")
@@ -74,7 +74,7 @@ if args.appearance_only:
     report["scope"]="Targeted actual Light/18 px defaults, selected Settings tabs, Dark/24 px rendering and persistence after graceful restart, Enter-only unlock, and private two-field Bybit/footer layout. Disposable public fixture and API canaries only; custody confirmation is cancelled before encrypted credentials or any Bybit observation. No private pixels or values are retained."
     report["notRun"].append("Generated-root setup, backup and exact nine-wallet address comparison (appearance-only mode)")
 if args.exchange_only:
-    report["scope"]="Actual uninstrumented offline X11 Bybit wizard on a disposable public phrase: all five steps show the full asset-inventory column headers with an explicit disconnected state; independent reviewed USDT/USDC transfer/withdraw selectors, invalid drafts and free navigation are exercised. Authenticated asset rows are not observed or fabricated. No API credential, successful exchange response, balance, route or payment is fabricated."
+    report["scope"]="Actual uninstrumented offline X11 Bybit wizard on a disposable public phrase: all five steps show compact Funding/Unified balance headers; Deposit and Withdraw also show network catalogue headers. Safe gear hover, empty unverified transfer selectors/inert Move actions, reviewed USDT/USDC withdrawal selectors, Buy/Sell with unknown prices, invalid drafts and three scrolled wallet-return roundtrips are exercised. Authenticated positive holdings/options, market listings, Max value and execution remain NOT_RUN; no API credential, provider result, balance, route or payment is fabricated."
     report["notRun"].extend(["Authenticated exchange balances, transfers, orders and withdrawals", "Generated-root all-wallet recovery (targeted Exchange mode)"])
 if args.main_row_copy_only:
     report["scope"]="Targeted actual Ethereum main-account copy icon, measured public button geometry and direct native copying of the displayed public address using the disposable abandon/about phrase. The Copy icon must keep the account overview open, avoid wallet confirmation and copy the exact independent fixture address. Its separate QR icon opens the Go-owned address dialog; one Close action and Escape both dismiss without errors or clipboard changes. No RPC response, private phrase or transaction is mocked."
@@ -2875,25 +2875,87 @@ def exchange_inventory_headers(rows,geometry):
     if len(matches)!=1:return None
     return matches[0]
 
+def exchange_balance_headers(rows,geometry):
+    x,y,w,h=geometry
+    if min(x,y)<0 or min(w,h)<200 or x+w>1600 or y+h>1100:
+        raise RuntimeError("Exchange balances exceed the owned public display")
+    owned=lambda box:x+12<box[0]<box[2]<x+w-12 and y+77<box[1]<box[3]<y+h-31
+    columns=[[box for box in public_label_boxes(label,rows) if owned(box)] for label in ("Asset","Funding balance","Unified balance")]
+    extras=[box for label in ("Network","Deposit","Withdrawal") for box in public_label_boxes(label,rows) if owned(box)]
+    found=[]
+    for anchor in columns[1]:
+        center=(anchor[1]+anchor[3])/2
+        same=[[box for box in column if abs((box[1]+box[3])/2-center)<=6] for column in columns]
+        if any(len(column)!=1 for column in same):continue
+        chosen=[column[0] for column in same]
+        if any(left[2]>=right[0] for left,right in zip(chosen,chosen[1:])):continue
+        if any(abs((box[1]+box[3])/2-center)<=6 for box in extras):continue
+        found.append(chosen)
+    return found[0] if len(found)==1 else None
+
+def exchange_disconnected_context(rows,geometry):
+    x,y,w,h=geometry
+    if min(x,y)<0 or min(w,h)<200 or x+w>1600 or y+h>1100:
+        raise RuntimeError("Exchange context exceeds the owned public display")
+    owned=lambda box:x+12<box[0]<box[2]<x+w-12 and y+77<box[1]<box[3]<y+h-31
+    titles=[box for box in public_label_boxes("Bybit Exchange",rows) if owned(box)]
+    guidance=[box for box in public_label_boxes("Connect your Bybit account in Settings",rows) if owned(box)]
+    if len(titles)!=1 or len(guidance)!=1 or not 0<guidance[0][1]-titles[0][3]<=300:return None
+    return guidance[0]
+
+def exchange_deposit_gear_target(rows,picture,geometry):
+    context=exchange_disconnected_context(rows,geometry)
+    if context is None:raise RuntimeError("Disconnected Exchange context missing before gear hover")
+    x,y,w,h=geometry
+    sources=[box for box in public_label_boxes("Network / source account",rows) if x+12<box[0]<box[2]<x+w-12 and context[3]<box[1]<box[3]<y+h-31]
+    if len(sources)!=1:raise RuntimeError("Deposit source field was not unique before gear hover")
+    region=(x+12,context[3]+2,x+w-12,sources[0][1]-2)
+    buttons=sorted(public_icon_rectangles(picture,region),key=lambda box:(box[1],box[0]))
+    if "report" in globals():report.setdefault("exchangeGearMeasurements",[]).append({"region":list(region),"buttons":[list(box) for box in buttons]})
+    if len(buttons)!=2 or any(not 36<=box[2]-box[0]<=40 or not 36<=box[3]-box[1]<=40 or not(region[0]<=box[0]<box[2]<=region[2] and region[1]<=box[1]<box[3]<=region[3]) for box in buttons):
+        raise RuntimeError("Connection and deposit gears were not uniquely measured")
+    first,second=buttons
+    vertical=abs(first[0]-second[0])<=4 and 4<=second[1]-first[3]<=24
+    horizontal=abs(first[1]-second[1])<=4 and 4<=second[0]-first[2]<=24
+    if not(vertical or horizontal):raise RuntimeError("Deposit gear did not share its measured observation group")
+    return second
+
+def exchange_deposit_gear_hover():
+    rows,picture,geometry=public_rows(with_picture=True,with_geometry=True)
+    gear=exchange_deposit_gear_target(rows,picture,geometry)
+    if desktop.secret_window():raise PrivateWindowVisible("Private dialog appeared before observation hover")
+    if desktop.geometry(desktop.wait("CryptoWallet")[0])!=geometry:raise RuntimeError("Exchange window moved before observation hover")
+    mod.T.XTestFakeMotionEvent(desktop.d,-1,(gear[0]+gear[2])//2,(gear[1]+gear[3])//2,0);mod.X.XFlush(desktop.d)
+    wait(lambda:"Connect Bybit to load the selected deposit address automatically" in text())
+    if desktop.secret_window():raise PrivateWindowVisible("Observation hover opened a private dialog")
+    if desktop.geometry(desktop.wait("CryptoWallet")[0])!=geometry:raise RuntimeError("Exchange window moved during observation hover")
+    desktop.park_pointer()
+    wait(lambda:"Connect Bybit to load the selected deposit address automatically" not in text())
+    report["exchangeObservationHover"]={"gear":list(gear),"safeDepositGuidanceVisible":True,"hoverOnly":True,"privatePrompt":False}
+
 def observe_exchange_inventory(number):
-    # Read only the real disconnected table. There are no authenticated asset
-    # rows in this campaign; headers and explicit unavailability are the proof.
+    # Establish the exact owned disconnected page before scrolling its public
+    # tables. Scroll is the only action between context and table observations.
     scroll_public(4,35)
+    rows,_,context_geometry=public_rows(with_geometry=True)
+    context=exchange_disconnected_context(rows,context_geometry)
+    if context is None:raise RuntimeError("Disconnected Exchange context missing before inventory observation")
+    balances=catalogue=None
     for _ in range(8):
         rows,_,geometry=public_rows(with_geometry=True)
-        headers=exchange_inventory_headers(rows,geometry)
-        x,y,w,h=geometry
-        guidance=[box for box in public_label_boxes("Connect Bybit to read Funding and Unified assets and their networks",rows)
-                  if x+12<box[0]<box[2]<x+w-12 and y+77<box[1]<box[3]<y+h-31
-                  and headers and 0<headers[0][1]-box[3]<=300]
-        if headers and len(guidance)==1:
+        if geometry!=context_geometry:raise RuntimeError("Exchange window moved during inventory observation")
+        balances=exchange_balance_headers(rows,geometry) or balances
+        observed=exchange_inventory_headers(rows,geometry)
+        if observed and number not in (1,5):raise RuntimeError("Network catalogue appeared outside Deposit and Withdraw")
+        catalogue=observed or catalogue
+        if balances and (catalogue or number not in (1,5)):
             if desktop.secret_window():raise PrivateWindowVisible("Private dialog appeared during Exchange inventory observation")
             if desktop.geometry(desktop.wait("CryptoWallet")[0])!=geometry:
                 raise RuntimeError("Exchange window moved during inventory observation")
-            report.setdefault("exchangeInventoryObservations",[]).append({"step":number,"window":list(geometry),"headers":[list(box) for box in headers],"disconnectedGuidance":list(guidance[0]),"disconnectedStateExplicit":True,"authenticatedRowsObserved":False})
+            report.setdefault("exchangeInventoryObservations",[]).append({"step":number,"window":list(geometry),"balanceHeaders":[list(box) for box in balances],"networkHeaders":[list(box) for box in catalogue] if catalogue else [],"disconnectedGuidance":list(context),"disconnectedStateObservedBeforeScroll":True,"authenticatedRowsObserved":False})
             return
         scroll_public(5,2)
-    raise RuntimeError("Exchange full asset-inventory headers and disconnected guidance did not fit the owned viewport")
+    raise RuntimeError("Exchange compact balances and expected network headers did not fit the owned viewport")
 
 def exchange_return_visibility(kind,rows,geometry):
     x,y,w,h=geometry
@@ -2965,8 +3027,8 @@ def exchange_wizard_draft_campaign():
     choose_public_option("Asset to deposit",0)
     if "Refresh market / deposit address" in text():
         raise RuntimeError("Removed deposit-address refresh button remains visible")
-    if "selected deposit address automatically" not in text():
-        raise RuntimeError("Disconnected deposit page omitted automatic-address guidance")
+    stage("Hover the measured deposit observation gear without issuing a request")
+    exchange_deposit_gear_hover()
     def fill_deposit(value):
         stage("Validate the visible disconnected deposit amount")
         point=exchange_public_field("Deposit amount")
@@ -2982,6 +3044,7 @@ def exchange_wizard_draft_campaign():
     navigation=[]
     inventory_pages=[]
     stablecoin_selections=[]
+    unverified_transfers=[]
     for number,heading in ((3,"Swap on Spot"),(2,"Move Funding to Unified"),(4,"Move Unified to Funding"),(5,"Withdraw to wallet"),(1,"Deposit to Funding")):
         stage("Inspect full asset inventory and reviewed selectors in Exchange step "+str(number))
         scroll_public(4,35)
@@ -2990,7 +3053,17 @@ def exchange_wizard_draft_campaign():
         visible=text()
         if "Refresh Bybit status" in visible or number in (2,4) and "Refresh Funding / Unified balances" in visible:
             raise RuntimeError("Removed duplicate wizard refresh control remains visible")
-        if number in (2,4,5):
+        if number in (2,4):
+            source="Funding" if number==2 else "Unified"
+            wait(lambda:"No verified positive "+source+" transfer funds" in text())
+            if "HYPE" in text():raise RuntimeError("Unverified transfer selected a zero/unknown HYPE fallback")
+            exchange_public_field("Asset to move")
+            click("Move to Unified" if number==2 else "Move to Funding")
+            desktop.park_pointer();time.sleep(.4)
+            if desktop.secret_window():raise RuntimeError("Unverified transfer action opened authority or an error dialog")
+            wait(lambda:"No verified positive "+source+" transfer funds" in text())
+            unverified_transfers.append(number)
+        if number==5:
             label="Asset to withdraw" if number==5 else "Asset to move"
             amount="Total withdrawal debit" if number==5 else "Amount to move"
             for index,coin in ((1,"USDT"),(2,"USDC")):
@@ -3012,12 +3085,26 @@ def exchange_wizard_draft_campaign():
         scroll_public(4,35)
         navigation.append(number)
     if "Connect your Bybit account in Settings" not in text():raise RuntimeError("Disconnected navigation invented an authenticated exchange session")
-    report["exchangeWizardDraft"]={"sequentialSteps":5,"initialStep":"Deposit to Funding","freelySelectableSteps":True,"navigationSequence":navigation,"networkAndAssetSelectors":True,"fullAssetInventorySteps":inventory_pages,"authenticatedInventoryRows":"NOT_RUN","independentStablecoinSelections":stablecoin_selections,"removedManualRefreshControls":True,"automaticDepositGuidance":True,"malformedAmountsRejected":["-1","1e3","0","NaN"],"credentialsOrPayments":False,"liveAddressRead":"NOT_RUN"}
+    report["exchangeWizardDraft"]={"sequentialSteps":5,"initialStep":"Deposit to Funding","freelySelectableSteps":True,"navigationSequence":navigation,"networkAndAssetSelectors":True,"compactBalanceSteps":inventory_pages,"networkCatalogueSteps":[1,5],"authenticatedInventoryRows":"NOT_RUN","authenticatedPositiveTransferChoices":"NOT_RUN","unverifiedMoveActionsInert":unverified_transfers,"independentStablecoinWithdrawalSelections":stablecoin_selections,"removedManualRefreshControls":True,"automaticDepositGuidance":True,"malformedAmountsRejected":["-1","1e3","0","NaN"],"credentialsOrPayments":False,"liveAddressRead":"NOT_RUN"}
     passed("Actual disconnected Exchange steps navigate freely, validate deposit drafts and create no address, approval or payment")
 
 def exchange_input_campaign():
     exchange_wizard_draft_campaign()
     click_exchange_step(3,"Swap on Spot")
+    market=exchange_public_field("Spot market")
+    desktop.click(market[0]+35,market[1]+40);desktop.key("a",ctrl=True);desktop.type("BTC");desktop.park_pointer()
+    wait(lambda:"No markets match your search" in text())
+    if desktop.secret_window():raise RuntimeError("Searching an unverified spot catalogue requested authority")
+    desktop.key("Escape");desktop.park_pointer()
+    wait(lambda:"No markets match your search" not in text())
+    report["exchangeSpotSearch"]={"publicQuery":"BTC","emptyUnverifiedCatalogueExplicit":True,"marketSelectedOrInvented":False}
+    for side,index in (("Buy",0),("Sell",1)):
+        scroll_public(4,35)
+        exchange_public_field("Buy / Sell")
+        choose_public_option("Buy / Sell",index)
+        wait(lambda:"Last price: not yet verified" in text() and "Unified available: not yet verified" in text())
+        if desktop.secret_window():raise RuntimeError("Unpriced Buy/Sell selection requested authority")
+    report["exchangeSpotDirections"]={"choices":["Buy","Sell"],"lastPriceUnknown":True,"unifiedFundsUnknown":True,"authenticatedListingsOrQuote":"NOT_RUN"}
     exchange_public_field("Amount to spend")
     if "Manage existing Bybit funds" in text():raise RuntimeError("Removed legacy Bybit controls remain reachable")
     def fill(label,value):

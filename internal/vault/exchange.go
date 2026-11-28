@@ -32,25 +32,26 @@ type ExchangeCredentials struct {
 type ExchangeOperation struct {
 	// CurrentFunds is an independently approved request backed by a fresh
 	// selected-account balance observation. Absent preserves legacy digests.
-	CurrentFunds    bool   `json:"currentFunds,omitempty"`
-	ID              string `json:"id"`
-	Kind            string `json:"kind"`
-	Endpoint        string `json:"endpoint"`
-	CredentialID    string `json:"credentialId"`
-	AccountID       string `json:"accountId"`
-	AssetID         string `json:"assetId"`
-	Payload         string `json:"payload"`
-	Digest          string `json:"digest"`
-	State           string `json:"state"`
-	CreatedAt       int64  `json:"createdAt"`
-	ExpiresAt       int64  `json:"expiresAt"`
-	ExternalID      string `json:"externalId,omitempty"`
-	RejectionCode   int64  `json:"rejectionCode,omitempty"`
-	LastPrice       string `json:"lastPrice,omitempty"`
-	Fee             string `json:"fee,omitempty"`
-	FeeCoin         string `json:"feeCoin,omitempty"`
-	ChainType       string `json:"chainType,omitempty"`
-	ContractAddress string `json:"contractAddress,omitempty"`
+	CurrentFunds    bool                  `json:"currentFunds,omitempty"`
+	ID              string                `json:"id"`
+	Kind            string                `json:"kind"`
+	Endpoint        string                `json:"endpoint"`
+	CredentialID    string                `json:"credentialId"`
+	AccountID       string                `json:"accountId"`
+	AssetID         string                `json:"assetId"`
+	Payload         string                `json:"payload"`
+	Digest          string                `json:"digest"`
+	State           string                `json:"state"`
+	CreatedAt       int64                 `json:"createdAt"`
+	ExpiresAt       int64                 `json:"expiresAt"`
+	ExternalID      string                `json:"externalId,omitempty"`
+	RejectionCode   int64                 `json:"rejectionCode,omitempty"`
+	LastPrice       string                `json:"lastPrice,omitempty"`
+	Fee             string                `json:"fee,omitempty"`
+	FeeCoin         string                `json:"feeCoin,omitempty"`
+	ChainType       string                `json:"chainType,omitempty"`
+	ContractAddress string                `json:"contractAddress,omitempty"`
+	Venue           *exchange.VenueLedger `json:"venue,omitempty"`
 }
 
 func (d *ExchangeData) Selected() string {
@@ -187,7 +188,11 @@ func validateExchange(d *ExchangeData, accounts map[string]bool) error {
 		if !known || o.CurrentFunds && provider.ID != "bybit" {
 			return ErrFormat
 		}
-		if !exchangeHex(o.ID, 32) || seen[o.ID] || !accounts[o.AccountID] || !exchangeText(o.AssetID, 256, false) || !exchangeText(o.Endpoint, 128, false) || !exchangeHex(o.CredentialID, 64) || len(o.Payload) == 0 || len(o.Payload) > 8192 || !utf8.ValidString(o.Payload) || o.CreatedAt <= 0 || o.ExpiresAt <= o.CreatedAt || o.ExpiresAt-o.CreatedAt > 600 || !exchangeText(o.ExternalID, 128, true) || !exchangeText(o.LastPrice, 80, true) || !exchangeText(o.Fee, 80, true) || !exchangeText(o.FeeCoin, 24, true) || !exchangeText(o.ChainType, 80, true) || !exchangeText(o.ContractAddress, 256, true) || o.Digest != ExchangeDigest(o) {
+		walletIdentity := accounts[o.AccountID] && exchangeText(o.AssetID, 256, false)
+		if o.Venue != nil {
+			walletIdentity = provider.ID == "bybit" && o.CurrentFunds && o.AccountID == "" && o.AssetID == "" && o.ChainType == "" && o.ContractAddress == "" && o.Venue.ValidPayload(o.Kind, o.ID, o.Payload)
+		}
+		if !exchangeHex(o.ID, 32) || seen[o.ID] || !walletIdentity || !exchangeText(o.Endpoint, 128, false) || !exchangeHex(o.CredentialID, 64) || len(o.Payload) == 0 || len(o.Payload) > 8192 || !utf8.ValidString(o.Payload) || o.CreatedAt <= 0 || o.ExpiresAt <= o.CreatedAt || o.ExpiresAt-o.CreatedAt > 600 || !exchangeText(o.ExternalID, 128, true) || !exchangeText(o.LastPrice, 80, true) || !exchangeText(o.Fee, 80, true) || !exchangeText(o.FeeCoin, 24, true) || !exchangeText(o.ChainType, 80, true) || !exchangeText(o.ContractAddress, 256, true) || o.Digest != ExchangeDigest(o) {
 			return ErrFormat
 		}
 		seen[o.ID] = true

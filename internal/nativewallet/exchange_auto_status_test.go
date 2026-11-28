@@ -23,8 +23,8 @@ func TestFreeExchangeRestoredTransferAutomaticallyConfirmsAndRefreshesFiveCoinDr
 			u := a.freeData()
 			a.setFreeBalances([]wizardBalance{{AccountType: "FUND", Coin: "ETH", Available: "0.99998566"}, {AccountType: "UNIFIED", Coin: "ETH", Available: "0"}})
 			_ = a.exchangePage()
-			if a.fields["freeReturnAmount"] != "0" {
-				t.Fatal("initial suggestion was not the known zero balance")
+			if a.fields["freeReturnAmount"] != "" || a.fields["freeReturnAsset"] != "" {
+				t.Fatal("known zero became an actionable return default")
 			}
 			expected := "5"
 			if draft == "entered" {
@@ -53,6 +53,10 @@ func TestFreeExchangeRestoredTransferAutomaticallyConfirmsAndRefreshesFiveCoinDr
 						t.Error("refresh read a different owned source", f)
 					}
 					return answer(out, map[string]any{"balances": []wizardBalance{{AccountType: "FUND", Coin: "ETH", Available: "0.99998566"}, {AccountType: "UNIFIED", Coin: "ETH", Available: "5"}}})
+				case "exchangeTransferOptions":
+					page := nativeTransferPage("UNIFIED", "ETH")
+					page.Coins[0].Available = "5"
+					return answer(out, page)
 				default:
 					t.Error("automatic status acquired economic authority", method)
 					return errors.New("unexpected economic request")
@@ -67,6 +71,10 @@ func TestFreeExchangeRestoredTransferAutomaticallyConfirmsAndRefreshesFiveCoinDr
 			if strings.Join(methods, ",") != "exchangeReconcile,exchangeFundingBalances" || len(u.operations) != 1 || u.operations[0].ID != original.ID || !u.operations[0].restored || u.operations[0].State != "CONFIRMED" {
 				t.Fatal("restore did not retain its independent original", methods, u.operations)
 			}
+			if !a.nextFreeTransferOptions() {
+				t.Fatal("confirmed funds did not schedule fresh safe options")
+			}
+			ui.apply(t)
 			if a.fields["freeReturnAmount"] != expected {
 				t.Fatal("automatic observation replaced a user draft", draft, a.fields)
 			}

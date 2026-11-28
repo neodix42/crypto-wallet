@@ -56,6 +56,7 @@ func TestAllowlistedReadSchemasAndCanonicalization(t *testing.T) {
 		readRequest("/v5/asset/deposit/query-address", "chainType=TON&coin=TON"),
 		readRequest("/v5/asset/transfer/query-account-coin-balance", "accountType=FUND&coin=ETH&toAccountType=UNIFIED&withTransferSafeAmount=1"),
 		readRequest("/v5/market/instruments-info", "category=spot&symbol=ETHUSDT"),
+		readRequest("/v5/market/instruments-info", "category=spot"),
 		readRequest("/v5/market/tickers", "category=spot&symbol=ETHUSDT"),
 		readRequest("/v5/account/fee-rate", "category=spot&symbol=TONUSDT"),
 		readRequest("/v5/order/realtime", "category=spot&orderLinkId=order1&symbol=ETHUSDT"),
@@ -91,7 +92,8 @@ func TestAllowlistedReadSchemasAndCanonicalization(t *testing.T) {
 				copyQ, _ := url.ParseQuery(r.Payload)
 				copyQ.Del(key)
 				changed.Payload = copyQ.Encode()
-				if key != "cursor" && ValidateAuthRequest(changed) == nil {
+				optional := key == "cursor" || r.Path == "/v5/market/instruments-info" && key == "symbol"
+				if !optional && ValidateAuthRequest(changed) == nil {
 					t.Fatal("missing required", key)
 				}
 				copyQ, _ = url.ParseQuery(r.Payload)
@@ -129,7 +131,7 @@ func TestCanonicalPostSchemasRejectAdditionalAuthority(t *testing.T) {
 			}
 		})
 	}
-	orderMutations := []func(*SpotOrder){func(o *SpotOrder) { o.Category = "linear" }, func(o *SpotOrder) { o.Symbol = "ETHBTC" }, func(o *SpotOrder) { o.Side = "Transfer" }, func(o *SpotOrder) { o.OrderType = "Limit" }, func(o *SpotOrder) { o.Qty = "0" }, func(o *SpotOrder) { o.Qty = "1e5" }, func(o *SpotOrder) { o.MarketUnit = "quoteCoin" }, func(o *SpotOrder) { o.IsLeverage = 1 }, func(o *SpotOrder) { o.SlippageToleranceType = "TickSize" }, func(o *SpotOrder) { o.SlippageTolerance = "0.001" }, func(o *SpotOrder) { o.SlippageTolerance = "10.01" }, func(o *SpotOrder) { o.OrderLinkID = "" }}
+	orderMutations := []func(*SpotOrder){func(o *SpotOrder) { o.Category = "linear" }, func(o *SpotOrder) { o.Symbol = "ETH/BTC" }, func(o *SpotOrder) { o.Side = "Transfer" }, func(o *SpotOrder) { o.OrderType = "Limit" }, func(o *SpotOrder) { o.Qty = "0" }, func(o *SpotOrder) { o.Qty = "1e5" }, func(o *SpotOrder) { o.MarketUnit = "quoteCoin" }, func(o *SpotOrder) { o.IsLeverage = 1 }, func(o *SpotOrder) { o.SlippageToleranceType = "TickSize" }, func(o *SpotOrder) { o.SlippageTolerance = "0.001" }, func(o *SpotOrder) { o.SlippageTolerance = "10.01" }, func(o *SpotOrder) { o.OrderLinkID = "" }}
 	for _, mutate := range orderMutations {
 		o := fixtureOrder()
 		mutate(&o)

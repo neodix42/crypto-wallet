@@ -35,8 +35,30 @@ func (*cancellableExchangeReadAPI) UnifiedTransferBalances(context.Context, []st
 	return bybit.InventoryAccount{}, nil
 }
 
+func (a *cancellableExchangeReadAPI) SpotCatalogue(ctx context.Context) ([]bybit.SpotMarket, error) {
+	return nil, a.block(ctx)
+}
+func (a *cancellableExchangeReadAPI) VenueSpotInstrument(ctx context.Context, _ string) (bybit.Instrument, error) {
+	return bybit.Instrument{}, a.block(ctx)
+}
+func (a *cancellableExchangeReadAPI) VenueSpotTicker(ctx context.Context, symbol string) (bybit.Ticker, error) {
+	return a.SpotTicker(ctx, symbol)
+}
+func (a *cancellableExchangeReadAPI) VenueSpotFeeRate(ctx context.Context, symbol string) (bybit.FeeRate, error) {
+	return a.SpotFeeRate(ctx, symbol)
+}
+func (a *cancellableExchangeReadAPI) CreateVenueSpotOrder(context.Context, bybit.SpotOrder, string, string) (bybit.OrderAcknowledgement, error) {
+	panic("read cannot trade")
+}
+func (a *cancellableExchangeReadAPI) VenueFindOrder(context.Context, string, string) (*bybit.Order, error) {
+	panic("catalogue read cannot reconcile")
+}
+func (a *cancellableExchangeReadAPI) VenueExecutions(context.Context, string, string, string) (bybit.ExecutionPage, error) {
+	panic("catalogue read cannot read executions")
+}
+
 func TestExchangeObservationCancellationStopsOnlyBoundReadWithoutEconomicEffects(t *testing.T) {
-	for _, method := range []string{"exchangeInventory", "exchangeDepositPreview", "exchangeFundingBalances", "exchangeWithdrawOptions"} {
+	for _, method := range []string{"exchangeInventory", "exchangeDepositPreview", "exchangeFundingBalances", "exchangeWithdrawOptions", "exchangeTransferOptions", "exchangeSpotCatalogue", "exchangeSpotQuote"} {
 		for _, queued := range []bool{false, true} {
 			name := method + "/active"
 			if queued {
@@ -47,8 +69,12 @@ func TestExchangeObservationCancellationStopsOnlyBoundReadWithoutEconomicEffects
 				api := &cancellableExchangeReadAPI{fixtureExchangeAPI: original, started: make(chan context.Context, 1)}
 				c.newExchange = func(string, bybit.Authorizer) (exchangeAPI, error) { return api, nil }
 				request := exchangeMessage(method, nil)
-				if method == "exchangeInventory" {
+				if method == "exchangeInventory" || method == "exchangeSpotCatalogue" {
 					request = message(method, struct{}{})
+				} else if method == "exchangeSpotQuote" {
+					request = message(method, map[string]string{"symbol": "DOGEBTC", "side": "Buy"})
+				} else if method == "exchangeTransferOptions" {
+					request = message(method, map[string]string{"fromAccountType": "FUND"})
 				} else if method == "exchangeWithdrawOptions" {
 					request = message(method, map[string]any{"coin": "ETH", "existingFunds": true, "sourceAccountId": "exchange-account"})
 				}
@@ -108,7 +134,7 @@ func TestExchangeObservationCancellationStopsOnlyBoundReadWithoutEconomicEffects
 
 func TestExchangeObservationControlsCannotCancelEconomicOrUnapprovedMethods(t *testing.T) {
 	c, _ := fakeCoordinator(t, &publicAdapter{}, nil)
-	for _, method := range []string{"exchangeDeposit", "exchangeSwap", "exchangeWithdraw", "exchangeFundingMove", "exchangeUnifiedMove", "exchangeFundingTransfer", "exchangeDepositCheck", "exchangeReconcile", "exchangeAuthorize", "exchangeQuote", "exchangeStatus", "prepare", "send", "sign"} {
+	for _, method := range []string{"exchangeDeposit", "exchangeSwap", "exchangeWithdraw", "exchangeFundingMove", "exchangeUnifiedMove", "exchangeFundingTransfer", "exchangeDepositCheck", "exchangeReconcile", "exchangeAuthorize", "exchangeQuote", "exchangeStatus", "exchangeSpotOrder", "exchangeVenueTransfer", "prepare", "send", "sign"} {
 		request := message(method, struct{}{})
 		if c.registerHistoryControl(request, c.epoch) == nil || exchangeReadMethod(method) || cancellableReadMethod(method) {
 			t.Fatal("economic/unapproved method acquired observation cancellation", method)

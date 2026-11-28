@@ -116,7 +116,7 @@ func (e *Engine) ExchangeStatus() (ExchangeStatus, error) {
 	for i, o := range x.Operations {
 		wizardRef := s.Wizard != nil && (o.ID == s.Wizard.TransferOperation || o.ID == s.Wizard.SwapOperation || o.ID == s.Wizard.WithdrawOperation)
 		if i >= start || exchangeUnresolved(o.State) || wizardRef {
-			s.Operations = append(s.Operations, o)
+			s.Operations = append(s.Operations, copyExchangeOperation(o))
 		}
 	}
 	return s, nil
@@ -560,9 +560,12 @@ func (e *Engine) ExchangeOperation(id string) (vault.ExchangeOperation, error) {
 	if err != nil {
 		return vault.ExchangeOperation{}, err
 	}
-	return *o, nil
+	return copyExchangeOperation(*o), nil
 }
 func exchangeApproval(o vault.ExchangeOperation, a model.Account, asset model.Asset) (string, error) {
+	if o.Venue != nil {
+		return venueExchangeApproval(o)
+	}
 	service, known := exchange.ProviderForEndpoint(o.Endpoint)
 	if !known {
 		return "", ErrDenied
@@ -665,9 +668,13 @@ func (e *Engine) AuthorizeExchange(id string) (vault.ExchangeOperation, error) {
 	if !current() {
 		return vault.ExchangeOperation{}, ErrDenied
 	}
-	a, asset, err := e.exchangeAsset(o.AccountID, o.AssetID)
-	if err != nil {
-		return vault.ExchangeOperation{}, err
+	var a model.Account
+	var asset model.Asset
+	if o.Venue == nil {
+		a, asset, err = e.exchangeAsset(o.AccountID, o.AssetID)
+		if err != nil {
+			return vault.ExchangeOperation{}, err
+		}
 	}
 	summary, err := exchangeApproval(*o, a, asset)
 	if err != nil {
@@ -729,7 +736,7 @@ func (e *Engine) AuthorizeExchange(id string) (vault.ExchangeOperation, error) {
 		e.exchangeAuthorizations = map[string]string{}
 	}
 	e.exchangeAuthorizations[o.ID] = o.Digest
-	return *o, nil
+	return copyExchangeOperation(*o), nil
 }
 
 // ExchangeAuth releases only a narrow selected-service capability. Every
@@ -764,9 +771,13 @@ func (e *Engine) ExchangeAuth(req bybit.AuthRequest) (bybit.Auth, error) {
 		if found == nil || found.State != "AUTHORIZED" || found.ExpiresAt <= time.Now().Unix() || found.Digest != vault.ExchangeDigest(*found) || found.CredentialID != vault.ExchangeCredentialID(credential) || e.exchangeAuthorizations[found.ID] != found.Digest {
 			return bybit.Auth{}, ErrDenied
 		}
-		account, asset, err := e.exchangeAsset(found.AccountID, found.AssetID)
-		if err != nil {
-			return bybit.Auth{}, ErrDenied
+		var account model.Account
+		var asset model.Asset
+		if found.Venue == nil {
+			account, asset, err = e.exchangeAsset(found.AccountID, found.AssetID)
+			if err != nil {
+				return bybit.Auth{}, ErrDenied
+			}
 		}
 		if _, err = exchangeApproval(*found, account, asset); err != nil {
 			return bybit.Auth{}, ErrDenied

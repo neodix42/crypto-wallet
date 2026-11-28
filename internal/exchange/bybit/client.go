@@ -124,8 +124,12 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values, 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return &APIError{HTTPStatus: resp.StatusCode}
 	}
-	b, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
-	if err != nil || len(b) > maxResponseBytes || !utf8.Valid(b) || chainutil.CheckJSON(b) != nil {
+	responseLimit := maxResponseBytes
+	if method == "GET" && path == "/v5/market/instruments-info" && query.Get("category") == "spot" && query.Get("symbol") == "" {
+		responseLimit = 8 << 20 // The documented complete, nonpaginated catalogue only.
+	}
+	b, err := io.ReadAll(io.LimitReader(resp.Body, int64(responseLimit)+1))
+	if err != nil || len(b) > responseLimit || !utf8.Valid(b) || chainutil.CheckJSON(b) != nil {
 		return ErrInvalidResponse
 	}
 	var envelope struct {
@@ -340,6 +344,13 @@ func (c *Client) AccountBalance(ctx context.Context, kind, coin string) (Balance
 }
 
 func (c *Client) SpotInstrument(ctx context.Context, symbol string) (Instrument, error) {
+	if !symbolName(symbol) {
+		return Instrument{}, ErrInvalidRequest
+	}
+	return c.VenueSpotInstrument(ctx, symbol)
+}
+
+func (c *Client) VenueSpotInstrument(ctx context.Context, symbol string) (Instrument, error) {
 	var r struct {
 		Category string       `json:"category"`
 		List     []Instrument `json:"list"`
@@ -354,12 +365,19 @@ func (c *Client) SpotInstrument(ctx context.Context, symbol string) (Instrument,
 		return Instrument{}, ErrInvalidResponse
 	}
 	i := r.List[0]
-	if i.Symbol != symbol || !coinName(i.BaseCoin) || !SpotQuote(i.QuoteCoin) || i.BaseCoin == i.QuoteCoin || i.BaseCoin+i.QuoteCoin != symbol || i.Status != "Trading" || !decimal(i.LotSizeFilter.BasePrecision, true) || !decimal(i.LotSizeFilter.QuotePrecision, true) || !decimal(i.LotSizeFilter.MinOrderAmt, true) || !decimal(i.LotSizeFilter.MaxMarketOrderQty, true) || !decimal(i.PriceFilter.TickSize, true) {
+	if i.Symbol != symbol || !validVenueSpotInstrument(i) {
 		return Instrument{}, ErrInvalidResponse
 	}
 	return i, nil
 }
 func (c *Client) SpotTicker(ctx context.Context, symbol string) (Ticker, error) {
+	if !symbolName(symbol) {
+		return Ticker{}, ErrInvalidRequest
+	}
+	return c.VenueSpotTicker(ctx, symbol)
+}
+
+func (c *Client) VenueSpotTicker(ctx context.Context, symbol string) (Ticker, error) {
 	var r struct {
 		Category string   `json:"category"`
 		List     []Ticker `json:"list"`
@@ -377,19 +395,40 @@ func (c *Client) SpotTicker(ctx context.Context, symbol string) (Ticker, error) 
 	return t, nil
 }
 func (c *Client) SpotFeeRate(ctx context.Context, symbol string) (FeeRate, error) {
+	if !symbolName(symbol) {
+		return FeeRate{}, ErrInvalidRequest
+	}
+	return c.VenueSpotFeeRate(ctx, symbol)
+}
+
+func (c *Client) VenueSpotFeeRate(ctx context.Context, symbol string) (FeeRate, error) {
 	var r struct {
 		List []FeeRate `json:"list"`
 	}
 	if e := c.get(ctx, "/v5/account/fee-rate", pairQuery(symbol), true, &r); e != nil {
 		return FeeRate{}, e
 	}
-	if len(r.List) != 1 || r.List[0].Symbol != symbol || !decimalRange(r.List[0].TakerFeeRate, 0, 100000000, 8) || !decimalRange(r.List[0].MakerFeeRate, 0, 100000000, 8) {
+	if len(r.List) != 1 || r.List[0].Symbol != symbol || !decimalRange(r.List[0].TakerFeeRate, 0, 100000000, 8) || !venueMakerFeeRate(r.List[0].MakerFeeRate) {
 		return FeeRate{}, ErrInvalidResponse
 	}
 	return r.List[0], nil
 }
 
 func (c *Client) CreateOrder(ctx context.Context, order SpotOrder) (OrderAcknowledgement, error) {
+	if ValidateSpotOrder(order) != nil {
+		return OrderAcknowledgement{}, ErrInvalidRequest
+	}
+	return c.createVenueSpotOrder(ctx, order)
+}
+
+func (c *Client) CreateVenueSpotOrder(ctx context.Context, order SpotOrder, base, quote string) (OrderAcknowledgement, error) {
+	if ValidateVenueSpotOrder(order, base, quote) != nil {
+		return OrderAcknowledgement{}, ErrInvalidRequest
+	}
+	return c.createVenueSpotOrder(ctx, order)
+}
+
+func (c *Client) createVenueSpotOrder(ctx context.Context, order SpotOrder) (OrderAcknowledgement, error) {
 	var r OrderAcknowledgement
 	if e := c.do(ctx, "POST", "/v5/order/create", nil, order, true, &r); e != nil {
 		return r, e
@@ -400,6 +439,13 @@ func (c *Client) CreateOrder(ctx context.Context, order SpotOrder) (OrderAcknowl
 	return r, nil
 }
 func (c *Client) FindOrder(ctx context.Context, symbol, linkID string) (*Order, error) {
+	if !symbolName(symbol) {
+		return nil, ErrInvalidRequest
+	}
+	return c.VenueFindOrder(ctx, symbol, linkID)
+}
+
+func (c *Client) VenueFindOrder(ctx context.Context, symbol, linkID string) (*Order, error) {
 	q := pairQuery(symbol)
 	q.Set("orderLinkId", linkID)
 	for _, path := range []string{"/v5/order/realtime", "/v5/order/history"} {
@@ -430,6 +476,13 @@ func (c *Client) FindOrder(ctx context.Context, symbol, linkID string) (*Order, 
 	return nil, nil // Absence is not proof that a submission failed.
 }
 func (c *Client) Executions(ctx context.Context, symbol, linkID, cursor string) (ExecutionPage, error) {
+	if !symbolName(symbol) {
+		return ExecutionPage{}, ErrInvalidRequest
+	}
+	return c.VenueExecutions(ctx, symbol, linkID, cursor)
+}
+
+func (c *Client) VenueExecutions(ctx context.Context, symbol, linkID, cursor string) (ExecutionPage, error) {
 	q := pairQuery(symbol)
 	q.Set("orderLinkId", linkID)
 	q.Set("limit", "100")

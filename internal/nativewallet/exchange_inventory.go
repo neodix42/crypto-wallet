@@ -61,6 +61,10 @@ func (a *App) stopFreeObservationReads() {
 			r.checkedAt = time.Time{}
 		}
 	}
+	for _, r := range u.transferOptions {
+		r.serial++
+		r.checking = false
+	}
 }
 
 type freeInventoryPool struct {
@@ -154,14 +158,17 @@ func (a *App) readFreeInventory(cursor, mode string, user bool) bool {
 	ctx, cancel := a.freeReadContext("inventory")
 	a.render()
 	go func() {
-		defer cancel()
 		var page freeInventoryPage
 		err := a.callExchangeRead(ctx, generation, "exchangeInventory", map[string]string{"cursor": cursor}, &page)
 		a.ui.Dispatch(func() {
+			defer cancel()
 			if r.serial != serial {
 				return
 			}
 			r.checking = false
+			if ctx.Err() != nil {
+				return
+			}
 			if a.closed || a.epoch != epoch || a.wizard == nil || a.wizard.free != u || u.inventory != r {
 				return
 			}
@@ -216,6 +223,18 @@ func inventoryPoolText(pool freeInventoryPool) string {
 	return text + " · transferable unknown"
 }
 
+func inventoryBalanceCell(pool freeInventoryPool) webui.Node {
+	value := pool.WalletBalance
+	if pool.State == "not-reported" {
+		value = "Not reported"
+	} else if pool.State != "observed" || value == "" {
+		value = "Unavailable"
+	}
+	cell := label(value)
+	cell.Tooltip = inventoryPoolText(pool)
+	return cell
+}
+
 func (a *App) freeInventoryNodes(step int, disabled bool) []webui.Node {
 	u := a.freeData()
 	r := u.inventory
@@ -228,6 +247,7 @@ func (a *App) freeInventoryNodes(step int, disabled bool) []webui.Node {
 	if current && r.checking {
 		status = "Reading Bybit assets and networks…"
 	}
+	balances := webui.Node{Kind: "column", ID: "freeExchangeBalancesTable", Children: []webui.Node{row(label("Asset"), label("Funding balance"), label("Unified balance"))}}
 	table := webui.Node{Kind: "column", ID: "freeExchangeInventoryTable", Children: []webui.Node{row(label("Asset"), label("Funding balance"), label("Unified balance"), label("Network"), label("Deposit"), label("Withdrawal"))}}
 	if current && r.page != nil {
 		p := r.page
@@ -245,6 +265,9 @@ func (a *App) freeInventoryNodes(step int, disabled bool) []webui.Node {
 			status += " Some owned-wallet route links could not be enumerated."
 		}
 		for _, asset := range p.Rows {
+			line := row(label(asset.Coin), inventoryBalanceCell(asset.Funding), inventoryBalanceCell(asset.Unified))
+			line.ID = "freeBalance/" + asset.Coin
+			balances.Children = append(balances.Children, line)
 			networks := asset.Networks
 			if len(networks) == 0 {
 				networks = []freeInventoryNetwork{{State: "unknown"}}
@@ -280,10 +303,25 @@ func (a *App) freeInventoryNodes(step int, disabled bool) []webui.Node {
 	if current && r.reason != "" {
 		status += " Refresh failed. " + r.reason
 	}
-	refresh := a.button("freeRefreshInventory", "Refresh assets and networks", disabled || a.busy || !valid || !connection.Connected || current && r.checking)
 	previous := a.button("freePreviousInventory", "Previous assets", disabled || a.busy || !current || r.checking || len(r.previous) == 0)
 	more := a.button("freeMoreInventory", "More assets", disabled || a.busy || !current || r.checking || r.page == nil || r.page.NextCursor == "")
-	group := webui.Node{Kind: "column", ID: "freeExchangeInventory", Children: []webui.Node{node("label", "freeInventoryStatus", status, ""), label("Venue balances are held by Bybit. Networks below are current deposit and withdrawal options; they do not identify where those balances originated. Transfers and withdrawals require fresh available-funds checks."), table, row(refresh, previous, more)}}
+	state := "idle"
+	if current && r.page != nil {
+		state = "ready"
+	}
+	if current && (r.reason != "" || r.page != nil && r.page.State != "observed") {
+		state = "error"
+	}
+	if current && r.checking {
+		state = "loading"
+	}
+	observation := node("label", "observationStatus/exchangeInventory", "Assets", state)
+	observation.Tooltip = status
+	group := webui.Node{Kind: "column", ID: "freeExchangeInventory", Children: []webui.Node{observation, balances}}
+	if step == 1 || step == 5 {
+		group.Children = append(group.Children, table)
+	}
+	group.Children = append(group.Children, row(previous, more))
 	return []webui.Node{group}
 }
 

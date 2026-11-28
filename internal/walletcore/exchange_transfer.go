@@ -60,6 +60,9 @@ func (c *core) verifyOwnBybitTransferAt(epoch uint64, client exchangeAPI, intent
 		return ipc.NewRequestError("EXCHANGE_TRANSFER_PERMISSION")
 	}
 	uid := strconv.FormatInt(observation.info.UserID, 10)
+	if intent.venue != nil && (intent.venue.UID != uid || !intent.venue.Valid("transfer") || intent.venue.Coin != request.Coin || intent.venue.AccountType != request.FromAccountType) {
+		return exchangeReadFailure("BALANCE", bybit.ErrInvalidResponse)
+	}
 	seen := map[string]bool{}
 	available := ""
 	for _, balance := range observation.balances {

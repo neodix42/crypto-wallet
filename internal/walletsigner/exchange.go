@@ -14,6 +14,11 @@ func handleExchange(e *signer.Engine, method string, raw json.RawMessage) (json.
 	var out any
 	var err error
 	switch method {
+	case "exchangePrepareVenue":
+		var in signer.VenueExchangeIntent
+		if err = signer.DecodeBody(raw, &in); err == nil {
+			out, err = e.PrepareVenueExchange(in)
+		}
 	case "exchangeWizardDepositConfirmed":
 		var in struct {
 			WizardID         strictjson.Text `json:"wizardId"`

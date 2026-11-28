@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-var exchangeObservationMethods = []string{"exchangeInventory", "exchangeDepositPreview", "exchangeFundingBalances", "exchangeWithdrawOptions"}
+var exchangeObservationMethods = []string{"exchangeInventory", "exchangeDepositPreview", "exchangeFundingBalances", "exchangeWithdrawOptions", "exchangeTransferOptions", "exchangeSpotCatalogue", "exchangeSpotQuote"}
 
 func TestExchangeReadCancellationPreservesSessionAndNextRequest(t *testing.T) {
 	for _, method := range exchangeObservationMethods {
@@ -45,7 +45,7 @@ func TestExchangeReadCancellationPreservesSessionAndNextRequest(t *testing.T) {
 
 func TestExchangeReadWrapperRejectsWritesOtherReadsAndPrequeuedCancellation(t *testing.T) {
 	child := historyChild(t)
-	for _, method := range []string{"exchangeDeposit", "exchangeSwap", "exchangeWithdraw", "exchangeFundingTransfer", "exchangeFundingMove", "exchangeUnifiedMove", "exchangeReconcile", "exchangeAuthorize", "exchangeDepositCheck", "exchangeQuote", "exchangeStatus", "sign", "send"} {
+	for _, method := range []string{"exchangeDeposit", "exchangeSwap", "exchangeWithdraw", "exchangeFundingTransfer", "exchangeFundingMove", "exchangeUnifiedMove", "exchangeReconcile", "exchangeAuthorize", "exchangeDepositCheck", "exchangeQuote", "exchangeStatus", "exchangeSpotOrder", "exchangeVenueTransfer", "sign", "send"} {
 		if child.CallExchangeReadAt(context.Background(), child.Generation(), method, struct{}{}, nil) == nil || exchangeReadMethod(method) {
 			t.Fatal("unapproved method acquired exchange read cancellation", method)
 		}

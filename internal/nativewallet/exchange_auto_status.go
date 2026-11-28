@@ -15,6 +15,7 @@ type freePublicOperation struct {
 	State     string `json:"state"`
 	AccountID string `json:"accountId"`
 	AssetID   string `json:"assetId"`
+	Venue     bool   `json:"venue,omitempty"`
 }
 
 type freeTrackingConnection struct {
@@ -69,6 +70,12 @@ func (a *App) ownedFreePublicOperation(operation freePublicOperation) bool {
 	}
 	if _, err := hex.DecodeString(operation.ID); err != nil {
 		return false
+	}
+	if operation.Venue {
+		// The core emits this marker only for a validated durable Bybit ledger
+		// record. It permits exact-ID read-only reconciliation, never a wallet
+		// send, implicit transfer, replacement request or on-chain fallback.
+		return (operation.Kind == "transfer" || operation.Kind == "swap") && operation.AccountID == "" && operation.AssetID == ""
 	}
 	account, ok := a.account(operation.AccountID)
 	if !ok {

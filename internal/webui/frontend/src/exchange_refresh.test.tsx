@@ -29,22 +29,31 @@ function exchangeView(step = 1): View {
   steps.Value = String(step);
   const deposit = node('button', 'freeDeposit', 'Deposit');
   deposit.Disabled = true;
+  const connection = node('label', 'observationStatus/exchangeConnection', 'Connection', 'idle');
+  const address = node('label', 'observationStatus/exchangeDeposit', 'Deposit address', 'loading');
+  address.Tooltip = 'Reading the selected Bybit deposit address.';
+  const inventoryStatus = node('label', 'observationStatus/exchangeInventory', 'Assets', 'ready');
+  inventoryStatus.Tooltip = 'Assets held in Bybit Funding and Unified.';
   state.Active = 'exchange';
   state.Pages = [{ ID: 'exchange', Title: 'Bybit Exchange', Nodes: [
     node('heading', '', 'Bybit Exchange'), steps,
-    group('column', 'freeAutomaticObservations', [node('label', 'freeAutomaticStatus'), node('label', 'freeAutomaticDeposit', 'Reading the selected Bybit deposit address…')]),
+    group('column', 'freeAutomaticObservations', [connection, address]),
     ...([1, 3].includes(step) ? [group('row', 'freeSourceSelection', [account, asset])] : []),
     node('label', 'freeSourceUnavailable'),
     node('label', 'freeWalletAvailable', 'Wallet available: 0.75 BTC'),
     group('column', 'freeDepositObservation', []), amount, deposit,
     group('column', 'freeExchangeInventory', [
-      node('label', 'freeInventoryStatus', 'Assets held in Bybit Funding and Unified.'),
-      group('column', 'freeExchangeInventoryTable', [
-        group('row', '', ['Asset', 'Funding balance', 'Unified balance', 'Network', 'Deposit', 'Withdrawal'].map(text => node('label', '', text))),
-        group('row', 'freeInventory/BTC/0', [node('label', '', 'BTC'), node('label', 'fundBTC', '0.75'), node('label', 'unifiedBTC', '0.25'), node('label', '', 'Bitcoin Mainnet'), node('label', '', 'Available'), node('label', '', 'Available')]),
-        group('row', 'freeInventory/ETH/0', [node('label', '', 'ETH'), node('label', 'fundETH', '1.5'), node('label', 'unifiedETH', '2.5'), node('label', '', 'Ethereum Mainnet'), node('label', '', 'Available'), node('label', '', 'Available')]),
-        group('row', 'freeInventory/USDT/0', [node('label', '', 'USDT'), node('label', 'fundUSDT', '2'), node('label', '', '3'), node('label', '', 'Ethereum Mainnet'), node('label', '', 'Available'), node('label', '', 'Available')]),
+      inventoryStatus,
+      group('column', 'freeExchangeBalancesTable', [
+        group('row', '', ['Asset', 'Funding balance', 'Unified balance'].map(text => node('label', '', text))),
+        group('row', 'freeBalance/BTC', [node('label', '', 'BTC'), node('label', 'fundBTC', '0.75'), node('label', 'unifiedBTC', '0.25')]),
+        group('row', 'freeBalance/ETH', [node('label', '', 'ETH'), node('label', 'fundETH', '1.5'), node('label', 'unifiedETH', '2.5')]),
+        group('row', 'freeBalance/USDT', [node('label', '', 'USDT'), node('label', 'fundUSDT', '2'), node('label', '', '3')]),
       ]),
+      ...([1, 5].includes(step) ? [group('column', 'freeExchangeInventoryTable', [
+        group('row', '', ['Asset', 'Funding balance', 'Unified balance', 'Network', 'Deposit', 'Withdrawal'].map(text => node('label', '', text))),
+        group('row', 'freeInventory/BTC/0', [node('label', '', 'BTC'), node('label', '', '0.75'), node('label', '', '0.25'), node('label', '', 'Bitcoin Mainnet'), node('label', '', 'Available'), node('label', '', 'Available')]),
+      ])] : []),
     ]),
   ] }];
   return state;
@@ -167,14 +176,16 @@ describe('Exchange read-only refresh continuity', () => {
     expect(host.querySelector('main')!.textContent).not.toContain('Refreshed public inventory observation');
   });
 
-  it.each([1, 2, 3, 4, 5])('shows full nonstablecoin Funding/Unified inventory on step %i while refreshing only observations around its focused draft', async step => {
+  it.each([1, 2, 3, 4, 5])('shows compact nonstablecoin Funding/Unified balances on step %i while preserving its focused draft', async step => {
     let state = exchangeView(step);
     await mount(state);
     const field = 'field/' + amountFields[step - 1];
     const input = host.querySelector<HTMLInputElement>(`[id="wallet-${field}"]`)!;
     const main = host.querySelector('main')!;
-    const table = host.querySelector('table[aria-label="Bybit assets and networks"]')!;
-    const inventoryScroll = host.querySelector<HTMLElement>('.exchange-inventory-wrap')!;
+    const table = host.querySelector('table[aria-label="Bybit Funding and Unified balances"]')!;
+    const inventoryScroll = host.querySelector<HTMLElement>('.exchange-compact-balances')!;
+    expect(!!host.querySelector('table[aria-label="Bybit assets and networks"]')).toBe([1, 5].includes(step));
+    expect([...table.querySelectorAll('thead th')].map(cell => cell.textContent)).toEqual(['Asset', 'Funding balance', 'Unified balance']);
     expect([...table.querySelectorAll('tbody th[scope="row"]')].map(cell => cell.textContent)).toEqual(['BTC', 'ETH', 'USDT']);
     expect(table.querySelector('tbody tr:nth-child(1) td:nth-child(2)')!.textContent).toBe('0.75');
     expect(table.querySelector('tbody tr:nth-child(2) td:nth-child(3)')!.textContent).toBe('2.5');
@@ -186,15 +197,15 @@ describe('Exchange read-only refresh continuity', () => {
     state = await update(state, next => {
       find(next, 'fundBTC').Text = '0.5';
       find(next, 'unifiedETH').Text = '3.25';
-      find(next, 'freeInventoryStatus').Text = 'Fresh Bybit Funding and Unified observations.';
+      find(next, 'observationStatus/exchangeInventory').Tooltip = 'Fresh Bybit Funding and Unified observations.';
     });
     expect(host.querySelector(`[id="wallet-${field}"]`)).toBe(input);
     expect(document.activeElement).toBe(input);
     expect(input.value).toBe(draft);
     expect([input.selectionStart, input.selectionEnd]).toEqual([2, 2]);
     expect(host.querySelector('main')).toBe(main); expect(main.scrollTop).toBe(211);
-    expect(host.querySelector('table[aria-label="Bybit assets and networks"]')).toBe(table);
-    expect(host.querySelector('.exchange-inventory-wrap')).toBe(inventoryScroll); expect(inventoryScroll.scrollTop).toBe(75);
+    expect(host.querySelector('table[aria-label="Bybit Funding and Unified balances"]')).toBe(table);
+    expect(host.querySelector('.exchange-compact-balances')).toBe(inventoryScroll); expect(inventoryScroll.scrollTop).toBe(75);
     expect(table.querySelector('tbody tr:nth-child(1) td:nth-child(2)')!.textContent).toBe('0.5');
     expect(table.querySelector('tbody tr:nth-child(2) td:nth-child(3)')!.textContent).toBe('3.25');
     const source = host.querySelector<HTMLSelectElement>('[id="wallet-field/freeAccount"]');
@@ -221,8 +232,9 @@ describe('Exchange read-only refresh continuity', () => {
     try {
       state = await update(state, next => {
         find(next, 'fundUSDT').Text = '8.125';
-        find(next, 'freeAutomaticStatus').Text = 'Bybit connection verified.';
-        find(next, 'freeAutomaticDeposit').Text = '';
+        find(next, 'observationStatus/exchangeConnection').Value = 'ready';
+        find(next, 'observationStatus/exchangeConnection').Tooltip = 'Bybit connection verified.';
+        find(next, 'observationStatus/exchangeDeposit').Value = 'ready';
         find(next, 'freeDepositObservation').Children = [node('address', 'freeDepositAddress', 'Bybit deposit address', 'bc1qpublicfixture')];
       });
       expect(host.querySelector('[id="wallet-field/freeDepositAmount"]')).toBe(amount);
@@ -235,7 +247,8 @@ describe('Exchange read-only refresh continuity', () => {
       expect(host.querySelector('main')).toBe(main);
       expect([main.scrollTop, main.scrollLeft]).toEqual([287, 13]);
       expect(host.textContent).toContain('8.125');
-      expect(host.textContent).toContain('Bybit connection verified.');
+      expect(host.textContent).not.toContain('Bybit connection verified.');
+      expect(host.querySelector('[data-observation="observationStatus/exchangeConnection"] button')!.getAttribute('aria-label')).toBe('Connection: Up to date');
       expect(host.querySelector('code')!.textContent).toBe('bc1qpublicfixture');
       expect(changed.length).toBeGreaterThan(0);
       expect(changed.every(record => observations.some(observation => record.target === observation || observation.contains(record.target)))).toBe(true);

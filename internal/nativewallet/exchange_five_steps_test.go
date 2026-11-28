@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"localwallet/internal/webui"
 )
@@ -31,6 +32,7 @@ func TestFiveStepExchangeReturnUsesUnifiedOnlyAndSeparateOriginalIdentity(t *tes
 	u := a.freeData()
 	u.balances = []wizardBalance{{AccountType: "FUND", Coin: "ETH", Available: "100"}, {AccountType: "UNIFIED", Coin: "ETH", Available: "2.75"}}
 	u.outputCoin, u.outputAmount, u.outputAccount = "ETH", "2.5", source.ID
+	seedTransferFunds(t, a, "UNIFIED", map[string]string{"ETH": "2.75"})
 	if button, _ := findNode(a.exchangePage(), "freeReturn"); button.Disabled || a.fields["freeReturnAmount"] != "2.5" {
 		t.Fatal("verified net output did not default to an affordable Unified return")
 	}
@@ -42,16 +44,18 @@ func TestFiveStepExchangeReturnUsesUnifiedOnlyAndSeparateOriginalIdentity(t *tes
 	moves, reads := 0, 0
 	backend.handler = func(_ uint64, method string, body, out any) error {
 		switch method {
-		case "exchangeUnifiedMove":
+		case "exchangeVenueTransfer":
 			fields := freeRequestFields(t, body)
-			if fields["accountId"] != source.ID || fields["assetId"] != saved.SourceAsset || fields["amount"] != "2.5" || fields["wizardId"] != nil || fields["fromAccountType"] != nil || fields["toAccountType"] != nil {
+			if len(fields) != 3 || fields["coin"] != "ETH" || fields["amount"] != "2.5" || fields["fromAccountType"] != "UNIFIED" {
 				t.Error("reverse transfer authority changed", fields)
 			}
 			moves++
 			return answer(out, wizardResult{ID: "separate-original-return", Kind: "transfer", State: "CONFIRMED"})
-		case "exchangeFundingBalances":
+		case "exchangeTransferOptions":
 			reads++
-			return answer(out, map[string]any{"balances": []wizardBalance{{AccountType: "FUND", Coin: "ETH", Available: "102.5"}, {AccountType: "UNIFIED", Coin: "ETH", Available: "0.25"}}})
+			page := nativeTransferPage("UNIFIED", "ETH")
+			page.Coins[0].Available = "0.25"
+			return answer(out, page)
 		case "exchangeWizardLoad":
 			return freeSavedAnswer(out, saved, []any{})
 		default:
@@ -60,6 +64,8 @@ func TestFiveStepExchangeReturnUsesUnifiedOnlyAndSeparateOriginalIdentity(t *tes
 		}
 	}
 	a.wizardAction("freeReturn")
+	ui.apply(t)
+	a.nextFreeTransferOptions()
 	ui.apply(t)
 	if moves != 1 || reads != 1 || len(u.operations) != 1 || u.operations[0].Stage != 4 || u.operations[0].ID != "separate-original-return" || a.fields["freeReturnAmount"] != "0.25" || a.wizard.state.DepositOperation != saved.DepositOperation || a.wizard.state.Step != saved.Step {
 		t.Fatal("reverse transfer lost original identity, fresh pools or saved chronology", moves, reads, u.operations, a.fields)
@@ -92,38 +98,36 @@ func TestFiveStepExchangeWithdrawalNeverCountsUnifiedOrRequiresItsAvailability(t
 }
 
 func TestFiveStepExchangeSpotReadsDeclareIndependentSpotPolicy(t *testing.T) {
-	a, ui, backend, source, saved := freeNativeFixture(t)
-	a.event(webui.Event{ID: "wizardStep/3"})
-	a.fields["freeTradeAmount"] = "NaN" // A draft cannot block read-only pair discovery.
-	pair := wizardPair{ID: "ETHUSDT-Buy", AccountID: source.ID, AssetID: saved.SourceAsset, Side: "Buy", QuoteCoin: "USDT", OutputCoin: "ETH", Symbol: "ETHUSDT"}
+	a, ui, backend, market := nativeSpotFixture(t, "Buy")
+	a.freeSpotState().markets, a.freeSpotState().catalogueAt = nil, time.Time{}
+	a.fields["freeTradeAmount"] = "NaN" // Invalid drafts cannot block read-only discovery.
 	calls := []string{}
 	backend.handler = func(_ uint64, method string, body, out any) error {
 		calls = append(calls, method)
 		switch method {
-		case "exchangeSwapOptions":
-			if freeRequestFields(t, body)["spotOnly"] != true {
-				t.Error("spot discovery still requires transfer routes")
+		case "exchangeSpotCatalogue":
+			if len(freeRequestFields(t, body)) != 0 {
+				t.Error("catalogue acquired wallet or economic authority", body)
 			}
-			return answer(out, []wizardPair{pair})
-		case "exchangeQuote":
+			return nativeSpotCatalogue(out, nativeSpotMarkets())
+		case "exchangeSpotQuote":
 			f := freeRequestFields(t, body)
-			if f["unifiedOnly"] != true || f["side"] != "Buy" || f["quoteCoin"] != "USDT" || f["accountId"] != source.ID || f["assetId"] != saved.SourceAsset {
-				t.Error("quote lost selected Buy side/current Unified policy", f)
+			if len(f) != 2 || f["symbol"] != market.Symbol || f["side"] != "Buy" {
+				t.Error("quote did not use the exact independently selected venue market", f)
 			}
-			return answer(out, map[string]any{"symbol": "ETHUSDT"})
-		case "exchangeWizardLoad":
-			return freeSavedAnswer(out, saved, []any{})
+			return answer(out, nativeSpotQuote(market, "Buy", "10"))
 		default:
-			t.Error("spot reads requested economic authority", method)
+			t.Error("spot reads requested unrelated authority", method)
 			return errors.New("unexpected spot read")
 		}
 	}
 	a.wizardAction("freeRefreshPairs")
 	ui.apply(t)
+	a.event(webui.Event{ID: "field/freePair", Value: market.Symbol})
 	a.wizardAction("freeRefreshMarket")
 	ui.apply(t)
-	if strings.Join(calls, ",") != "exchangeSwapOptions,exchangeWizardLoad,exchangeQuote,exchangeWizardLoad" || len(a.freeData().operations) != 0 {
-		t.Fatal("read-only spot refresh created an operation", calls)
+	if strings.Join(calls, ",") != "exchangeSpotCatalogue,exchangeSpotQuote" || len(a.freeData().operations) != 0 || a.busy || a.background || !a.freeSpotQuoteCurrent() {
+		t.Fatal("read-only Spot discovery acquired chronology or payment authority", calls)
 	}
 }
 
@@ -154,7 +158,7 @@ func TestFiveStepExchangePendingReturnReconcilesOriginalAndRefreshesFunding(t *t
 		t.Fatal("pending return was not tracked")
 	}
 	ui.apply(t)
-	if strings.Join(calls, ",") != "exchangeReconcile,exchangeFundingBalances" || u.operations[0].State != "CONFIRMED" || a.fields["freeReturnAmount"] != "0" || a.fields["freeWithdrawAmount"] != "1" || a.freeWithdrawalAvailable("ETH") != "5" {
+	if strings.Join(calls, ",") != "exchangeReconcile,exchangeFundingBalances" || u.operations[0].State != "CONFIRMED" || a.fields["freeReturnAmount"] != "" || a.fields["freeReturnAsset"] != "" || a.fields["freeWithdrawAmount"] != "1" || a.freeWithdrawalAvailable("ETH") != "5" {
 		t.Fatal("return completion failed to refresh source pools", calls, a.fields)
 	}
 }

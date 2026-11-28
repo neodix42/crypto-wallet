@@ -41,6 +41,10 @@ type exchangeFreeUI struct {
 	automatic                               *freeExchangeAutomatic
 	inventory                               *freeExchangeInventory
 	readCancels                             map[string]context.CancelFunc
+	depositMax                              *freeDepositMaximum
+	spot                                    *freeSpotUI
+	transferOptions                         map[string]*freeTransferOptions
+	transferVersion                         uint64
 }
 
 type freeExchangeOperation struct {
@@ -214,8 +218,8 @@ func (a *App) freeAssetSelector(key, title string) webui.Node {
 
 func (a *App) freeRefreshTransferDrafts() {
 	for _, field := range []struct{ asset, amount, from string }{{"freeMoveAsset", "freeMoveAmount", "FUND"}, {"freeReturnAsset", "freeReturnAmount", "UNIFIED"}} {
-		if _, asset, ok := a.freeSelectedAsset(field.asset); ok {
-			a.freeTransferDraft(field.amount, a.freeBalances(), field.from, asset)
+		if choice, ok := a.freeTransferSelected(field.asset); ok {
+			a.freeVenueTransferDraft(field.amount, choice)
 		}
 	}
 }
@@ -223,6 +227,9 @@ func (a *App) freeRefreshTransferDrafts() {
 func (a *App) freeExchangeField(key string) bool {
 	if !strings.HasPrefix(key, "free") {
 		return false
+	}
+	if a.freeSpotField(key) {
+		return true
 	}
 	u := a.freeData()
 	a.exchangeRevision++
@@ -440,15 +447,15 @@ func (a *App) freeExchangePage(step int, disabled bool) []webui.Node {
 	if step == 1 {
 		assetLabel = "Asset to deposit"
 	}
-	nodes := []webui.Node{a.button("freeRefreshBalances", "Refresh balances", disabled || !sourceOK || a.busy)}
+	nodes := []webui.Node{a.button("freeRefreshBalances", "Refresh balances", disabled || a.busy)}
 	nodes = append(nodes, a.freeAutomaticReadNodes()...)
-	if step == 1 || step == 3 {
+	if step == 1 {
 		selection := row(a.combo("freeAccount", "Network / source account", accounts), a.combo("freeAsset", assetLabel, assets))
 		selection.ID = "freeSourceSelection"
 		nodes = append(nodes, selection)
 	}
 	unavailable := node("label", "freeSourceUnavailable", "", "")
-	if !sourceOK {
+	if !sourceOK && (step == 1 || step == 5) {
 		unavailable.Text = "The selected wallet or asset has no reviewed Exchange route. Select a supported asset on this wallet."
 	}
 	nodes = append(nodes, unavailable)
@@ -481,81 +488,13 @@ func (a *App) freeExchangePage(step int, disabled bool) []webui.Node {
 		if field.Value != "" && !valid {
 			field.Error = "Enter a positive " + asset.Symbol + " amount with at most " + strconv.Itoa(int(asset.Decimals)) + " decimal places."
 		}
-		nodes = append(nodes, field, a.button("freeDeposit", "Deposit", blocked || !valid || !a.freePreviewCurrent() || a.freeHasPending(1, account.ID, asset.ID)))
+		amountRow := row(field, a.freeDepositMaxButton(account, asset, blocked))
+		amountRow.ID = "freeDepositAmountRow"
+		nodes = append(nodes, amountRow, a.button("freeDeposit", "Deposit", blocked || !valid || !a.freePreviewCurrent() || a.freeHasPending(1, account.ID, asset.ID)))
 	case 2, 4:
-		from, fieldID, actionID := "FUND", "freeMoveAmount", "freeMove"
-		assetID := "freeMoveAsset"
-		title, buttonText, sourceName := "2. Move Funding to Unified", "Move to Unified", "Funding"
-		if step == 4 {
-			from, fieldID, actionID = "UNIFIED", "freeReturnAmount", "freeReturn"
-			assetID = "freeReturnAsset"
-			title, buttonText, sourceName = "4. Move Unified to Funding", "Move to Funding", "Unified"
-		}
-		nodes = append(nodes, heading(title), a.freeAssetSelector(assetID, "Asset to move"), label("Move available "+sourceName+" funds between your Bybit accounts."))
-		_, asset, selected := a.freeSelectedAsset(assetID)
-		balances := a.freeBalances()
-		a.freeTransferDraft(fieldID, balances, from, asset)
-		for _, kind := range []string{"FUND", "UNIFIED"} {
-			name := "Funding"
-			if kind == "UNIFIED" {
-				name = "Unified"
-			}
-			value := wizardAvailable(balances, kind, asset.Symbol)
-			if value == "" {
-				nodes = append(nodes, label(name+" available: not yet verified"))
-			} else {
-				nodes = append(nodes, label(name+" available: "+value+" "+asset.Symbol))
-			}
-		}
-		field := a.entry(fieldID, "Amount to move ("+asset.Symbol+")")
-		field.InputMode = "decimal"
-		valid := selected && wizardPositive(field.Value, asset.Decimals) && exchangeInputAtLeast(wizardAvailable(balances, from, asset.Symbol), field.Value)
-		if field.Value != "" && !valid {
-			field.Error = "Enter a positive amount within the verified " + sourceName + " balance and asset precision."
-		}
-		reason := ""
-		if !valid && sourceOK {
-			reason = "Enter an amount within the available " + sourceName + " balance."
-			if wizardAvailable(balances, from, asset.Symbol) == "" {
-				reason = "Refresh balances to verify the available " + sourceName + " funds."
-			}
-		}
-		button := a.button(actionID, buttonText, blocked || !valid)
-		button.Tooltip = reason
-		nodes = append(nodes, field, button)
-		if reason != "" && !blocked {
-			nodes = append(nodes, label(reason))
-		}
+		nodes = append(nodes, a.freeTransferPage(step, disabled)...)
 	case 3:
-		nodes = append(nodes, heading("3. Swap on Spot"), label("Spend currently available Unified funds. Visiting this step does not deposit or move Funding funds."), a.button("freeRefreshPairs", "Refresh available pairs", blocked))
-		var choices []webui.Option
-		for _, p := range u.pairs {
-			choices = append(choices, webui.Option{ID: p.ID, Text: p.Symbol + " · " + p.Side + " · receive " + p.OutputCoin})
-		}
-		nodes = append(nodes, a.combo("freePair", "Spot direction", choices), a.button("freeRefreshMarket", "Refresh market", blocked || len(choices) == 0))
-		var q struct {
-			Coin, QuoteCoin, Side, Symbol, LastPrice string
-			Balances                                 []wizardBalance
-		}
-		if json.Unmarshal(u.quote, &q) == nil {
-			coin := q.Coin
-			if q.Side == "Buy" {
-				coin = q.QuoteCoin
-			}
-			nodes = append(nodes, label("Pair: "+q.Symbol+" · Last price: "+q.LastPrice+" "+q.QuoteCoin), label("Unified available: "+wizardAvailable(q.Balances, "UNIFIED", coin)+" "+coin))
-		}
-		validation := a.freeTradeValidation()
-		field := a.entry("freeTradeAmount", "Amount to spend")
-		field.InputMode, field.Error = "decimal", validation.InputError
-		if field.Error == "" && field.Value != "" && !validation.SwapValid {
-			field.Error = validation.SwapError
-		}
-		_, chosen := a.freePair()
-		slippage := a.entry("slippage", "Maximum slippage (%)")
-		slippage.InputMode, slippage.Error = "decimal", validation.SlippageError
-		button := a.button("freeSwap", "Swap", blocked || !chosen || !validation.SwapValid)
-		button.Tooltip = validation.SwapError
-		nodes = append(nodes, field, slippage, button)
+		nodes = append(nodes, a.freeSpotPage(disabled)...)
 	case 5:
 		nodes = append(nodes, heading("5. Withdraw to wallet"), a.freeAssetSelector("freeWithdrawAsset", "Asset to withdraw"), label("Withdraw from Funding only. Move Unified funds in step 4 first. Choose a supported owned-wallet destination; the total debit includes the withdrawal fee."), a.button("freeRefreshWithdraw", "Refresh withdrawal networks and balances", blocked))
 		var destinations []webui.Option
@@ -713,7 +652,7 @@ func (a *App) freeSelectOutput() {
 		if choice.asset.Symbol != u.outputCoin {
 			continue
 		}
-		for key, amountField := range map[string]string{"freeReturnAsset": "freeReturnAmount", "freeWithdrawAsset": "freeWithdrawAmount"} {
+		for key, amountField := range map[string]string{"freeWithdrawAsset": "freeWithdrawAmount"} {
 			if !u.assetEdited[key] && a.fields[key] != choice.id() {
 				a.fields[key] = choice.id()
 				delete(a.fields, amountField)
@@ -747,9 +686,7 @@ func (a *App) freeWork(title string, writing bool, fn func(uint64) (freeExchange
 	revision := a.exchangeRevision
 	u.writing = writing
 	if writing {
-		if u.inventory != nil {
-			u.inventory.checkedAt = time.Time{}
-		}
+		a.invalidateFreeVenueObservations()
 		u.balanceVersion++  // A read started before this write cannot refresh funds.
 		u.balanceScope = "" // Refresh custody pools promptly after this action.
 		if u.withdrawals != nil {
@@ -912,6 +849,26 @@ func (a *App) freeExchangeAction(id string) bool {
 		return false
 	}
 	if a.selectedExchangeProvider().ID != "bybit" || a.state.Locked || !a.state.RecoveryConfirmed {
+		return true
+	}
+	if a.freeDepositMaxAction(id) {
+		return true
+	}
+	if a.freeSpotAction(id) {
+		return true
+	}
+	if a.freeVenueTransferAction(id) {
+		return true
+	}
+	if id == "freeRefreshBalances" {
+		a.startFreeInventory(false, true)
+		if a.wizard != nil && (a.wizard.viewStep == 2 || a.wizard.viewStep == 4) {
+			from := "FUND"
+			if a.wizard.viewStep == 4 {
+				from = "UNIFIED"
+			}
+			a.startFreeTransferOptions(from, true)
+		}
 		return true
 	}
 	if id == "freeRefreshWithdrawals" {
@@ -1155,7 +1112,7 @@ func (a *App) nextFreeExchangeCheck() bool {
 		} else {
 			err = a.callAt(generation, "exchangeReconcile", map[string]string{"provider": "bybit", "id": original.ID}, &result)
 		}
-		if err == nil && result.ID == original.ID && (original.Stage == 2 || original.Stage == 4) && result.State == "CONFIRMED" {
+		if err == nil && result.ID == original.ID && (original.Stage == 2 || original.Stage == 4) && result.State == "CONFIRMED" && original.AccountID != "" && original.AssetID != "" {
 			var fresh struct{ Balances []wizardBalance }
 			balancesRead = true
 			if readErr := a.callAt(generation, "exchangeFundingBalances", map[string]string{"accountId": original.AccountID, "assetId": original.AssetID}, &fresh); readErr == nil {
@@ -1189,6 +1146,9 @@ func (a *App) nextFreeExchangeCheck() bool {
 			}
 			// A newer public status snapshot must win over a delayed read.
 			a.resumeFreeExchangeOperations()
+			if original.Stage >= 2 && result.State == "CONFIRMED" && freePending(original.State) {
+				a.invalidateFreeVenueObservations()
+			}
 			for i := range u.operations {
 				if u.operations[i].ID == original.ID {
 					if u.operations[i].revision != original.revision || u.operations[i].State != original.State {
@@ -1248,6 +1208,9 @@ func (a *App) nextFreeExchangeCheck() bool {
 func (a *App) nextFreeBalanceRefresh() bool {
 	if a.closed || a.state.Locked || !a.state.RecoveryConfirmed || a.busy || a.background || a.active != "exchange" || a.wizard == nil || a.wizard.free == nil || a.selectedExchangeProvider().ID != "bybit" {
 		return false
+	}
+	if a.wizard.viewStep == 2 || a.wizard.viewStep == 4 {
+		return a.nextFreeTransferOptions()
 	}
 	u := a.wizard.free
 	connection, _, valid := a.freeTrackingStatus()

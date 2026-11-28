@@ -384,6 +384,12 @@ func (a *App) tick() {
 	if a.nextFreeAutomaticRead() {
 		return
 	}
+	if a.nextFreeDepositMax() {
+		return
+	}
+	if a.nextFreeSpotRead() {
+		return
+	}
 	if a.nextFreeBalanceRefresh() {
 		return
 	}

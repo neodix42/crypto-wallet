@@ -24,6 +24,9 @@ func (e *Engine) exchangePreparationBlocked(other vault.ExchangeOperation, curre
 // digest. Rechecking its exact scope before approval/authentication prevents
 // this policy from becoming a generic uncertainty bypass for old requests.
 func exchangeCurrentFundsPolicy(operation vault.ExchangeOperation, asset model.Asset) bool {
+	if operation.Venue != nil {
+		return venueExchangePolicy(operation)
+	}
 	provider, known := exchange.ProviderForEndpoint(operation.Endpoint)
 	if !operation.CurrentFunds || !known || provider.ID != "bybit" {
 		return false

@@ -28,7 +28,7 @@ func gramSwapGateFixture(t *testing.T, side string) (*App, model.Account) {
 	a.fields["freeAccount"], a.fields["freeAsset"] = account.ID, "ton-mainnet:TON"
 	a.fields["freeTradeAmount"], a.fields["slippage"] = "5", "0.5"
 	a.wizard.viewStep = 3
-	pair := wizardPair{ID: "gram-usdt-" + side, AccountID: account.ID, AssetID: "ton-mainnet:TON", Side: side, QuoteCoin: "USDT", Symbol: "GRAMUSDT", OutputCoin: "USDT"}
+	pair := wizardPair{ID: "GRAMUSDT", AccountID: account.ID, AssetID: "ton-mainnet:TON", Side: side, QuoteCoin: "USDT", Symbol: "GRAMUSDT", OutputCoin: "USDT"}
 	if side == "Buy" {
 		pair.OutputCoin = "GRAM"
 	}
@@ -53,6 +53,17 @@ func gramSwapGateFixture(t *testing.T, side string) (*App, model.Account) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Keep the legacy quote above for the independent balance-merging tests.
+	// The visible Spot form now observes an exact venue market without wallet IDs.
+	m := freeSpotMarket{Symbol: "GRAMUSDT", BaseCoin: "GRAM", QuoteCoin: "USDT", Status: "Trading", Tradable: true}
+	r := a.freeSpotState()
+	r.connection, _, _ = a.freeTrackingStatus()
+	r.endpoint, r.markets, r.catalogueAt = a.exchangeEndpoint(), []freeSpotMarket{m}, time.Now()
+	q := nativeSpotQuote(m, side, "5")
+	q.LastPrice, q.BidPrice, q.AskPrice = "1.176", "1.175", "1.177"
+	q.BasePrecision, q.QuotePrecision, q.MinOrderAmount, q.MaxOrderQty = "0.01", "0.00001", "5", "100200"
+	r.quote = &q
+	a.fields["freeSpotSide"] = side
 	return a, account
 }
 
@@ -60,7 +71,7 @@ func TestGRAMFiveUnitSwapEnablesWithFreshCurrentVenueRules(t *testing.T) {
 	for _, side := range []string{"Sell", "Buy"} {
 		t.Run(side, func(t *testing.T) {
 			a, _ := gramSwapGateFixture(t, side)
-			if result := a.freeTradeValidation(); !result.SwapValid {
+			if result := a.freeSpotValidation(); !result.SwapValid {
 				t.Fatal("5 whole units with valid current rules stayed disabled", result)
 			}
 			button, exists := findNode(a.exchangePage(), "freeSwap")
@@ -75,7 +86,7 @@ func TestGRAMFiveUnitSwapEnablesWithFreshCurrentVenueRules(t *testing.T) {
 			a.event(webui.Event{ID: "field/freeTradeAmount", Value: "4"})
 			a.event(webui.Event{ID: "field/freeTradeAmount", Value: "5"})
 			a.event(webui.Event{ID: "field/slippage", Value: "0.50"})
-			if result := a.freeTradeValidation(); !result.SwapValid {
+			if result := a.freeSpotValidation(); !result.SwapValid {
 				t.Fatal("valid draft edits unnecessarily disabled Swap", result)
 			}
 		})
@@ -90,42 +101,34 @@ func TestGRAMSwapPreservesExactLotMinimumFreshnessAndSpendingCoinBounds(t *testi
 				side = "Buy"
 			}
 			a, _ := gramSwapGateFixture(t, side)
-			fields := freeRequestFields(t, a.freeData().quote)
+			quote := *a.freeSpotState().quote
 			switch scenario {
 			case "lot":
 				a.fields["freeTradeAmount"] = "5.001"
 			case "minimum":
-				fields["minOrderAmount"] = "6"
+				quote.MinOrderAmount = "6"
 			case "stale":
-				fields["observedAt"] = nowToExchangeMilliseconds(time.Now().Add(-3 * time.Minute))
+				quote.ObservedAt = time.Now().Add(-3 * time.Minute).Format(time.RFC3339Nano)
 			case "future":
-				fields["observedAt"] = nowToExchangeMilliseconds(time.Now().Add(3 * time.Second))
+				quote.ObservedAt = time.Now().Add(3 * time.Second).Format(time.RFC3339Nano)
 			case "quote-identity":
-				fields["assetId"] = "ethereum-mainnet:native"
+				quote.BaseCoin = "FOREIGN"
 			case "side":
-				fields["side"] = "Buy"
+				quote.Side = "Buy"
 			case "slippage":
 				a.fields["slippage"] = "1.01"
 			case "base-balance", "quote-balance":
-				coin := "GRAM"
-				if scenario == "quote-balance" {
-					coin = "USDT"
-				}
-				fields["balances"] = []wizardBalance{{AccountType: "FUND", Coin: coin, Available: "1000"}, {AccountType: "UNIFIED", Coin: coin, Available: "4.99999"}}
+				quote.UnifiedAvailable = "4.99999"
 			}
-			var err error
-			a.freeData().quote, err = json.Marshal(fields)
-			if err != nil {
-				t.Fatal(err)
-			}
-			result := a.freeTradeValidation()
+			a.freeSpotState().quote = &quote
+			result := a.freeSpotValidation()
 			if result.SwapValid || result.SwapError == "" {
 				t.Fatal("unsafe or unavailable trade rules did not provide a refusal", scenario, result)
 			}
 			if button, _ := findNode(a.exchangePage(), "freeSwap"); !button.Disabled {
 				t.Fatal("unsafe trade enabled", scenario)
 			}
-			if (scenario == "stale" || scenario == "future" || scenario == "quote-identity" || scenario == "side") && !strings.Contains(result.SwapError, "Refresh market data") {
+			if (scenario == "stale" || scenario == "future" || scenario == "quote-identity" || scenario == "side") && !strings.Contains(result.SwapError, "refresh its current trading limits") {
 				t.Fatal("stale/foreign quote lost actionable refresh reason", result)
 			}
 		})
@@ -135,7 +138,7 @@ func TestGRAMSwapPreservesExactLotMinimumFreshnessAndSpendingCoinBounds(t *testi
 func TestGRAMSwapPendingOriginalIsSeparateFromNumericEligibility(t *testing.T) {
 	a, account := gramSwapGateFixture(t, "Sell")
 	a.exchange, _ = json.Marshal(map[string]any{"provider": "bybit", "connected": true, "operations": []map[string]string{{"id": "original-transfer", "kind": "transfer", "state": "PENDING", "accountId": account.ID, "assetId": "ton-mainnet:TON"}}})
-	if result := a.freeTradeValidation(); !result.SwapValid {
+	if result := a.freeSpotValidation(); !result.SwapValid {
 		t.Fatal("pending original corrupted numeric market eligibility", result)
 	}
 	if button, _ := findNode(a.exchangePage(), "freeSwap"); button.Disabled {

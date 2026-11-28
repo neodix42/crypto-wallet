@@ -6,7 +6,7 @@ import (
 )
 
 func exchangeReadMethod(method string) bool {
-	return method == "exchangeInventory" || method == "exchangeDepositPreview" || method == "exchangeFundingBalances" || method == "exchangeWithdrawOptions"
+	return method == "exchangeInventory" || method == "exchangeDepositPreview" || method == "exchangeFundingBalances" || method == "exchangeWithdrawOptions" || method == "exchangeTransferOptions" || method == "exchangeSpotCatalogue" || method == "exchangeSpotQuote"
 }
 
 func (c *core) exchangeReadContextAt(duration time.Duration, epoch uint64, method string) (context.Context, context.CancelFunc) {

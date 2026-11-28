@@ -61,7 +61,7 @@ func inventoryCursor(cache *exchangeInventoryCache, offset int) (string, error) 
 }
 
 // Called with mu held, including during session teardown.
-func (c *core) clearExchangeInventory() { c.inventory = nil }
+func (c *core) clearExchangeInventory() { c.inventory, c.transferOptions = nil, nil }
 
 func inventoryCoin(value string) bool {
 	if len(value) == 0 || len(value) > 24 {

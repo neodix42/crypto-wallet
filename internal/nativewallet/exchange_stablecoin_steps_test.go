@@ -58,17 +58,26 @@ func TestFreeAllReportedAssetsRemainVisibleOnAllFiveIndependentPages(t *testing.
 	for _, step := range []string{"1", "2", "3", "4", "5"} {
 		a.event(webui.Event{ID: "wizardStep/" + step})
 		page := a.exchangePage()
-		summary, ok := findNode(page, "freeExchangeInventoryTable")
+		summary, ok := findNode(page, "freeExchangeBalancesTable")
 		if !ok || summary.Kind != "column" || len(summary.Children) != 6 {
-			t.Fatal("complete reported-asset inventory missing", step, summary)
+			t.Fatal("complete reported-asset balances missing", step, summary)
 		}
 		for _, expected := range []string{"Funding balance", "Unified balance", "USDT", "USDC", "ZEN", "BTC", "VENUECOIN", "12.5", "8.125", "9.5"} {
 			if !strings.Contains(viewText(summary), expected) {
 				t.Fatal("reported asset balance missing", step, expected)
 			}
 		}
-		if !strings.HasPrefix(summary.Children[1].Children[1].Text, "0 ·") {
+		if summary.Children[1].Children[1].Text != "0" {
 			t.Fatal("observed zero was converted to unknown", summary)
+		}
+		for _, line := range summary.Children {
+			if line.Kind != "row" || len(line.Children) != 3 {
+				t.Fatal("compact balances repeated network rows", step, line)
+			}
+		}
+		_, catalogue := findNode(page, "freeExchangeInventoryTable")
+		if catalogue != (step == "1" || step == "5") {
+			t.Fatal("network catalogue appears outside Deposit/Withdraw", step)
 		}
 		if _, found := findNode(page, "freeStablecoinBalances"); found {
 			t.Fatal("superseded two-coin table remains visible")
@@ -81,7 +90,7 @@ func TestFreeAllReportedAssetsRemainVisibleOnAllFiveIndependentPages(t *testing.
 		}
 	}
 	a.freeData().inventory.page = nil
-	if summary, _ := findNode(a.exchangePage(), "freeExchangeInventoryTable"); len(summary.Children) != 1 {
+	if summary, _ := findNode(a.exchangePage(), "freeExchangeBalancesTable"); len(summary.Children) != 1 {
 		t.Fatal("unobserved assets were fabricated", summary)
 	}
 }
@@ -92,15 +101,20 @@ func TestFreeMoveSelectorsBindOwnedStablecoinIndependentlyOfGRAMDeposit(t *testi
 			t.Run(string(rune('0'+stage))+"-"+coin, func(t *testing.T) {
 				a, ui, backend, source := stablecoinFreeFixture(t)
 				a.wizard.viewStep = stage
-				key, amountField, action, method := "freeMoveAsset", "freeMoveAmount", "freeMove", "exchangeFundingMove"
+				key, amountField, action := "freeMoveAsset", "freeMoveAmount", "freeMove"
 				if stage == 4 {
-					key, amountField, action, method = "freeReturnAsset", "freeReturnAmount", "freeReturn", "exchangeUnifiedMove"
+					key, amountField, action = "freeReturnAsset", "freeReturnAmount", "freeReturn"
 				}
 				choice := freeChoiceForCoin(t, a, coin)
 				if coin == "USDC" && choice.account.Network == source.Network {
 					t.Fatal("USDC fabricated on TON")
 				}
-				a.event(webui.Event{ID: "field/" + key, Value: choice.id()})
+				from := "FUND"
+				if stage == 4 {
+					from = "UNIFIED"
+				}
+				seedTransferFunds(t, a, from, map[string]string{coin: "9.5"})
+				a.event(webui.Event{ID: "field/" + key, Value: coin})
 				a.freeData().balances = []wizardBalance{{AccountType: "FUND", Coin: coin, Available: "8.125"}, {AccountType: "UNIFIED", Coin: coin, Available: "9.5"}}
 				a.event(webui.Event{ID: "field/" + amountField, Value: "1.25"})
 				a.freeData().operations = []freeExchangeOperation{{Stage: stage, wizardResult: wizardResult{ID: "old-uncertain-transfer", Kind: "transfer", State: "UNKNOWN"}}}
@@ -109,13 +123,13 @@ func TestFreeMoveSelectorsBindOwnedStablecoinIndependentlyOfGRAMDeposit(t *testi
 				writes := 0
 				backend.handler = func(_ uint64, got string, body, out any) error {
 					switch got {
-					case method:
+					case "exchangeVenueTransfer":
 						if a.freeData().balanceScope != "" {
 							t.Error("a new action retained the previous custody refresh throttle")
 						}
 						f := freeRequestFields(t, body)
-						if f["accountId"] != choice.account.ID || f["assetId"] != choice.asset.ID || f["amount"] != "1.25" || f["wizardId"] != nil || f["coin"] != nil {
-							t.Error("transfer did not bind the selected owned asset", f)
+						if len(f) != 3 || f["fromAccountType"] != from || f["amount"] != "1.25" || f["coin"] != coin {
+							t.Error("transfer did not bind the selected positive venue coin", f)
 						}
 						writes++
 						return answer(out, wizardResult{ID: "new-distinct-" + coin, Kind: "transfer", State: "CONFIRMED"})
@@ -149,7 +163,8 @@ func TestFreeStablecoinSelectionPreservesIndependentDraftsAndRejectsForeignDescr
 	a, _, backend, _ := stablecoinFreeFixture(t)
 	a.wizard.viewStep = 4
 	usdc := freeChoiceForCoin(t, a, "USDC")
-	a.event(webui.Event{ID: "field/freeReturnAsset", Value: usdc.id()})
+	seedTransferFunds(t, a, "UNIFIED", map[string]string{"USDC": "5"})
+	a.event(webui.Event{ID: "field/freeReturnAsset", Value: "USDC"})
 	a.event(webui.Event{ID: "field/freeReturnAmount", Value: "3"})
 	a.setFreeBalances([]wizardBalance{{AccountType: "UNIFIED", Coin: "USDC", Available: "5"}})
 	a.freeRefreshTransferDrafts()
@@ -158,7 +173,7 @@ func TestFreeStablecoinSelectionPreservesIndependentDraftsAndRejectsForeignDescr
 	}
 	a.freeData().outputCoin, a.freeData().outputAccount = "USDT", usdc.account.ID
 	a.freeSelectOutput()
-	if a.fields["freeReturnAsset"] != usdc.id() || a.fields["freeReturnAmount"] != "3" {
+	if a.fields["freeReturnAsset"] != "USDC" || a.fields["freeReturnAmount"] != "3" {
 		t.Fatal("late swap output replaced an independently selected return asset")
 	}
 	backend.handler = func(_ uint64, method string, _, _ any) error {
@@ -239,13 +254,15 @@ func TestFreeStablecoinAutomaticRefreshIsReadOnlyAndDiscardsStaleObservations(t 
 			u := a.freeData()
 			lastActivity := a.lastActivity
 			backend.handler = func(_ uint64, method string, body, out any) error {
-				if method != "exchangeFundingBalances" {
+				if method != "exchangeTransferOptions" {
 					t.Error("automatic overview requested economic authority", method)
 				}
 				if change == "error" {
 					return errors.New("PRIVATE_PROVIDER_CANARY")
 				}
-				return answer(out, map[string]any{"balances": []wizardBalance{{AccountType: "FUND", Coin: "USDC", Available: "0"}, {AccountType: "UNIFIED", Coin: "USDC", Available: "7"}}})
+				page := nativeTransferPage("UNIFIED", "USDC")
+				page.Coins[0].Available = "7"
+				return answer(out, page)
 			}
 			if !a.nextFreeBalanceRefresh() || a.busy || a.background || a.nextFreeBalanceRefresh() || a.lastActivity != lastActivity {
 				t.Fatal("overview read blocked navigation, extended activity or duplicated its request")
@@ -258,16 +275,18 @@ func TestFreeStablecoinAutomaticRefreshIsReadOnlyAndDiscardsStaleObservations(t 
 			case "generation":
 				backend.generation.Add(1)
 			case "newer-funds":
-				a.setFreeBalances([]wizardBalance{{AccountType: "UNIFIED", Coin: "USDC", Available: "3"}})
+				a.invalidateFreeVenueObservations()
+				seedTransferFunds(t, a, "UNIFIED", map[string]string{"USDC": "3"})
 			}
 			ui.apply(t)
 			if u.balanceChecking || a.busy || a.background || a.view().ErrorNotice != nil || len(a.errorQueue) != 0 || strings.Contains(viewText(a.exchangePage()), "PRIVATE_PROVIDER_CANARY") {
 				t.Fatal("read-only refresh retained work or exposed an error dialog")
 			}
-			if change == "none" && (wizardAvailable(u.balances, "FUND", "USDC") != "0" || wizardAvailable(u.balances, "UNIFIED", "USDC") != "7" || a.nextFreeBalanceRefresh()) {
+			choices := a.freeTransferChoices("freeReturnAsset")
+			if change == "none" && (len(choices) != 1 || choices[0].Coin != "USDC" || choices[0].Available != "7" || a.nextFreeBalanceRefresh()) {
 				t.Fatal("fresh stablecoin pools missing or polling throttle lost")
 			}
-			if change == "newer-funds" && wizardAvailable(u.balances, "UNIFIED", "USDC") != "3" {
+			if change == "newer-funds" && (len(choices) != 1 || choices[0].Available != "3") {
 				t.Fatal("old background observation replaced newer funds")
 			}
 			if change == "view" && wizardAvailable(u.balances, "UNIFIED", "USDC") != "9.5" {
@@ -276,7 +295,7 @@ func TestFreeStablecoinAutomaticRefreshIsReadOnlyAndDiscardsStaleObservations(t 
 			if change == "generation" && !a.state.Locked {
 				t.Fatal("generation change did not invalidate the session")
 			}
-			if change == "error" && (len(u.balances) != 0 || wizardAvailable(a.freeBalances(), "UNIFIED", "USDC") != "") {
+			if change == "error" && len(choices) != 0 {
 				t.Fatal("failed overview retained spendable or zero balance")
 			}
 		})
@@ -286,17 +305,20 @@ func TestFreeStablecoinAutomaticRefreshIsReadOnlyAndDiscardsStaleObservations(t 
 func TestFreeStablecoinAutomaticRefreshKeepsTypedTransferAndQuoteAge(t *testing.T) {
 	a, ui, backend, _ := stablecoinFreeFixture(t)
 	a.wizard.viewStep = 4
-	usdc := freeChoiceForCoin(t, a, "USDC")
-	a.event(webui.Event{ID: "field/freeReturnAsset", Value: usdc.id()})
+	seedTransferFunds(t, a, "UNIFIED", map[string]string{"USDC": "9.5"})
+	a.event(webui.Event{ID: "field/freeReturnAsset", Value: "USDC"})
 	a.event(webui.Event{ID: "field/freeReturnAmount", Value: "3"})
 	at := time.Now().Add(-30 * time.Second).UnixMilli()
 	a.freeData().quote, _ = json.Marshal(map[string]any{"observedAt": at, "balances": []wizardBalance{{AccountType: "UNIFIED", Coin: "USDC", Available: "9.5"}}})
 	backend.handler = func(_ uint64, method string, _, out any) error {
-		if method != "exchangeFundingBalances" {
+		if method != "exchangeTransferOptions" {
 			t.Error("balance read requested another method", method)
 		}
-		return answer(out, map[string]any{"balances": []wizardBalance{{AccountType: "UNIFIED", Coin: "USDC", Available: "5"}}})
+		page := nativeTransferPage("UNIFIED", "USDC")
+		page.Coins[0].Available = "5"
+		return answer(out, page)
 	}
+	a.freeData().transferOptions["UNIFIED"].checkedAt = time.Now().Add(-time.Minute)
 	if !a.nextFreeBalanceRefresh() {
 		t.Fatal("automatic stablecoin overview did not start")
 	}

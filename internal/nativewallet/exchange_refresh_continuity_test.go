@@ -130,23 +130,21 @@ func TestFreeNewSourceStartsImmediatelyAndOldCallbackCannotClearItsRead(t *testi
 func TestFreeBalanceReadUpdatesOnlyObservationsWhileAmountIsEdited(t *testing.T) {
 	for _, value := range []string{"3", ""} {
 		t.Run("draft-"+value, func(t *testing.T) {
-			a, ui, backend, _ := stablecoinFreeFixture(t)
-			a.wizard.viewStep = 4
-			asset := freeChoiceForCoin(t, a, "USDC")
-			a.event(webui.Event{ID: "field/freeMoveAsset", Value: asset.id()})
-			a.event(webui.Event{ID: "field/freeReturnAsset", Value: asset.id()})
+			a, ui, backend := transferNativeFixture(t, 4)
+			seedTransferFunds(t, a, "UNIFIED", map[string]string{"USDC": "4"})
+			a.event(webui.Event{ID: "field/freeReturnAsset", Value: "USDC"})
 			for _, key := range []string{"freeDepositAmount", "freeMoveAmount", "freeTradeAmount", "freeWithdrawAmount"} {
 				a.event(webui.Event{ID: "field/" + key, Value: "1.25"})
 			}
 			at := time.Now().Add(-30 * time.Second).UnixMilli()
 			a.freeData().quote, _ = json.Marshal(map[string]any{"observedAt": at, "balances": []wizardBalance{}})
-			backend.handler = func(_ uint64, method string, _, out any) error {
-				if method != "exchangeFundingBalances" {
-					return errors.New("unexpected authority")
-				}
-				return answer(out, map[string]any{"balances": []wizardBalance{{AccountType: "UNIFIED", Coin: "USDC", Available: "5"}}})
+			backend.handler = func(_ uint64, method string, body, out any) error {
+				assertTransferRead(t, method, body, "UNIFIED")
+				page := nativeTransferPage("UNIFIED", "USDC")
+				page.Coins[0].Available = "5"
+				return answer(out, page)
 			}
-			if !a.nextFreeBalanceRefresh() {
+			if !a.startFreeTransferOptions("UNIFIED", true) {
 				t.Fatal("balance observation did not start")
 			}
 			callback := depositPollCallback(t, ui)
@@ -156,7 +154,8 @@ func TestFreeBalanceReadUpdatesOnlyObservationsWhileAmountIsEdited(t *testing.T)
 				before[k] = v
 			}
 			callback()
-			if !reflect.DeepEqual(before, a.fields) || wizardAvailable(a.freeData().balances, "UNIFIED", "USDC") != "5" {
+			selected, ok := a.freeTransferSelected("freeReturnAsset")
+			if !ok || selected.Available != "5" || !reflect.DeepEqual(before, a.fields) {
 				t.Fatal("balance callback ignored a current observation or changed form state")
 			}
 			var quote struct{ ObservedAt int64 }
@@ -171,9 +170,9 @@ func TestFreeBalanceReadRejectsChangedIdentityWithoutRelyingOnEditRevision(t *te
 	for _, change := range []string{"source", "asset"} {
 		t.Run(change, func(t *testing.T) {
 			a, ui, backend, _ := stablecoinFreeFixture(t)
-			a.wizard.viewStep = 4
+			a.wizard.viewStep = 5
 			usdc, usdt := freeChoiceForCoin(t, a, "USDC"), freeChoiceForCoin(t, a, "USDT")
-			a.fields["freeReturnAsset"] = usdc.id()
+			a.fields["freeWithdrawAsset"] = usdc.id()
 			backend.handler = func(_ uint64, method string, _, out any) error {
 				if method != "exchangeFundingBalances" {
 					return errors.New("unexpected authority")
@@ -188,7 +187,7 @@ func TestFreeBalanceReadRejectsChangedIdentityWithoutRelyingOnEditRevision(t *te
 				bitcoin, asset := freeBitcoinSource(t, a)
 				a.fields["freeAccount"], a.fields["freeAsset"] = bitcoin.ID, asset.ID
 			} else {
-				a.fields["freeReturnAsset"] = usdt.id()
+				a.fields["freeWithdrawAsset"] = usdt.id()
 			}
 			callback()
 			if wizardAvailable(a.freeData().balances, "UNIFIED", "USDC") == "8" || a.freeData().balanceScope != "" {
@@ -266,9 +265,19 @@ func TestFreeObservationUpdatesKeepEditableControlPathsStable(t *testing.T) {
 		u.preview = preview
 		page := a.freeExchangePage(1, false)
 		group, ok := findNode(page, "freeAutomaticObservations")
-		if !ok || len(group.Children) != 2 || group.Children[0].ID != "freeAutomaticStatus" || group.Children[1].ID != "freeAutomaticDeposit" || !reflect.DeepEqual(before, paths(page)) || a.fields["freeDepositAmount"] != "1.234" {
+		if !ok || len(group.Children) != 2 || group.Children[0].ID != "observationStatus/exchangeConnection" || group.Children[1].ID != "observationStatus/exchangeDeposit" || !reflect.DeepEqual(before, paths(page)) || a.fields["freeDepositAmount"] != "1.234" {
 			t.Fatal("changing observations remounted an editable control or changed a draft")
 		}
+		status := group.Children[1]
+		if status.Text != "Deposit address" || status.Value != "error" || !strings.Contains(status.Tooltip, "READ_UNAVAILABLE") {
+			t.Fatal("deposit error expanded inline instead of staying in the fixed status tooltip", status)
+		}
+	}
+	u.automatic.depositReason = ""
+	u.automatic.checking, u.automatic.kind = true, "deposit"
+	group, _ := findNode(a.freeExchangePage(1, false), "freeAutomaticObservations")
+	if group.Children[1].Text != "Deposit address" || group.Children[1].Value != "loading" || !strings.Contains(group.Children[1].Tooltip, "Reading the selected") || !reflect.DeepEqual(before, paths(a.freeExchangePage(1, false))) {
+		t.Fatal("loading changed the deposit control layout", group)
 	}
 }
 

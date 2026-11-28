@@ -225,12 +225,19 @@ func (a *App) freeAutomaticReadNodes() []webui.Node {
 	statusScope.account, statusScope.asset = "", ""
 	statusCurrent := r != nil && r.statusScope == statusScope
 	depositCurrent := r != nil && r.depositScope == identity
-	status := node("label", "freeAutomaticStatus", "", "")
-	deposit := node("label", "freeAutomaticDeposit", "", "")
+	status := node("label", "observationStatus/exchangeConnection", "Connection", "idle")
+	deposit := node("label", "observationStatus/exchangeDeposit", "Deposit address", "idle")
+	status.Tooltip = "Bybit connection status refreshes automatically."
+	deposit.Tooltip = "Select Deposit to read the selected asset's deposit address."
 	group := node("column", "freeAutomaticObservations", "", "")
 	group.Children = []webui.Node{status, deposit}
 	if statusCurrent && r.statusReason != "" {
-		group.Children[0].Text = "Bybit connection could not be refreshed. " + r.statusReason + " Checking again automatically."
+		group.Children[0].Value = "error"
+		group.Children[0].Tooltip = "Bybit connection could not be refreshed. " + r.statusReason + " Checking again automatically."
+	} else if statusCurrent && r.checking && r.kind == "status" {
+		group.Children[0].Value, group.Children[0].Tooltip = "loading", "Refreshing the Bybit connection…"
+	} else if statusCurrent && !r.statusAt.IsZero() {
+		group.Children[0].Value, group.Children[0].Tooltip = "ready", "Bybit connection status is current."
 	}
 	if a.exchangeWizardData().viewStep > 1 {
 		return []webui.Node{group}
@@ -243,11 +250,14 @@ func (a *App) freeAutomaticReadNodes() []webui.Node {
 		message = "Connect Bybit to load the selected deposit address automatically."
 	} else if depositCurrent && r.checking && r.kind == "deposit" {
 		message = "Reading the selected Bybit deposit address…"
+		group.Children[1].Value = "loading"
 	} else if depositCurrent && r.depositReason != "" {
 		message = "Deposit address unavailable. " + r.depositReason + " Checking again automatically."
+		group.Children[1].Value = "error"
 	} else if a.freePreviewCurrent() {
-		return []webui.Node{group}
+		message = "The selected Bybit deposit address and exact network are verified. They are checked again before depositing."
+		group.Children[1].Value = "ready"
 	}
-	group.Children[1].Text = message
+	group.Children[1].Tooltip = message
 	return []webui.Node{group}
 }

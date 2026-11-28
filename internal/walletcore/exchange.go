@@ -63,6 +63,7 @@ type exchangeConnection struct {
 	KeySuffix string `json:"keySuffix,omitempty"`
 }
 type exchangePublicOperation struct {
+	Venue     bool   `json:"venue,omitempty"`
 	Provider  string `json:"provider"`
 	ID        string `json:"id"`
 	Kind      string `json:"kind"`
@@ -149,6 +150,9 @@ type exchangeResult struct {
 	Fees           map[string]string `json:"fees,omitempty"`
 	ReportedAmount string            `json:"reportedAmount,omitempty"`
 	ReportedFee    string            `json:"reportedFee,omitempty"`
+	Symbol         string            `json:"symbol,omitempty"`
+	BaseCoin       string            `json:"baseCoin,omitempty"`
+	QuoteCoin      string            `json:"quoteCoin,omitempty"`
 }
 type exchangeIntent struct {
 	WizardID            string                   `json:"wizardId,omitempty"`
@@ -164,6 +168,7 @@ type exchangeIntent struct {
 	ChainType           string                   `json:"chainType,omitempty"`
 	ContractAddress     string                   `json:"contractAddress,omitempty"`
 	transferObservation *exchangeTransferObservation
+	venue               *exchange.VenueLedger
 }
 
 var errExchange = errors.New("exchange request unavailable or invalid; inspect original operation before retrying")
@@ -283,6 +288,12 @@ func exchangePublicOperations(operations []vault.ExchangeOperation) []exchangePu
 		} else {
 			continue
 		}
+		if op.Venue != nil {
+			if row.Provider != "bybit" || !op.CurrentFunds || op.AccountID != "" || op.AssetID != "" || op.ChainType != "" || op.ContractAddress != "" || op.Digest != vault.ExchangeDigest(op) || !op.Venue.ValidPayload(op.Kind, op.ID, op.Payload) {
+				continue
+			}
+			row.Venue = true
+		}
 		switch op.Kind {
 		case "swap":
 			var request bybit.SpotOrder
@@ -291,6 +302,9 @@ func exchangePublicOperations(operations []vault.ExchangeOperation) []exchangePu
 			}
 			row.Symbol, row.Amount = request.Symbol, request.Qty
 			row.Coin, _, _ = bybit.SpotPair(request.Symbol)
+			if row.Venue {
+				row.Coin = op.Venue.BaseCoin
+			}
 		case "transfer":
 			var request bybit.TransferRequest
 			if strictjson.Decode([]byte(op.Payload), &request) != nil {
@@ -454,6 +468,10 @@ func (c *core) exchangeProviderStatusAt(epoch uint64, status exchangePrivateStat
 }
 func (c *core) exchangeAt(message ipc.Message, epoch uint64) (any, error) {
 	switch message.Method {
+	case "exchangeTransferOptions":
+		return c.exchangeTransferOptionsAt(epoch, message.Body)
+	case "exchangeVenueTransfer", "exchangeSpotCatalogue", "exchangeSpotQuote", "exchangeSpotOrder":
+		return c.exchangeVenueAt(message, epoch)
 	case "exchangeInventory":
 		return c.exchangeInventoryAt(epoch, message.Body)
 	case "exchangeWithdrawals", "exchangeWithdrawalAddressStatus":
@@ -1450,14 +1468,41 @@ func (c *core) executeExchangeModeAt(epoch uint64, client exchangeAPI, intent ex
 	if currentFunds {
 		prepareMethod = "exchangePrepareCurrentFunds"
 	}
+	var prepareBody any = intent
+	if intent.venue != nil {
+		prepareMethod = "exchangePrepareVenue"
+		prepareBody = venuePrepareBody(intent)
+	}
 	var operation vault.ExchangeOperation
-	if err := c.childCallAt(epoch, prepareMethod, intent, &operation); err != nil {
+	if err := c.childCallAt(epoch, prepareMethod, prepareBody, &operation); err != nil {
 		return exchangeResult{}, err
 	}
+	if intent.venue != nil && (operation.State != "PREPARED" || !validPreparedVenue(operation, intent, client.Endpoint())) {
+		return exchangeResult{}, errExchange
+	}
+	prepared := operation
 	if err := c.childCallAt(epoch, "exchangeAuthorize", struct {
 		ID string `json:"id"`
 	}{operation.ID}, &operation); err != nil {
 		return exchangeResult{}, err
+	}
+	if intent.venue != nil {
+		if operation.State != "AUTHORIZED" || operation.ID != prepared.ID || operation.Digest != prepared.Digest || operation.Payload != prepared.Payload || operation.ExternalID != "" || !validPreparedVenue(operation, intent, client.Endpoint()) {
+			return exchangeResult{}, errExchange
+		}
+		if err := c.recheckVenueBeforeSubmit(epoch, client, operation); err != nil {
+			if failure := c.childCallAt(epoch, "exchangeCancel", struct {
+				ID string `json:"id"`
+			}{operation.ID}, nil); failure != nil {
+				return exchangeResult{}, failure
+			}
+			return exchangeResult{}, err
+		}
+		var err error
+		client, err = venueTradeClientFor(client, operation)
+		if err != nil {
+			return exchangeResult{}, err
+		}
 	}
 	ctx, cancel := c.networkContextAt(30*time.Second, epoch)
 	defer cancel()
@@ -1558,7 +1603,26 @@ func exchangeRejectionCode(code int64) string {
 	return "EXCHANGE_BYBIT_" + strconv.FormatInt(code, 10)
 }
 func (c *core) reconcileExchangeAt(epoch uint64, client exchangeAPI, operation vault.ExchangeOperation) (exchangeResult, error) {
+	if operation.Venue != nil {
+		var err error
+		client, err = venueTradeClientFor(client, operation)
+		if err != nil {
+			return exchangeResult{}, err
+		}
+		ctx, cancel := c.networkContextAt(30*time.Second, epoch)
+		info, readErr := client.APIKeyInfo(ctx)
+		cancel()
+		if readErr != nil || strconv.FormatInt(info.UserID, 10) != operation.Venue.UID {
+			if readErr == nil {
+				readErr = bybit.ErrInvalidResponse
+			}
+			return exchangeResult{}, exchangeReadFailure("KEY", readErr)
+		}
+	}
 	result := exchangeResult{ID: operation.ID, Kind: operation.Kind, State: operation.State, RemoteID: operation.ExternalID}
+	if operation.Venue != nil {
+		result.Symbol, result.BaseCoin, result.QuoteCoin = operation.Venue.Symbol, operation.Venue.BaseCoin, operation.Venue.QuoteCoin
+	}
 	// A resumed wizard needs the original executed amounts and fees, which
 	// aren't part of the immutable operation payload. Re-read this exact order
 	// and executions; never replace it or reopen its terminal local state.
@@ -1615,7 +1679,7 @@ func (c *core) reconcileExchangeAt(epoch uint64, client exchangeAPI, operation v
 		case "New", "Created", "Untriggered", "Triggered", "PartiallyFilled":
 			state = "PENDING"
 		case "Filled", "Cancelled", "Canceled", "PartiallyFilledCanceled", "Rejected", "Deactivated":
-			base, quote, fees, err := verifiedExchangeExecutions(ctx, client, request, *order)
+			base, quote, fees, err := verifiedExchangeExecutions(ctx, client, request, *order, operation.Venue)
 			if err != nil {
 				result.Code = publicRequestErrorCode(exchangeReadFailure("EXECUTIONS", err))
 				result.Message = "The original order was found, but its exact executed amounts and fees could not yet be verified. No completion was assumed and no new order was sent."
@@ -1780,13 +1844,18 @@ func sameExchangeAmount(a, b string) bool {
 	y, f := exchangeAtomic(b)
 	return e == nil && f == nil && x.Cmp(y) == 0
 }
-func verifiedExchangeExecutions(ctx context.Context, client exchangeAPI, request bybit.SpotOrder, order bybit.Order) (string, string, map[string]string, error) {
+func verifiedExchangeExecutions(ctx context.Context, client exchangeAPI, request bybit.SpotOrder, order bybit.Order, venue ...*exchange.VenueLedger) (string, string, map[string]string, error) {
 	base, quote := new(big.Int), new(big.Int)
 	fees := map[string]*big.Int{}
 	seen := map[string]bool{}
 	cursors := map[string]bool{}
 	cursor := ""
 	baseCoin, feeCoin, validPair := bybit.SpotPair(request.Symbol)
+	if len(venue) == 1 && venue[0] != nil {
+		identity := venue[0]
+		validPair = identity.Valid("swap") && identity.Symbol == request.Symbol
+		baseCoin, feeCoin = identity.BaseCoin, identity.QuoteCoin
+	}
 	if !validPair {
 		return "", "", nil, errExchange
 	}

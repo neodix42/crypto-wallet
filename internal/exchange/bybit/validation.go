@@ -184,7 +184,7 @@ func ValidateAuthRequest(r AuthRequest) error {
 		switch r.Path {
 		case "/v5/order/create":
 			var o SpotOrder
-			if chainutil.DecodeStrict([]byte(r.Payload), &o) != nil || ValidateSpotOrder(o) != nil {
+			if chainutil.DecodeStrict([]byte(r.Payload), &o) != nil || validateVenueOrderWire(o) != nil {
 				return ErrInvalidRequest
 			}
 			value = o
@@ -259,12 +259,14 @@ func ValidateAuthRequest(r AuthRequest) error {
 		valid = valid || keys([]string{"accountType", "coin"}) && q.Get("accountType") == "UNIFIED" && inventoryCoinList(q.Get("coin"))
 	case "/v5/account/wallet-balance":
 		valid = keys([]string{"accountType"}) && q.Get("accountType") == "UNIFIED"
-	case "/v5/market/instruments-info", "/v5/market/tickers", "/v5/account/fee-rate":
-		valid = keys([]string{"category", "symbol"}) && q.Get("category") == "spot" && symbolName(q.Get("symbol"))
+	case "/v5/market/instruments-info":
+		valid = keys([]string{"category"}, "symbol") && q.Get("category") == "spot" && (q.Get("symbol") == "" || VenueSpotSymbol(q.Get("symbol")))
+	case "/v5/market/tickers", "/v5/account/fee-rate":
+		valid = keys([]string{"category", "symbol"}) && q.Get("category") == "spot" && VenueSpotSymbol(q.Get("symbol"))
 	case "/v5/order/realtime", "/v5/order/history":
-		valid = keys([]string{"category", "symbol", "orderLinkId"}) && q.Get("category") == "spot" && symbolName(q.Get("symbol")) && identifier(q.Get("orderLinkId"), 36)
+		valid = keys([]string{"category", "symbol", "orderLinkId"}) && q.Get("category") == "spot" && VenueSpotSymbol(q.Get("symbol")) && identifier(q.Get("orderLinkId"), 36)
 	case "/v5/execution/list":
-		valid = keys([]string{"category", "symbol", "orderLinkId", "limit"}, "cursor") && q.Get("category") == "spot" && symbolName(q.Get("symbol")) && identifier(q.Get("orderLinkId"), 36) && q.Get("limit") == "100"
+		valid = keys([]string{"category", "symbol", "orderLinkId", "limit"}, "cursor") && q.Get("category") == "spot" && VenueSpotSymbol(q.Get("symbol")) && identifier(q.Get("orderLinkId"), 36) && q.Get("limit") == "100"
 	case "/v5/asset/transfer/query-inter-transfer-list":
 		valid = keys([]string{"transferId", "limit"}) && uuid(q.Get("transferId")) && q.Get("limit") == "50"
 	case "/v5/asset/withdraw/query-record":
