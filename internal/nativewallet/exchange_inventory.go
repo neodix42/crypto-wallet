@@ -61,6 +61,8 @@ func (a *App) stopFreeObservationReads() {
 	if r := u.inventory; r != nil {
 		r.serial++
 		r.checking = false
+		r.refreshRequested = false
+		r.requestedCursor, r.requestedMode = "", ""
 		if r.page == nil {
 			r.checkedAt = time.Time{}
 		}
@@ -93,14 +95,18 @@ type freeInventoryPage struct {
 	Limited                                                 bool
 }
 type freeExchangeInventory struct {
-	page           *freeInventoryPage
-	connection     freeTrackingConnection
-	checking       bool
-	serial         uint64
-	checkedAt      time.Time
-	reason, cursor string
-	previous       []string
-	offset         int
+	page             *freeInventoryPage
+	connection       freeTrackingConnection
+	checking         bool
+	stale            bool
+	refreshRequested bool
+	requestedCursor  string
+	requestedMode    string
+	serial           uint64
+	checkedAt        time.Time
+	reason, cursor   string
+	previous         []string
+	offset           int
 }
 
 func (a *App) nextFreeInventory() bool {
@@ -108,6 +114,9 @@ func (a *App) nextFreeInventory() bool {
 		return false
 	}
 	u := a.freeData()
+	if u.inventory != nil && u.inventory.refreshRequested {
+		return a.readFreeInventory(u.inventory.requestedCursor, u.inventory.requestedMode, true)
+	}
 	connection, _, valid := a.freeTrackingStatus()
 	if u.inventory != nil && valid && u.inventory.connection == connection && (u.inventory.checking || !u.inventory.checkedAt.IsZero() && time.Since(u.inventory.checkedAt) < time.Minute) {
 		return false
@@ -127,14 +136,14 @@ func (a *App) startFreeInventory(more, user bool) bool {
 			return false
 		}
 		cursor, mode = r.page.NextCursor, "next"
-	} else if !user && r.cursor != "" && r.page != nil {
+	} else if !user && !r.stale && r.cursor != "" && r.page != nil {
 		cursor, mode = r.cursor, "same"
 	}
 	return a.readFreeInventory(cursor, mode, user)
 }
 
 func (a *App) readFreeInventory(cursor, mode string, user bool) bool {
-	if a.closed || a.state.Locked || !a.state.RecoveryConfirmed || a.busy || a.background || a.active != "exchange" || a.selectedExchangeProvider().ID != "bybit" {
+	if a.closed || a.state.Locked || !a.state.RecoveryConfirmed || a.busy || a.active != "exchange" || a.selectedExchangeProvider().ID != "bybit" {
 		return false
 	}
 	connection, _, valid := a.freeTrackingStatus()
@@ -146,11 +155,31 @@ func (a *App) readFreeInventory(cursor, mode string, user bool) bool {
 		u.inventory = &freeExchangeInventory{}
 	}
 	r := u.inventory
+	if user {
+		a.stopBalanceRefresh(true)
+	}
+	if a.background {
+		if user {
+			r.refreshRequested = true
+			r.requestedCursor, r.requestedMode = cursor, mode
+			a.notice("Refreshing exchange balances…")
+			a.render()
+		}
+		return user
+	}
+	r.refreshRequested = false
+	r.requestedCursor, r.requestedMode = "", ""
 	if r.checking {
-		return false
+		if !user {
+			return false
+		}
+		if cancel := u.readCancels["inventory"]; cancel != nil {
+			cancel()
+		}
 	}
 	if r.connection != connection {
 		r.page, r.previous, r.cursor, r.offset = nil, nil, "", 0
+		r.stale, r.reason = false, ""
 		r.connection = connection
 		cursor, mode = "", "refresh"
 	}
@@ -160,6 +189,9 @@ func (a *App) readFreeInventory(cursor, mode string, user bool) bool {
 	revision, view := u.readRevision, a.wizard.viewStep
 	identity := a.freeAutomaticIdentity()
 	ctx, cancel := a.freeReadContext("inventory")
+	if user {
+		a.notice("Refreshing exchange balances…")
+	}
 	a.render()
 	go func() {
 		var page freeInventoryPage
@@ -170,8 +202,12 @@ func (a *App) readFreeInventory(cursor, mode string, user bool) bool {
 				return
 			}
 			r.checking = false
-			if ctx.Err() != nil {
+			if ctx.Err() == context.Canceled {
+				r.checkedAt = time.Time{}
 				return
+			}
+			if ctx.Err() == context.DeadlineExceeded {
+				err = ipc.NewRequestError("NETWORK_TIMEOUT")
 			}
 			if a.closed || a.epoch != epoch || a.wizard == nil || a.wizard.free != u || u.inventory != r {
 				return
@@ -181,18 +217,18 @@ func (a *App) readFreeInventory(cursor, mode string, user bool) bool {
 				return
 			}
 			current, _, currentValid := a.freeTrackingStatus()
-			if !currentValid || current != connection || a.active != "exchange" || a.busy || a.background || a.state.Locked || !a.state.RecoveryConfirmed || a.selectedExchangeProvider().ID != "bybit" || u.readRevision != revision || a.wizard.viewStep != view || a.freeAutomaticIdentity() != identity {
+			if !currentValid || current != connection || a.active != "exchange" || a.busy || a.state.Locked || !a.state.RecoveryConfirmed || a.selectedExchangeProvider().ID != "bybit" || u.readRevision != revision || a.wizard.viewStep != view || a.freeAutomaticIdentity() != identity {
 				r.checkedAt = time.Time{}
 				return
 			}
 			if err == nil && (page.Provider != "bybit" || page.Rows == nil || len(page.Rows) > 32 || page.Total < len(page.Rows) || page.Total > 8192 || len(page.Cursor) > 64 || len(page.NextCursor) > 64) {
 				err = ipc.NewRequestError("PROVIDER_INVALID_RESPONSE")
 			}
-			if err != nil {
-				r.reason = safeError(err)
-				if user {
-					a.reportError("Reading Bybit assets and networks", err)
-				}
+			ledgerFailure := page.FundingState == "unknown" || page.UnifiedState == "unknown"
+			if err != nil || ledgerFailure && r.page != nil {
+				r.stale = r.page != nil
+				r.reason = freeInventoryFailure(page, err)
+				a.freeInventoryFailureNotice(r.reason)
 			} else {
 				switch mode {
 				case "next":
@@ -205,12 +241,35 @@ func (a *App) readFreeInventory(cursor, mode string, user bool) bool {
 				default:
 					r.previous, r.offset = nil, 0
 				}
-				r.page, r.cursor, r.reason = &page, page.Cursor, ""
+				r.page, r.cursor, r.reason, r.stale = &page, page.Cursor, "", false
+				if page.State == "partial" {
+					r.reason = freeInventoryFailure(page, nil)
+					a.freeInventoryFailureNotice(r.reason)
+				} else if user {
+					a.notice("Exchange balances refreshed.")
+				}
 			}
 			a.render()
 		})
 	}()
 	return true
+}
+
+func freeInventoryFailure(page freeInventoryPage, err error) string {
+	if err != nil {
+		return ipc.ClassifyErrorCode(err) + ": " + safeError(err)
+	}
+	for _, code := range []string{page.FundingError, page.UnifiedError} {
+		if code != "" {
+			failure := ipc.NewRequestError(code)
+			return ipc.ClassifyErrorCode(failure) + ": " + safeError(failure)
+		}
+	}
+	return "Some exchange balances or networks could not be refreshed."
+}
+
+func (a *App) freeInventoryFailureNotice(reason string) {
+	a.notice("Exchange balance refresh failed. " + reason)
 }
 
 func inventoryPoolText(pool freeInventoryPool) string {
@@ -375,8 +434,16 @@ func (a *App) freeInventoryNodes(step int, disabled bool) []webui.Node {
 	if current && r.reason != "" {
 		status += " Refresh failed. " + r.reason
 	}
-	previous := a.button("freePreviousInventory", "Previous assets", disabled || a.busy || !current || r.checking || len(r.previous) == 0)
-	more := a.button("freeMoreInventory", "More assets", disabled || a.busy || !current || r.checking || r.page == nil || r.page.NextCursor == "")
+	if current && r.stale {
+		for i := 1; i < len(balances.Children); i++ {
+			for j := 1; j < len(balances.Children[i].Children); j++ {
+				cell := &balances.Children[i].Children[j]
+				cell.Tooltip = "Last reported balance; refresh failed. " + cell.Tooltip
+			}
+		}
+	}
+	previous := a.button("freePreviousInventory", "Previous assets", disabled || a.busy || !current || r.checking || r.stale || len(r.previous) == 0)
+	more := a.button("freeMoreInventory", "More assets", disabled || a.busy || !current || r.checking || r.stale || r.page == nil || r.page.NextCursor == "")
 	state := "idle"
 	if current && r.page != nil {
 		state = "ready"
@@ -389,7 +456,11 @@ func (a *App) freeInventoryNodes(step int, disabled bool) []webui.Node {
 	}
 	observation := node("label", "observationStatus/exchangeInventory", "Assets", state)
 	observation.Tooltip = status
-	group := webui.Node{Kind: "column", ID: "freeExchangeInventory", Children: []webui.Node{observation, showZero, balances}}
+	group := webui.Node{Kind: "column", ID: "freeExchangeInventory", Children: []webui.Node{observation, showZero}}
+	if step == 1 {
+		group.Children = append(group.Children, a.button("freeRefreshBalances", "Refresh balances", disabled || a.busy))
+	}
+	group.Children = append(group.Children, balances)
 	if step == 1 || step == 5 {
 		group.Children = append(group.Children, table)
 	}

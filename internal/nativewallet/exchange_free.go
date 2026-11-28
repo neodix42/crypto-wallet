@@ -492,7 +492,10 @@ func (a *App) freeExchangePage(step int, disabled bool) []webui.Node {
 	if step == 1 {
 		assetLabel = "Asset to deposit"
 	}
-	nodes := []webui.Node{a.button("freeRefreshBalances", "Refresh balances", disabled || a.busy)}
+	var nodes []webui.Node
+	if step != 1 {
+		nodes = append(nodes, a.button("freeRefreshBalances", "Refresh balances", disabled || a.busy))
+	}
 	nodes = append(nodes, a.freeAutomaticReadNodes()...)
 	if step == 1 {
 		selection := row(a.combo("freeAccount", "Network / source account", accounts), a.combo("freeAsset", assetLabel, assets))

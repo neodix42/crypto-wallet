@@ -175,7 +175,7 @@ func TestFreeInventoryPaginationReplacesRowsAndPreservesEnteredSourceAndAmount(t
 }
 
 func TestFreeInventoryDropsEveryStaleObservationContext(t *testing.T) {
-	for _, change := range []string{"provider", "connection", "endpoint", "profile", "session", "free-state", "selection", "navigation", "view", "revision", "tab", "foreground", "background", "locked", "recovery", "closed"} {
+	for _, change := range []string{"provider", "connection", "endpoint", "profile", "session", "free-state", "selection", "navigation", "view", "revision", "tab", "foreground", "locked", "recovery", "closed"} {
 		t.Run(change, func(t *testing.T) {
 			a, ui, backend := nativeInventoryFixture(t)
 			u := a.freeData()
@@ -216,8 +216,6 @@ func TestFreeInventoryDropsEveryStaleObservationContext(t *testing.T) {
 				a.event(webui.Event{ID: "tab", Value: "settings"})
 			case "foreground":
 				a.busy = true
-			case "background":
-				a.background = true
 			case "locked":
 				a.state.Locked = true
 			case "recovery":
@@ -262,7 +260,7 @@ func TestFreeInventoryPendingAmountEditKeepsCurrentReadAndTypedOrClearedDraft(t 
 	}
 }
 
-func TestFreeInventoryAutoFailuresAreInlineAndManualFailuresHaveSafeDetailedNotice(t *testing.T) {
+func TestFreeInventoryFailuresHaveSafeStatusWithoutErrorDialog(t *testing.T) {
 	for _, user := range []bool{false, true} {
 		t.Run(map[bool]string{false: "automatic", true: "explicit"}[user], func(t *testing.T) {
 			a, ui, backend := nativeInventoryFixture(t)
@@ -279,12 +277,11 @@ func TestFreeInventoryAutoFailuresAreInlineAndManualFailuresHaveSafeDetailedNoti
 			if strings.Contains(viewText(a.view()), "PRIVATE_API_SECRET_CANARY") || strings.Contains(viewText(a.view()), "credentials:private") || a.freeData().inventory.reason == "" || a.busy || a.background || backend.killed.Load() != 0 {
 				t.Fatal("failed observation exposed provider internals or interrupted the session")
 			}
-			if user {
-				if len(a.errorQueue) != 1 || a.errorQueue[0].Operation != "Reading Bybit assets and networks" || a.errorQueue[0].Code != "PROVIDER_RATE_LIMITED" || a.errorQueue[0].Message != safeError(ipc.NewRequestError("PROVIDER_RATE_LIMITED")) {
-					t.Fatal("explicit refresh failure lost its classified detailed error", a.errorQueue)
-				}
-			} else if len(a.errorQueue) != 0 || !strings.Contains(viewText(a.freeInventoryNodes(1, false)), "Refresh failed") || a.nextFreeInventory() {
-				t.Fatal("automatic failure opened an error modal, hid its status or ignored throttle")
+			if len(a.errorQueue) != 0 || !strings.Contains(viewText(a.freeInventoryNodes(1, false)), "Refresh failed") || a.nextFreeInventory() {
+				t.Fatal("failed observation opened an error modal, hid its status or ignored throttle")
+			}
+			if user && (a.statusIsError || !strings.Contains(a.view().Status, safeError(ipc.NewRequestError("PROVIDER_RATE_LIMITED")))) {
+				t.Fatal("explicit refresh failure lost its safe status-bar error", a.status)
 			}
 		})
 	}
@@ -310,7 +307,7 @@ func TestFreeInventoryMalformedPageCannotReplaceCurrentObservation(t *testing.T)
 			backend.handler = func(_ uint64, _ string, _, out any) error { return answer(out, page) }
 			a.nextFreeInventory()
 			ui.apply(t)
-			if a.freeData().inventory.page != nil || a.freeData().inventory.reason != safeError(ipc.NewRequestError("PROVIDER_INVALID_RESPONSE")) {
+			if a.freeData().inventory.page != nil || !strings.HasPrefix(a.freeData().inventory.reason, "PROVIDER_INVALID_RESPONSE: ") || !strings.Contains(a.freeData().inventory.reason, safeError(ipc.NewRequestError("PROVIDER_INVALID_RESPONSE"))) {
 				t.Fatal("invalid inventory became a current balance or network catalogue", change)
 			}
 		})

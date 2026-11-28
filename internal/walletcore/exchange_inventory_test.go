@@ -170,6 +170,39 @@ func TestExchangeInventoryKeepsBalancesWhenPoolsOrMetadataAreUnavailable(t *test
 	}
 }
 
+func TestExchangeInventoryExplicitRefreshReportsBothPoolFailuresAndRetriesFreshBalances(t *testing.T) {
+	c, api, path := inventoryCoordinator(t)
+	api.funding.Rows = []bybit.InventoryBalance{inventoryBalance("USDT", "12.345678", "12.345678")}
+	api.unified.Rows = []bybit.InventoryBalance{inventoryBalance("SLP", "4", "")}
+	first := inventoryCall(t, c, "")
+	if first.FundingState != "observed" || first.UnifiedState != "observed" || len(first.Rows) != 2 || api.fundingReads != 1 || api.unifiedReads != 1 {
+		t.Fatal("initial holdings not observed", first)
+	}
+	// An explicit refresh must query both ledgers again. A failed read is an
+	// unknown observation for the UI to mark stale, never a fresh zero balance.
+	api.fundingErr = &bybit.APIError{Code: 10005}
+	api.unifiedErr = errors.New("synthetic private response must remain hidden")
+	failed := inventoryCall(t, c, "")
+	if failed.Provider != "bybit" || failed.State != "partial" || failed.FundingState != "unknown" || failed.UnifiedState != "unknown" || failed.FundingError != "EXCHANGE_READ_BALANCE__BYBIT_10005" || failed.UnifiedError == "" || failed.Rows == nil || len(failed.Rows) != 0 || failed.Total != 0 || failed.Cursor == "" || failed.LedgerObservedAt == "" || failed.ObservedAt == "" || api.fundingReads != 2 || api.unifiedReads != 2 {
+		t.Fatal("failed ledgers became an observed empty balance snapshot", failed)
+	}
+	encoded, _ := json.Marshal(failed)
+	if strings.Contains(string(encoded), "private response") || strings.Contains(string(encoded), "walletBalance") {
+		t.Fatal("read failure leaked provider detail or invented balance", string(encoded))
+	}
+	api.fundingErr, api.unifiedErr = nil, nil
+	api.funding.Rows = []bybit.InventoryBalance{inventoryBalance("USDT", "9.123456", "9.123456")}
+	api.unified.Rows = []bybit.InventoryBalance{inventoryBalance("SLP", "7", "")}
+	recovered := inventoryCall(t, c, "")
+	rows := inventoryRowsByCoin(recovered)
+	if recovered.FundingState != "observed" || recovered.UnifiedState != "observed" || recovered.FundingError != "" || recovered.UnifiedError != "" || rows["USDT"].Funding.WalletBalance != "9.123456" || rows["SLP"].Unified.WalletBalance != "7" || api.fundingReads != 3 || api.unifiedReads != 3 {
+		t.Fatal("explicit retry reused failed or old ledger observation", recovered)
+	}
+	if api.posts != 0 || independentExchangeOperationCount(t, path) != 0 {
+		t.Fatal("inventory refresh changed economic state")
+	}
+}
+
 func TestExchangeInventoryPagesEveryHoldingBeyond256AndFreezesLedger(t *testing.T) {
 	c, api, path := inventoryCoordinator(t)
 	for i := 0; i < 300; i++ {
@@ -409,5 +442,17 @@ func TestExchangeInventoryCancellationStopsReadWithoutEndingSession(t *testing.T
 	}
 	if _, err := c.handle(message("status", struct{}{})); err != nil {
 		t.Fatal("session unusable after inventory cancellation", err)
+	}
+	api.onRead = nil
+	api.funding.Rows = []bybit.InventoryBalance{inventoryBalance("USDT", "11.123456", "11.123456")}
+	retry := message("exchangeInventory", struct{}{})
+	retry.ID += "-retry"
+	out, err := c.handle(retry)
+	if err != nil {
+		t.Fatal("cancelled read poisoned the next explicit inventory refresh", err)
+	}
+	page := out.(exchangeInventoryPage)
+	if page.FundingState != "observed" || len(page.Rows) != 1 || page.Rows[0].Funding.WalletBalance != "11.123456" || api.fundingReads != 2 || api.posts != 0 || independentExchangeOperationCount(t, path) != 0 {
+		t.Fatal("retry did not read fresh balances without economic effects", page)
 	}
 }

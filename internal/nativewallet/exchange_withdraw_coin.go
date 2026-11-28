@@ -301,7 +301,7 @@ func (a *App) freeCoinWithdrawalAction(id string) bool {
 
 func (a *App) freeCoinWithdrawalPage(disabled bool) []webui.Node {
 	selected := a.freeCoinWithdrawalCurrent()
-	selection := node("label", "freeWithdrawCoinSelection", "Select an asset in the balances table.", "")
+	selection := node("label", "freeWithdrawCoinSelection", "", "")
 	if selected {
 		selection.Text = "Selected asset: " + a.fields["freeWithdrawCoin"]
 	}

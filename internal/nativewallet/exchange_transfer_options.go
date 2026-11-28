@@ -345,12 +345,12 @@ func (a *App) freeTransferPage(step int, disabled bool) []webui.Node {
 	if from == "UNIFIED" {
 		name = "Unified"
 	}
-	available := "Select an asset with a positive " + name + " balance."
+	available := ""
 	if selected {
 		available = name + " balance: " + choice.Available + " " + choice.Coin
 	}
 	inputTitle := "Amount to move"
-	selection := node("label", "freeTransferSelection/"+from, "Select an asset in the balances table.", "")
+	selection := node("label", "freeTransferSelection/"+from, "", "")
 	if a.freeTransferSelectionCurrent(from) {
 		inputTitle += " (" + a.fields[key] + ")"
 		selection.Text = "Selected asset: " + a.fields[key]
@@ -361,7 +361,7 @@ func (a *App) freeTransferPage(step int, disabled bool) []webui.Node {
 	if input.Value != "" && !valid {
 		input.Error = "Enter a positive amount within the displayed " + name + " balance."
 		if !selected {
-			input.Error = "Select an asset with a positive " + name + " balance."
+			input.Error = "Choose an available source asset before moving funds."
 		}
 	}
 	nodes := []webui.Node{heading(title), selection}

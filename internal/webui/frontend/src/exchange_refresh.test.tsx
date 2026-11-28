@@ -37,13 +37,17 @@ function exchangeView(step = 1): View {
   state.Active = 'exchange';
   state.Pages = [{ ID: 'exchange', Title: 'Bybit Exchange', Nodes: [
     node('heading', '', 'Bybit Exchange'), steps,
+    ...(step !== 1 ? [node('button', 'freeRefreshBalances', 'Refresh balances')] : []),
     group('column', 'freeAutomaticObservations', [connection, address]),
     ...(step === 1 ? [group('row', 'freeSourceSelection', [account, asset])] : []),
     node('label', 'freeSourceUnavailable'),
     node('label', 'freeWalletAvailable', 'Wallet available: 0.75 BTC'),
-    group('column', 'freeDepositObservation', []), amount, deposit,
+    group('column', 'freeDepositObservation', []),
+    ...(step === 1 ? [group('row', 'freeDepositAmountRow', [amount, deposit])] : [amount, deposit]),
     group('column', 'freeExchangeInventory', [
       inventoryStatus,
+      node('check', 'field/freeShowZeroBalances', 'Show zero balances', 'false'),
+      ...(step === 1 ? [node('button', 'freeRefreshBalances', 'Refresh balances')] : []),
       group('column', 'freeExchangeBalancesTable', [
         group('row', '', ['Asset', 'Funding balance', 'Unified balance'].map(text => node('label', '', text))),
         group('row', 'freeBalance/BTC', [node('label', '', 'BTC'), node('label', 'fundBTC', '0.75'), node('label', 'unifiedBTC', '0.25')]),
@@ -188,6 +192,7 @@ describe('Exchange read-only refresh continuity', () => {
     const main = host.querySelector('main')!;
     const title = step === 3 ? 'Bybit Unified balances' : 'Bybit Funding and Unified balances';
     const table = host.querySelector(`table[aria-label="${title}"]`)!;
+    for (const instruction of ['Select an asset with a positive Funding balance.', 'Select an asset in the balances table.', 'Select an asset with a positive Unified balance.']) expect(host.textContent).not.toContain(instruction);
     const inventoryScroll = host.querySelector<HTMLElement>('.exchange-compact-balances')!;
     expect(!!host.querySelector('table[aria-label="Bybit assets and networks"]')).toBe([1, 5].includes(step));
     expect([...table.querySelectorAll('thead th')].map(cell => cell.textContent)).toEqual(step === 3 ? ['Asset', 'Unified balance'] : ['Asset', 'Funding balance', 'Unified balance']);
@@ -216,6 +221,47 @@ describe('Exchange read-only refresh continuity', () => {
     const source = host.querySelector<HTMLSelectElement>('[id="wallet-field/freeAccount"]');
     if (source) expect(source.value).toBe('bitcoin-mainnet:0');
     expect(sent.filter(event => event.ID !== 'activity')).toEqual([{ ID: field, Value: draft }]);
+  });
+
+  it('keeps Deposit balances and the active draft when an explicit refresh reports a read failure in the status bar', async () => {
+    let state = exchangeView();
+    await mount(state);
+    const refresh = host.querySelector<HTMLButtonElement>('[data-action="freeRefreshBalances"]')!;
+    const table = host.querySelector<HTMLTableElement>('table[aria-label="Bybit Funding and Unified balances"]')!;
+    const amount = host.querySelector<HTMLInputElement>('[id="wallet-field/freeDepositAmount"]')!;
+    const main = host.querySelector('main')!;
+    const tableRegion = host.querySelector<HTMLElement>('.exchange-compact-balances')!;
+    const rows = [...table.querySelectorAll('tbody tr')];
+    const balances = rows.map(row => row.textContent);
+    expect(refresh.compareDocumentPosition(table) & window.Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await type(amount, '0.12500');
+    await act(async () => { refresh.click(); });
+    amount.focus(); amount.setSelectionRange(3, 3);
+    main.scrollTop = 287; tableRegion.scrollTop = 64;
+    state = await update(state, next => {
+      find(next, 'freeRefreshBalances').Disabled = true;
+      find(next, 'observationStatus/exchangeInventory').Value = 'loading';
+      next.Status = 'Refreshing Bybit balances…'; next.StatusRevision++;
+    });
+    expect(refresh.disabled).toBe(true);
+    state = await update(state, next => {
+      find(next, 'freeRefreshBalances').Disabled = false;
+      find(next, 'observationStatus/exchangeInventory').Value = 'error';
+      next.Status = 'Could not refresh Bybit balances. Previously observed balances are retained.'; next.StatusRevision++;
+    });
+    expect(host.querySelector('[data-action="freeRefreshBalances"]')).toBe(refresh);
+    expect(refresh.disabled).toBe(false);
+    expect(host.querySelector('table[aria-label="Bybit Funding and Unified balances"]')).toBe(table);
+    expect([...table.querySelectorAll('tbody tr')]).toEqual(rows);
+    expect(rows.map(row => row.textContent)).toEqual(balances);
+    expect(host.querySelector<HTMLInputElement>('[id="wallet-field/freeDepositAmount"]')).toBe(amount);
+    expect(amount.value).toBe('0.12500');
+    expect(document.activeElement).toBe(amount);
+    expect([amount.selectionStart, amount.selectionEnd]).toEqual([3, 3]);
+    expect([main.scrollTop, tableRegion.scrollTop]).toEqual([287, 64]);
+    expect(host.querySelector('.status-bar')!.textContent).toBe(state.Status);
+    expect(host.querySelector('[role="alert"], [role="dialog"]')).toBeNull();
+    expect(sent.filter(event => event.ID !== 'activity')).toEqual([{ ID: 'field/freeDepositAmount', Value: '0.12500' }, { ID: 'freeRefreshBalances', Value: '' }]);
   });
 
   it.each(['0.12500', ''])('updates observations while retaining the focused %j draft, selection, caret and scroll', async draft => {

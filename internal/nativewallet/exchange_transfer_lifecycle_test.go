@@ -22,8 +22,8 @@ func transferLedgerPage() freeInventoryPage {
 
 // Exercise the scheduler and actual observation callbacks: no fixture seeds
 // transfer options, inventory, a selection pin or the amount field. An unrelated
-// streaming wallet read can still preempt an inventory callback; it must never
-// turn an already selected table row into a permanently waiting transfer form.
+// streaming wallet read may run concurrently; it must neither discard a current
+// inventory callback nor erase the selected row's exact entered amount.
 func TestTransferTickRefreshAndStreamingPreemptionPreserveSelectedLedgerDraft(t *testing.T) {
 	for _, from := range []string{"FUND", "UNIFIED"} {
 		for _, draft := range []string{"maximum", "edited", "cleared"} {
@@ -76,6 +76,13 @@ func TestTransferTickRefreshAndStreamingPreemptionPreserveSelectedLedgerDraft(t 
 					a.event(webui.Event{ID: "field/" + field, Value: value})
 				}
 				u := a.freeData()
+				refreshedMaximum := "1400"
+				if from == "FUND" {
+					page.Rows[0].Funding.WalletBalance = refreshedMaximum
+				} else {
+					refreshedMaximum = "4"
+					page.Rows[0].Unified.WalletBalance = refreshedMaximum
+				}
 				u.automatic.statusAt = time.Now().Add(-time.Minute)
 				u.inventory.checkedAt = time.Now().Add(-2 * time.Minute)
 				a.tick()
@@ -96,26 +103,20 @@ func TestTransferTickRefreshAndStreamingPreemptionPreserveSelectedLedgerDraft(t 
 				case <-time.After(3 * time.Second):
 					t.Fatal("streaming wallet refresh did not start")
 				}
-				inventory() // This callback is discarded while wallet reads run.
-				if a.fields[field] != value || !a.freeTransferSelectionCurrent(from) {
-					t.Fatal("unrelated background read erased the selected transfer draft", a.fields)
+				inventory() // Current exchange rows publish during wallet reads.
+				choice, current := a.freeTransferSelected(key)
+				if a.fields[field] != value || !a.freeTransferSelectionCurrent(from) || !current || choice.Available != refreshedMaximum || !a.background || u.inventory.checkedAt.IsZero() {
+					t.Fatal("concurrent wallet read discarded current exchange balances or erased the draft", a.fields, choice)
 				}
 				a.stopBalanceRefresh(false)
 				<-stopped
-				ui.apply(t)
-				if from == "FUND" {
-					page.Rows[0].Funding.WalletBalance = "1400"
-				} else {
-					page.Rows[0].Unified.WalletBalance = "4"
-				}
-				a.tick() // The discarded observation retries without blocking Move.
 				ui.apply(t)
 				button, _ = findNode(a.exchangePage(), action)
 				input, _ := findNode(a.exchangePage(), "field/"+field)
 				if a.fields[key] != "USDT" || a.fields[field] != value || input.Value != value || button.Disabled != (draft != "edited") || strings.Contains(input.Error, "Waiting") {
 					t.Fatal("real automatic refresh cleared/overwrote the draft or left an affordable move waiting", a.fields, button, input)
 				}
-				if !reflect.DeepEqual(methods, []string{"exchangeStatus", "exchangeInventory", "exchangeStatus", "exchangeInventory", "exchangeInventory"}) || len(u.operations) != 0 || a.busy || a.background || backend.killed.Load() != 0 {
+				if !reflect.DeepEqual(methods, []string{"exchangeStatus", "exchangeInventory", "exchangeStatus", "exchangeInventory"}) || len(u.operations) != 0 || a.busy || a.background || backend.killed.Load() != 0 || a.nextFreeInventory() {
 					t.Fatal("read lifecycle acquired economic or session authority", methods)
 				}
 			})
