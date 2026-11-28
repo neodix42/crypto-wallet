@@ -17,12 +17,13 @@ import (
 )
 
 type paymentQuoteRequest struct {
-	AccountID string `json:"accountId"`
-	Asset     string `json:"asset"`
-	Recipient string `json:"recipient"`
-	Amount    string `json:"amount"`
-	Memo      string `json:"memo"`
-	Maximum   bool   `json:"maximum"`
+	AccountID  string `json:"accountId"`
+	Asset      string `json:"asset"`
+	Recipient  string `json:"recipient"`
+	Amount     string `json:"amount"`
+	Memo       string `json:"memo"`
+	Maximum    bool   `json:"maximum"`
+	AmountOnly bool   `json:"amountOnly,omitempty"`
 }
 
 type paymentQuoteState struct {
@@ -97,7 +98,7 @@ func (a *App) validPaymentQuote(plan model.Plan, account model.Account, draft mo
 }
 
 func (a *App) callPaymentQuote(ctx context.Context, generation uint64, draft model.Transfer, maximum bool, out *model.Plan) error {
-	body := paymentQuoteRequest{draft.AccountID, draft.Asset, draft.Recipient, draft.Amount, draft.Memo, maximum}
+	body := paymentQuoteRequest{AccountID: draft.AccountID, Asset: draft.Asset, Recipient: draft.Recipient, Amount: draft.Amount, Memo: draft.Memo, Maximum: maximum}
 	if core, ok := a.core.(interface {
 		CallPaymentQuoteAt(context.Context, uint64, any, any) error
 	}); ok {

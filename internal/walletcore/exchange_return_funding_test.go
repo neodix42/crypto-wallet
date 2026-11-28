@@ -41,7 +41,7 @@ func TestExchangeUnifiedMoveRejectsUnsafeOrUnownedFundsBeforePreparation(t *test
 					if kind == "UNIFIED" {
 						switch scenario {
 						case "safe-restriction":
-							b.Balance.TransferSafeAmount = "0"
+							b.Balance.TransferBalance = "0"
 						case "wrong-balance-account":
 							b.AccountType = "FUND"
 						case "wrong-balance-coin":

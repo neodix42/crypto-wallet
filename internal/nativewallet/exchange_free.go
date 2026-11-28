@@ -44,6 +44,7 @@ type exchangeFreeUI struct {
 	depositMax                              *freeDepositMaximum
 	spot                                    *freeSpotUI
 	transferOptions                         map[string]*freeTransferOptions
+	transferSelections                      map[string]freeTransferSelection
 	transferVersion                         uint64
 }
 
@@ -488,9 +489,10 @@ func (a *App) freeExchangePage(step int, disabled bool) []webui.Node {
 		if field.Value != "" && !valid {
 			field.Error = "Enter a positive " + asset.Symbol + " amount with at most " + strconv.Itoa(int(asset.Decimals)) + " decimal places."
 		}
-		amountRow := row(field, a.freeDepositMaxButton(account, asset, blocked))
+		deposit := a.button("freeDeposit", "Deposit", blocked || !valid || !a.freePreviewCurrent() || a.freeHasPending(1, account.ID, asset.ID))
+		amountRow := row(field, deposit, a.freeDepositMaxButton(account, asset, blocked))
 		amountRow.ID = "freeDepositAmountRow"
-		nodes = append(nodes, amountRow, a.button("freeDeposit", "Deposit", blocked || !valid || !a.freePreviewCurrent() || a.freeHasPending(1, account.ID, asset.ID)))
+		nodes = append(nodes, amountRow)
 	case 2, 4:
 		nodes = append(nodes, a.freeTransferPage(step, disabled)...)
 	case 3:
@@ -526,7 +528,9 @@ func (a *App) freeExchangePage(step int, disabled bool) []webui.Node {
 		}
 		nodes = append(nodes, field, a.button("freeWithdraw", "Withdraw", blocked || !valid || a.freeWithdrawalBlocked(d)))
 	}
-	nodes = append(nodes, a.freeInventoryNodes(step, disabled)...)
+	if step != 2 && step != 4 {
+		nodes = append(nodes, a.freeInventoryNodes(step, disabled)...)
+	}
 	if step == 5 {
 		nodes = append(nodes, a.freeWithdrawalHistoryNodes(disabled)...)
 	}
@@ -858,6 +862,9 @@ func (a *App) freeExchangeAction(id string) bool {
 		return true
 	}
 	if a.freeVenueTransferAction(id) {
+		return true
+	}
+	if a.freeTransferRowAction(id) {
 		return true
 	}
 	if id == "freeRefreshBalances" {

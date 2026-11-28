@@ -132,7 +132,7 @@ func TestPartialTransferObservationCannotRetainUnobservedUnifiedFunds(t *testing
 	}
 }
 
-func TestRestoredGRAMTransferAutomaticallyEnablesSwapAndReturnWithoutManualCheck(t *testing.T) {
+func TestRestoredGRAMTransferRefreshesSpotAndRequiresExplicitReturnSelection(t *testing.T) {
 	a, account := gramSwapGateFixture(t, "Sell")
 	ui := a.ui.(*testFrontend)
 	backend := a.core.(*testBackend)
@@ -143,9 +143,8 @@ func TestRestoredGRAMTransferAutomaticallyEnablesSwapAndReturnWithoutManualCheck
 	a.freeData().balances = []wizardBalance{{AccountType: "FUND", Coin: "GRAM", Available: "5.99998566"}, {AccountType: "UNIFIED", Coin: "GRAM", Available: "0"}}
 	a.wizard.viewStep = 4
 	page := a.exchangePage()
-	selector, _ := findNode(page, "field/freeReturnAsset")
 	button, _ := findNode(page, "freeReturn")
-	if len(selector.Options) != 0 || !button.Disabled || a.fields["freeReturnAmount"] != "" {
+	if _, found := findNode(page, "field/freeReturnAsset"); found || !button.Disabled || a.fields["freeReturnAmount"] != "" {
 		t.Fatal("zero or unverified funds became a transferable default")
 	}
 	a.wizard.viewStep = 3
@@ -164,7 +163,7 @@ func TestRestoredGRAMTransferAutomaticallyEnablesSwapAndReturnWithoutManualCheck
 		case "exchangeFundingBalances":
 			return answer(out, map[string]any{"balances": []wizardBalance{{AccountType: "FUND", Coin: "GRAM", Available: "0.99998566"}, {AccountType: "UNIFIED", Coin: "GRAM", Available: "5"}}})
 		case "exchangeTransferOptions":
-			if f := freeRequestFields(t, body); len(f) != 2 || f["fromAccountType"] != "UNIFIED" || f["cursor"] != "" {
+			if f := freeRequestFields(t, body); (len(f) != 2 && len(f) != 3) || f["fromAccountType"] != "UNIFIED" || f["cursor"] != "" || f["coin"] != nil && f["coin"] != "GRAM" {
 				t.Error("available-funds read acquired wallet/payment authority", f)
 			}
 			page := nativeTransferPage("UNIFIED", "GRAM")
@@ -207,13 +206,20 @@ func TestRestoredGRAMTransferAutomaticallyEnablesSwapAndReturnWithoutManualCheck
 	}
 	ui.apply(t)
 	page = a.exchangePage()
+	if a.fields["freeReturnAsset"] != "" || a.fields["freeReturnAmount"] != "" {
+		t.Fatal("automatic observation selected a return asset")
+	}
+	seedTransferLedger(t, a, "UNIFIED", map[string]string{"GRAM": "5"})
+	a.event(webui.Event{ID: "freeSelectTransfer/UNIFIED/GRAM"})
+	ui.apply(t)
+	page = a.exchangePage()
 	if a.fields["freeReturnAsset"] != "GRAM" || a.fields["freeReturnAmount"] != "5" {
 		t.Fatal("fresh exact five-GRAM venue funds did not replace the absent return option", a.fields)
 	}
 	if button, _ := findNode(page, "freeReturn"); button.Disabled {
 		t.Fatal("fresh five-GRAM return remained disabled")
 	}
-	if strings.Join(calls, ",") != "exchangeReconcile,exchangeFundingBalances,exchangeSpotQuote,exchangeTransferOptions" {
+	if strings.Join(calls, ",") != "exchangeReconcile,exchangeFundingBalances,exchangeSpotQuote,exchangeTransferOptions,exchangeTransferOptions" {
 		t.Fatal("read-only recovery acquired extra authority", calls)
 	}
 	if strings.Contains(viewText(page), "Check original") || strings.Contains(viewText(page), "Refresh original operation") {

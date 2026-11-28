@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"math/big"
 	"reflect"
 	"strings"
 	"time"
@@ -20,12 +21,13 @@ import (
 )
 
 type paymentQuoteRequest struct {
-	AccountID strictjson.Text `json:"accountId"`
-	Asset     strictjson.Text `json:"asset"`
-	Recipient strictjson.Text `json:"recipient"`
-	Amount    strictjson.Text `json:"amount"`
-	Memo      strictjson.Text `json:"memo"`
-	Maximum   *bool           `json:"maximum"`
+	AccountID  strictjson.Text    `json:"accountId"`
+	Asset      strictjson.Text    `json:"asset"`
+	Recipient  strictjson.Text    `json:"recipient"`
+	Amount     strictjson.Text    `json:"amount"`
+	Memo       strictjson.Text    `json:"memo"`
+	Maximum    *bool              `json:"maximum"`
+	AmountOnly exchangeActionFlag `json:"amountOnly,omitempty"`
 }
 
 func (r paymentQuoteRequest) transfer() model.Transfer {
@@ -35,8 +37,44 @@ func (r paymentQuoteRequest) transfer() model.Transfer {
 var (
 	errQuoteBalance      = errors.New("payment balance is unavailable")
 	errQuoteInsufficient = errors.New("payment exceeds spendable balance and required reserves")
+	errQuoteNativeFee    = errors.New("native network fee balance is insufficient")
 	errQuoteUnstable     = errors.New("maximum fee estimate did not stabilize")
 )
+
+// This private error retains the already verified spendable token quantity
+// when only its separate native fee currency is insufficient. It is projected
+// only by the explicit read-only amount quote; ordinary quotes remain errors.
+type maximumFeeAmountError struct {
+	quote model.PaymentMaximumQuote
+	cause error
+}
+
+func (*maximumFeeAmountError) Error() string {
+	return "native fee currency is insufficient for token maximum"
+}
+func (e *maximumFeeAmountError) Unwrap() error      { return e.cause }
+func (*maximumFeeAmountError) Is(target error) bool { return target == errQuoteNativeFee }
+
+func tokenMaximumFeeError(adapter model.Adapter, account model.Account, transfer model.Transfer, policies map[string]model.Asset, nativeAsset, feeAsset, fee string, spendable *big.Int, cause error) error {
+	selected, selectedOK := policies[transfer.Asset]
+	native, nativeOK := policies[feeAsset]
+	gas, feeErr := amount.Atomic(fee)
+	if !selectedOK || selected.Contract == "" || !nativeOK || native.Contract != "" || feeAsset != nativeAsset || feeAsset == transfer.Asset || account.ID != transfer.AccountID || !maximumRecipientEqual(adapter, account, transfer.Recipient, transfer.Recipient) || feeErr != nil || gas.Sign() <= 0 || gas.BitLen() > 256 || spendable == nil || spendable.Sign() <= 0 || spendable.BitLen() > 256 {
+		return cause
+	}
+	return &maximumFeeAmountError{quote: model.PaymentMaximumQuote{Account: account, Asset: transfer.Asset, Recipient: transfer.Recipient, Memo: transfer.Memo, Amount: spendable.String(), Expires: time.Now().Add(time.Minute).Unix(), FeeReady: false, FeeCode: "PAYMENT_QUOTE_NATIVE_FEE_INSUFFICIENT"}, cause: cause}
+}
+
+func validPaymentMaximumAmount(adapter model.Adapter, account model.Account, transfer model.Transfer, quote model.PaymentMaximumQuote) bool {
+	if !reflect.DeepEqual(quote.Account, account) || quote.Asset != transfer.Asset || quote.Recipient != transfer.Recipient || quote.Memo != transfer.Memo || quote.Expires <= time.Now().Unix() || quote.Expires > time.Now().Add(time.Minute).Unix() || quote.FeeReady && quote.FeeCode != "" || !quote.FeeReady && quote.FeeCode != "PAYMENT_QUOTE_NATIVE_FEE_INSUFFICIENT" {
+		return false
+	}
+	value, err := amount.Atomic(quote.Amount)
+	if err != nil || value.Sign() <= 0 || value.BitLen() > 256 || adapter.ValidateAddress(account.Network, quote.Recipient) != nil {
+		return false
+	}
+	return true
+}
 
 func validPaymentQuoteInput(t model.Transfer, maximum bool) bool {
 	return t.AccountID != "" && len(t.AccountID) <= 512 && t.Asset != "" && len(t.Asset) <= 512 && t.Recipient != "" && len(t.Recipient) <= 512 && t.Recipient == strings.TrimSpace(t.Recipient) && len(t.Amount) <= 4096 && (maximum || t.Amount != "") && len(t.Memo) <= 4096 && utf8.ValidString(t.Memo) && !strings.ContainsRune(t.Memo, 0)
@@ -80,7 +118,9 @@ func paymentQuoteError(err error) error {
 		return ipc.NewRequestError("TON_RPC_RATE_LIMITED")
 	case errors.Is(err, errQuoteBalance):
 		return ipc.NewRequestError("PAYMENT_QUOTE_BALANCE_UNAVAILABLE")
-	case errors.Is(err, errQuoteInsufficient), errors.Is(err, evm.ErrInsufficientPendingFunds), errors.As(err, &evmFee), errors.As(err, &tonFee), errors.As(err, &bitcoinFee):
+	case errors.Is(err, errQuoteNativeFee), errors.As(err, &evmFee), errors.As(err, &tonFee):
+		return ipc.NewRequestError("PAYMENT_QUOTE_NATIVE_FEE_INSUFFICIENT")
+	case errors.Is(err, errQuoteInsufficient), errors.Is(err, evm.ErrInsufficientPendingFunds), errors.As(err, &bitcoinFee):
 		return ipc.NewRequestError("PAYMENT_QUOTE_INSUFFICIENT_FUNDS")
 	case errors.Is(err, errQuoteUnstable):
 		return ipc.NewRequestError("PAYMENT_QUOTE_UNSTABLE")

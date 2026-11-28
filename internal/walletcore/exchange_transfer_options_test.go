@@ -39,11 +39,11 @@ func TestTransferOptionsOnlyExposeFreshSafePositiveOwnPoolFundsWithoutWalletRout
 				value := ownTransferBalance(kind, coin)
 				switch coin {
 				case "VENUECOIN":
-					value.Balance.TransferSafeAmount = "2.000000000000000001"
+					value.Balance.TransferBalance = "2.000000000000000001"
 				case "TINY":
 					value.Balance.WalletBalance = "0.000000000000000001"
 				case "RESERVED":
-					value.Balance.TransferSafeAmount = "0"
+					value.Balance.TransferBalance = "0"
 				default:
 					t.Error("zero ledger row acquired a false positive read")
 				}

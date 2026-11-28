@@ -3,6 +3,7 @@ package nativewallet
 import (
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"localwallet/internal/ipc"
@@ -10,6 +11,11 @@ import (
 )
 
 type freeTransferOption struct{ Coin, Available, ObservedAt string }
+type freeTransferSelection struct {
+	connection          freeTrackingConnection
+	coin                string
+	version, generation uint64
+}
 type freeTransferOptionsPage struct {
 	Provider, FromAccountType, ObservedAt, Cursor, NextCursor string
 	Coins                                                     []freeTransferOption
@@ -75,28 +81,82 @@ func (a *App) freeTransferChoices(key string) []freeTransferOption {
 	return choices
 }
 func (a *App) freeTransferSelected(key string) (freeTransferOption, bool) {
-	choices := a.freeTransferChoices(key)
-	for _, choice := range choices {
+	from := freeTransferPool(key)
+	if !a.freeTransferSelectionCurrent(from) {
+		return freeTransferOption{}, false
+	}
+	for _, choice := range a.freeTransferChoices(key) {
 		if choice.Coin == a.fields[key] {
 			return choice, true
 		}
 	}
-	// A prior zero/unknown/expired choice must never survive as a default.
-	previous := a.fields[key]
-	delete(a.fields, key)
-	amount := map[string]string{"freeMoveAsset": "freeMoveAmount", "freeReturnAsset": "freeReturnAmount"}[key]
-	_, managed := a.freeData().transferDefaults[amount]
-	if previous != "" || len(choices) == 0 && managed {
-		if !a.freeData().transferEdited[amount] {
-			delete(a.fields, amount)
-		}
-		delete(a.freeData().transferDefaults, amount)
-	}
-	if len(choices) > 0 && !a.freeData().assetEdited[key] {
-		a.fields[key] = choices[0].Coin
-		return choices[0], true
-	}
 	return freeTransferOption{}, false
+}
+
+func (a *App) freeTransferSelectionCurrent(from string) bool {
+	key := "freeMoveAsset"
+	if from == "UNIFIED" {
+		key = "freeReturnAsset"
+	}
+	selection, exists := a.freeData().transferSelections[from]
+	connection, _, valid := a.freeTrackingStatus()
+	return (from == "FUND" || from == "UNIFIED") && exists && valid && connection.Connected && selection.connection == connection && selection.version == a.freeData().transferVersion && selection.generation == a.core.Generation() && selection.coin == a.fields[key]
+}
+
+func (a *App) freeTransferRowAction(id string) bool {
+	if !strings.HasPrefix(id, "freeSelectTransfer/") {
+		return false
+	}
+	parts := strings.Split(id, "/")
+	if len(parts) != 3 || !freeTransferCoin(parts[2]) || a.closed || a.busy || a.state.Locked || !a.state.RecoveryConfirmed || a.active != "exchange" || a.wizard == nil || a.selectedExchangeProvider().ID != "bybit" {
+		return true
+	}
+	from, coin := parts[1], parts[2]
+	step, key, field := 2, "freeMoveAsset", "freeMoveAmount"
+	if from == "UNIFIED" {
+		step, key, field = 4, "freeReturnAsset", "freeReturnAmount"
+	} else if from != "FUND" {
+		return true
+	}
+	if a.wizard.viewStep != step {
+		return true
+	}
+	asset, found := a.freeInventoryAsset(coin)
+	pool := asset.Funding
+	if from == "UNIFIED" {
+		pool = asset.Unified
+	}
+	if !found || !inventoryPoolPositive(pool) {
+		return true
+	}
+	connection, _, valid := a.freeTrackingStatus()
+	if !valid || !connection.Connected {
+		return true
+	}
+	u := a.freeData()
+	if u.transferSelections == nil {
+		u.transferSelections = map[string]freeTransferSelection{}
+	}
+	u.transferSelections[from] = freeTransferSelection{connection: connection, coin: coin, version: u.transferVersion, generation: a.core.Generation()}
+	a.fields[key], a.fields[field] = coin, pool.WalletBalance
+	if u.assetEdited == nil {
+		u.assetEdited = map[string]bool{}
+	}
+	if u.transferEdited == nil {
+		u.transferEdited = map[string]bool{}
+	}
+	if u.transferDefaults == nil {
+		u.transferDefaults = map[string]string{}
+	}
+	u.assetEdited[key], u.transferEdited[field], u.transferDefaults[field] = true, false, pool.WalletBalance
+	a.exchangeRevision++
+	if choice, okay := a.freeTransferSelected(key); okay {
+		a.freeVenueTransferDraft(field, choice)
+	}
+	a.stopBalanceRefresh(true)
+	a.startFreeTransferOptionsForCoin(from, true, coin)
+	a.render()
+	return true
 }
 func (a *App) freeTransferSelector(key string, disabled bool) webui.Node {
 	choice, _ := a.freeTransferSelected(key)
@@ -121,6 +181,10 @@ func (a *App) nextFreeTransferOptions() bool {
 	return a.startFreeTransferOptions(from, false)
 }
 func (a *App) startFreeTransferOptions(from string, user bool) bool {
+	return a.startFreeTransferOptionsForCoin(from, user, "")
+}
+
+func (a *App) startFreeTransferOptionsForCoin(from string, user bool, coin string) bool {
 	if from != "FUND" && from != "UNIFIED" || a.closed || a.state.Locked || !a.state.RecoveryConfirmed || a.busy || a.background || a.active != "exchange" || a.selectedExchangeProvider().ID != "bybit" {
 		return false
 	}
@@ -137,14 +201,14 @@ func (a *App) startFreeTransferOptions(from string, user bool) bool {
 		r = &freeTransferOptions{connection: connection, entries: map[string]freeTransferOption{}}
 		u.transferOptions[from] = r
 	}
-	if r.checking {
+	if r.checking && coin == "" {
 		return false
 	}
 	if !user && r.complete && r.version == u.transferVersion && !r.checkedAt.IsZero() && time.Since(r.checkedAt) < 30*time.Second {
 		return false
 	}
 	cursor := r.cursor
-	if user || r.complete || r.version != u.transferVersion || r.pending == nil {
+	if user || coin != "" || r.complete || r.version != u.transferVersion || r.pending == nil {
 		cursor = ""
 		r.pending = map[string]freeTransferOption{}
 		r.complete = false
@@ -157,7 +221,11 @@ func (a *App) startFreeTransferOptions(from string, user bool) bool {
 	a.render()
 	go func() {
 		var page freeTransferOptionsPage
-		err := a.callExchangeRead(ctx, generation, "exchangeTransferOptions", map[string]string{"fromAccountType": from, "cursor": cursor}, &page)
+		request := map[string]string{"fromAccountType": from, "cursor": cursor}
+		if coin != "" {
+			request["coin"] = coin
+		}
+		err := a.callExchangeRead(ctx, generation, "exchangeTransferOptions", request, &page)
 		a.ui.Dispatch(func() {
 			defer cancel()
 			if r.serial != serial {
@@ -268,7 +336,6 @@ func (a *App) freeTransferPage(step int, disabled bool) []webui.Node {
 	if step == 4 {
 		key, field, from, title, button, action = "freeReturnAsset", "freeReturnAmount", "UNIFIED", "4. Move Unified to Funding", "Move to Funding", "freeReturn"
 	}
-	selector := a.freeTransferSelector(key, disabled)
 	choice, selected := a.freeTransferSelected(key)
 	if selected {
 		a.freeVenueTransferDraft(field, choice)
@@ -282,14 +349,19 @@ func (a *App) freeTransferPage(step int, disabled bool) []webui.Node {
 		available = name + " available: " + choice.Available + " " + choice.Coin
 	}
 	inputTitle := "Amount to move"
-	if selected {
-		inputTitle += " (" + choice.Coin + ")"
+	selection := node("label", "freeTransferSelection/"+from, "Select an asset in the balances table.", "")
+	if a.freeTransferSelectionCurrent(from) {
+		inputTitle += " (" + a.fields[key] + ")"
+		selection.Text = "Selected asset: " + a.fields[key]
 	}
 	input := a.entry(field, inputTitle)
 	input.InputMode = "decimal"
 	valid := selected && freePositiveTransfer(input.Value) && exchangeInputAtLeast(choice.Available, input.Value)
 	if input.Value != "" && !valid {
 		input.Error = "Enter a positive amount within the verified available balance."
+		if !selected {
+			input.Error = "Waiting for verified transfer availability for the selected asset. Refresh balances if it remains unavailable."
+		}
 	}
 	state, detail := "idle", "Connect Bybit to read verified available transfer funds."
 	if r := a.freeData().transferOptions[from]; r != nil {
@@ -307,7 +379,11 @@ func (a *App) freeTransferPage(step int, disabled bool) []webui.Node {
 	}
 	status := node("label", "observationStatus/exchangeTransfer/"+from, "Transfer funds", state)
 	status.Tooltip = detail
-	return []webui.Node{heading(title), status, selector, label(available), input, a.button(action, button, disabled || !valid)}
+	nodes := []webui.Node{heading(title), status, selection}
+	nodes = append(nodes, a.freeInventoryNodes(step, disabled)...)
+	controls := row(input, a.button(action, button, disabled || !valid))
+	controls.ID = "freeTransferAmountRow/" + from
+	return append(nodes, label(available), controls)
 }
 
 func (a *App) freeVenueTransferAction(id string) bool {

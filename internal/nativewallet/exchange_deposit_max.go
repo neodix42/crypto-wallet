@@ -76,8 +76,8 @@ func (a *App) startFreeDepositMax(clicked bool) bool {
 	clickRevision := a.exchangeRevision
 	a.render()
 	go func() {
-		var plan model.Plan
-		err := a.callPaymentQuote(ctx, generation, draft, true, &plan)
+		var quote model.PaymentMaximumQuote
+		err := a.callDepositMaximum(ctx, generation, draft, &quote)
 		a.ui.Dispatch(func() {
 			defer cancel()
 			if r.serial != serial {
@@ -91,33 +91,35 @@ func (a *App) startFreeDepositMax(clicked bool) bool {
 				a.lock()
 				return
 			}
-			current, _, currentDraft, valid := a.freeDepositMaxDraft()
-			if ctx.Err() != nil || a.state.Locked || !a.state.RecoveryConfirmed || a.busy || a.background || a.active != "exchange" || a.wizard.viewStep > 1 || u.readRevision != revision || a.freeAutomaticIdentity() != identity || !valid || !reflect.DeepEqual(current, account) || currentDraft != draft {
+			current, currentAsset, currentDraft, valid := a.freeDepositMaxDraft()
+			if ctx.Err() != nil || a.state.Locked || !a.state.RecoveryConfirmed || a.busy || a.background || a.active != "exchange" || a.wizard.viewStep > 1 || u.readRevision != revision || a.freeAutomaticIdentity() != identity || !valid || !reflect.DeepEqual(current, account) || currentAsset != asset || currentDraft != draft {
 				return
 			}
-			if err == nil && !a.validPaymentQuote(plan, account, draft, true) {
+			if err == nil && !validDepositMaximumQuote(quote, account, asset, draft) {
 				err = ipc.NewRequestError("PAYMENT_QUOTE_INVALID_PLAN")
 			}
 			r.at, r.value, r.reason = time.Now(), "", ""
 			if err != nil {
 				r.reason = safeError(err)
-				if ipc.ClassifyErrorCode(err) == "PAYMENT_QUOTE_INSUFFICIENT_FUNDS" {
+				code := ipc.ClassifyErrorCode(err)
+				if code == "PAYMENT_QUOTE_INSUFFICIENT_FUNDS" || code == "PAYMENT_QUOTE_NATIVE_FEE_INSUFFICIENT" && asset.Contract == "" {
 					r.value = "0"
 				}
 				if clicked {
 					a.reportError("Calculate maximum deposit", err)
 				}
 			} else {
-				value, e := amount.Format(plan.Amount, asset.Decimals)
-				if e != nil || !wizardPositive(value, asset.Decimals) {
+				value, formatErr := amount.Format(quote.Amount, asset.Decimals)
+				if formatErr != nil || !wizardPositive(value, asset.Decimals) {
 					r.reason = safeError(ipc.NewRequestError("PAYMENT_QUOTE_INVALID_PLAN"))
 				} else {
 					r.value = trimDecimal(value)
+					if !quote.FeeReady {
+						r.reason = safeError(ipc.NewRequestError(quote.FeeCode))
+					}
 					if clicked && a.exchangeRevision == clickRevision {
 						a.fields["freeDepositAmount"] = r.value
 						a.exchangeRevision++
-						a.render()
-						return
 					}
 				}
 			}
@@ -125,6 +127,42 @@ func (a *App) startFreeDepositMax(clicked bool) bool {
 		})
 	}()
 	return true
+}
+
+func (a *App) callDepositMaximum(ctx context.Context, generation uint64, draft model.Transfer, out *model.PaymentMaximumQuote) error {
+	body := paymentQuoteRequest{AccountID: draft.AccountID, Asset: draft.Asset, Recipient: draft.Recipient, Memo: draft.Memo, Maximum: true, AmountOnly: true}
+	if core, ok := a.core.(interface {
+		CallPaymentQuoteAt(context.Context, uint64, any, any) error
+	}); ok {
+		return core.CallPaymentQuoteAt(ctx, generation, body, out)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return a.callAt(generation, "quotePayment", body, out)
+}
+
+func validDepositMaximumQuote(quote model.PaymentMaximumQuote, account model.Account, asset model.Asset, draft model.Transfer) bool {
+	observed := quote.Account
+	if !reflect.DeepEqual(observed, account) {
+		var err error
+		observed.Parameters, err = publicPlanPayload(observed.Parameters)
+		if err != nil {
+			return false
+		}
+		account.Parameters, err = publicPlanPayload(account.Parameters)
+		if err != nil || !reflect.DeepEqual(observed, account) {
+			return false
+		}
+	}
+	if quote.Asset != asset.ID || quote.Asset != draft.Asset || quote.Memo != draft.Memo || !quoteRecipientEqual(account, draft.Recipient, quote.Recipient) || quote.Expires <= time.Now().Unix() || quote.Expires > time.Now().Add(30*time.Minute).Unix() {
+		return false
+	}
+	value, err := amount.Atomic(quote.Amount)
+	if err != nil || value.Sign() <= 0 || value.BitLen() > 256 {
+		return false
+	}
+	return quote.FeeReady && quote.FeeCode == "" || !quote.FeeReady && quote.FeeCode == "PAYMENT_QUOTE_NATIVE_FEE_INSUFFICIENT" && asset.Contract != ""
 }
 
 func (a *App) freeDepositMaxButton(account model.Account, asset model.Asset, disabled bool) webui.Node {

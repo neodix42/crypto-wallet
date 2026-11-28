@@ -67,8 +67,14 @@ func TestFiveStepExchangeReturnUsesUnifiedOnlyAndSeparateOriginalIdentity(t *tes
 	ui.apply(t)
 	a.nextFreeTransferOptions()
 	ui.apply(t)
-	if moves != 1 || reads != 1 || len(u.operations) != 1 || u.operations[0].Stage != 4 || u.operations[0].ID != "separate-original-return" || a.fields["freeReturnAmount"] != "0.25" || a.wizard.state.DepositOperation != saved.DepositOperation || a.wizard.state.Step != saved.Step {
+	if moves != 1 || reads != 1 || len(u.operations) != 1 || u.operations[0].Stage != 4 || u.operations[0].ID != "separate-original-return" || a.fields["freeReturnAmount"] != "2.5" || a.freeTransferSelectionCurrent("UNIFIED") || a.wizard.state.DepositOperation != saved.DepositOperation || a.wizard.state.Step != saved.Step {
 		t.Fatal("reverse transfer lost original identity, fresh pools or saved chronology", moves, reads, u.operations, a.fields)
+	}
+	if choices := a.freeTransferChoices("freeReturnAsset"); len(choices) != 1 || choices[0].Available != "0.25" {
+		t.Fatal("remaining safe availability was not refreshed", choices)
+	}
+	if button, _ := findNode(a.exchangePage(), "freeReturn"); !button.Disabled {
+		t.Fatal("an old selected transfer was implicitly authorized again")
 	}
 }
 
@@ -158,7 +164,7 @@ func TestFiveStepExchangePendingReturnReconcilesOriginalAndRefreshesFunding(t *t
 		t.Fatal("pending return was not tracked")
 	}
 	ui.apply(t)
-	if strings.Join(calls, ",") != "exchangeReconcile,exchangeFundingBalances" || u.operations[0].State != "CONFIRMED" || a.fields["freeReturnAmount"] != "" || a.fields["freeReturnAsset"] != "" || a.fields["freeWithdrawAmount"] != "1" || a.freeWithdrawalAvailable("ETH") != "5" {
+	if strings.Join(calls, ",") != "exchangeReconcile,exchangeFundingBalances" || u.operations[0].State != "CONFIRMED" || a.fields["freeReturnAmount"] != "5" || a.freeTransferSelectionCurrent("UNIFIED") || a.fields["freeWithdrawAmount"] != "1" || a.freeWithdrawalAvailable("ETH") != "5" {
 		t.Fatal("return completion failed to refresh source pools", calls, a.fields)
 	}
 }

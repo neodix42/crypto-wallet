@@ -18,7 +18,7 @@ func TestExchangeReadDialogsShowExactStageCodeAndReasonWithoutSecretText(t *test
 			t.Fatal("exchange diagnostic missing or exposed in status/secret text", tc.stage, v.ErrorNotice)
 		}
 	}
-	for _, cause := range []string{"PAYMENT_QUOTE_INSUFFICIENT_FUNDS", "PAYMENT_QUOTE_UNAVAILABLE", "TON_RPC_RATE_LIMITED"} {
+	for _, cause := range []string{"PAYMENT_QUOTE_INSUFFICIENT_FUNDS", "PAYMENT_QUOTE_NATIVE_FEE_INSUFFICIENT", "PAYMENT_QUOTE_UNAVAILABLE", "TON_RPC_RATE_LIMITED"} {
 		a, _, _ := fixture(t)
 		a.reportError("Preparing deposit to Bybit", ipc.NewExchangeReadError("WALLET_FEE", cause))
 		v := a.view()

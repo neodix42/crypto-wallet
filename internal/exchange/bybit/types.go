@@ -87,10 +87,11 @@ type Balance struct {
 	AccountID   string `json:"accountId"`
 	MemberID    string `json:"memberId"`
 	Balance     struct {
-		Coin               string `json:"coin"`
-		WalletBalance      string `json:"walletBalance"`
-		TransferBalance    string `json:"transferBalance"`
-		TransferSafeAmount string `json:"transferSafeAmount"`
+		Coin                  string `json:"coin"`
+		WalletBalance         string `json:"walletBalance"`
+		TransferBalance       string `json:"transferBalance"`
+		TransferSafeAmount    string `json:"transferSafeAmount"`
+		LtvTransferSafeAmount string `json:"ltvTransferSafeAmount"`
 	} `json:"balance"`
 }
 type Instrument struct {

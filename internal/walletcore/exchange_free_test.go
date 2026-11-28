@@ -62,7 +62,7 @@ func TestExchangeIndependentFundingRefusesUnsafeAmountsPermissionsAndForeignInpu
 					var balance bybit.Balance
 					balance.AccountType = kind
 					balance.Balance.Coin = coin
-					balance.Balance.WalletBalance, balance.Balance.TransferBalance, balance.Balance.TransferSafeAmount = "6", "6", "0"
+					balance.Balance.WalletBalance, balance.Balance.TransferBalance, balance.Balance.TransferSafeAmount = "6", "0", "0"
 					return balance, nil
 				}
 			case "readonly":

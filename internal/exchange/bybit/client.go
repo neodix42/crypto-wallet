@@ -333,11 +333,36 @@ func (c *Client) AccountBalance(ctx context.Context, kind, coin string) (Balance
 	if kind == "UNIFIED" {
 		to = "FUND"
 	}
-	var result Balance
-	if e := c.get(ctx, "/v5/asset/transfer/query-account-coin-balance", url.Values{"accountType": {kind}, "toAccountType": {to}, "coin": {coin}, "withTransferSafeAmount": {"1"}}, true, &result); e != nil {
+	var raw map[string]json.RawMessage
+	if e := c.get(ctx, "/v5/asset/transfer/query-account-coin-balance", url.Values{"accountType": {kind}, "toAccountType": {to}, "coin": {coin}, "withTransferSafeAmount": {"1"}}, true, &raw); e != nil {
 		return Balance{}, e
 	}
-	if result.AccountType != kind || result.Balance.Coin != coin || !identifier(result.AccountID, 128) || !identifier(result.MemberID, 32) || !decimal(result.Balance.WalletBalance, false) || !decimal(result.Balance.TransferBalance, false) || !decimal(result.Balance.TransferSafeAmount, false) {
+	var result Balance
+	var amounts map[string]json.RawMessage
+	if json.Unmarshal(raw["balance"], &amounts) != nil || amounts == nil {
+		return Balance{}, ErrInvalidResponse
+	}
+	for key, target := range map[string]*string{"accountType": &result.AccountType, "accountId": &result.AccountID, "memberId": &result.MemberID} {
+		value, valid := inventoryString(raw, key, true)
+		if !valid {
+			return Balance{}, ErrInvalidResponse
+		}
+		*target = value
+	}
+	for key, target := range map[string]*string{"coin": &result.Balance.Coin, "walletBalance": &result.Balance.WalletBalance, "transferBalance": &result.Balance.TransferBalance, "transferSafeAmount": &result.Balance.TransferSafeAmount, "ltvTransferSafeAmount": &result.Balance.LtvTransferSafeAmount} {
+		optional := key == "transferSafeAmount" || key == "ltvTransferSafeAmount"
+		for name := range amounts {
+			if name != key && strings.EqualFold(name, key) {
+				return Balance{}, ErrInvalidResponse
+			}
+		}
+		value, valid := inventoryString(amounts, key, !optional)
+		if !valid {
+			return Balance{}, ErrInvalidResponse
+		}
+		*target = value
+	}
+	if result.AccountType != kind || result.Balance.Coin != coin || !identifier(result.AccountID, 128) || !identifier(result.MemberID, 32) || !decimal(result.Balance.WalletBalance, false) || !decimal(result.Balance.TransferBalance, false) || result.Balance.TransferSafeAmount != "" && !decimal(result.Balance.TransferSafeAmount, false) || result.Balance.LtvTransferSafeAmount != "" && !decimal(result.Balance.LtvTransferSafeAmount, false) {
 		return Balance{}, ErrInvalidResponse
 	}
 	return result, nil

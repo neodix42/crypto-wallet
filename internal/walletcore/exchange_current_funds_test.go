@@ -114,7 +114,7 @@ func TestCurrentFundsCoordinatorRefusesFreshInsufficiencyBeforeNewPreparation(t 
 			case "safe-restriction":
 				api.balanceHook = func(kind, coin string) (bybit.Balance, error) {
 					b := custodyTestBalance(kind, coin, "100")
-					b.Balance.TransferSafeAmount = "0"
+					b.Balance.TransferBalance = "0"
 					return b, nil
 				}
 			case "balance-unavailable":

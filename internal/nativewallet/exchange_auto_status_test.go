@@ -15,7 +15,7 @@ func autoStatus(t *testing.T, a *App, operations ...freePublicOperation) {
 	a.exchange, _ = json.Marshal(map[string]any{"provider": "bybit", "connected": true, "configured": true, "endpoint": "https://api.bybit.com", "keySuffix": "test", "operations": operations})
 }
 
-func TestFreeExchangeRestoredTransferAutomaticallyConfirmsAndRefreshesFiveCoinDraft(t *testing.T) {
+func TestFreeExchangeRestoredTransferAutomaticallyConfirmsWithoutSelectingReturnAsset(t *testing.T) {
 	for _, draft := range []string{"untouched", "entered", "cleared"} {
 		t.Run(draft, func(t *testing.T) {
 			a, ui, backend, source, saved := freeNativeFixture(t)
@@ -26,7 +26,7 @@ func TestFreeExchangeRestoredTransferAutomaticallyConfirmsAndRefreshesFiveCoinDr
 			if a.fields["freeReturnAmount"] != "" || a.fields["freeReturnAsset"] != "" {
 				t.Fatal("known zero became an actionable return default")
 			}
-			expected := "5"
+			expected := ""
 			if draft == "entered" {
 				expected = "3.25"
 				a.event(webui.Event{ID: "field/freeReturnAmount", Value: expected})
@@ -81,10 +81,12 @@ func TestFreeExchangeRestoredTransferAutomaticallyConfirmsAndRefreshesFiveCoinDr
 			if !a.lastActivity.Equal(activity) || a.view().ErrorNotice != nil || len(a.errorQueue) != 0 || ui.cancels.Load() != 0 || a.status != status || a.statusRevision != revision {
 				t.Fatal("restored background observation interrupted the current-funds UI")
 			}
-			if draft != "cleared" {
-				if button, _ := findNode(a.exchangePage(), "freeReturn"); button.Disabled {
-					t.Fatal("affordable confirmed-source return stayed disabled")
-				}
+			page := a.exchangePage()
+			if button, _ := findNode(page, "freeReturn"); !button.Disabled {
+				t.Fatal("historical completion silently selected new transfer authority")
+			}
+			if table, _ := findNode(page, "freeExchangeBalancesTable"); table.Value != "" {
+				t.Fatal("automatic safe observation selected a row")
 			}
 		})
 	}

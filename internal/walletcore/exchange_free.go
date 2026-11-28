@@ -74,7 +74,7 @@ func (c *core) exchangeCustodyMoveAt(epoch uint64, ctx context.Context, client e
 	if !exchangePermission(info, "AccountTransfer") {
 		return exchangeResult{}, ipc.NewRequestError("EXCHANGE_TRANSFER_PERMISSION")
 	}
-	balances, err := exchangeBalances(ctx, client, asset.Symbol)
+	balances, err := exchangeOwnTransferBalances(ctx, client, asset.Symbol)
 	if err != nil {
 		return exchangeResult{}, exchangeReadFailure("BALANCE", err)
 	}

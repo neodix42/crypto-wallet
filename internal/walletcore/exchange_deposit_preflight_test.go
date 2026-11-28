@@ -34,8 +34,8 @@ func TestExchangeDepositFeeFailuresPrecedeDurablePreparation(t *testing.T) {
 		err  error
 		code string
 	}{
-		{&evm.InsufficientFeeBalanceError{FeeAsset: "PRIVATE_CANARY", MaxFee: "PRIVATE_CANARY"}, "PAYMENT_QUOTE_INSUFFICIENT_FUNDS"},
-		{&ton.InsufficientNativeFeeBalanceError{MaxFee: "PRIVATE_CANARY", StorageReserve: "PRIVATE_CANARY"}, "PAYMENT_QUOTE_INSUFFICIENT_FUNDS"},
+		{&evm.InsufficientFeeBalanceError{FeeAsset: "PRIVATE_CANARY", MaxFee: "PRIVATE_CANARY"}, "PAYMENT_QUOTE_NATIVE_FEE_INSUFFICIENT"},
+		{&ton.InsufficientNativeFeeBalanceError{MaxFee: "PRIVATE_CANARY", StorageReserve: "PRIVATE_CANARY"}, "PAYMENT_QUOTE_NATIVE_FEE_INSUFFICIENT"},
 		{context.DeadlineExceeded, "NETWORK_TIMEOUT"},
 		{errors.New("PRIVATE_CANARY"), "PAYMENT_QUOTE_UNAVAILABLE"},
 	} {

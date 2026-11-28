@@ -66,8 +66,9 @@ func (c *core) exchangeTransferOptionsAt(epoch uint64, body []byte) (exchangeTra
 	var request struct {
 		From   strictjson.Text `json:"fromAccountType"`
 		Cursor strictjson.Text `json:"cursor,omitempty"`
+		Coin   strictjson.Text `json:"coin,omitempty"`
 	}
-	if !exactExchangeModeField(body, "fromAccountType") || !exactExchangeModeField(body, "cursor") || strictjson.Decode(body, &request) != nil || (request.From != "FUND" && request.From != "UNIFIED") || len(request.Cursor) > 64 {
+	if !exactExchangeModeField(body, "fromAccountType") || !exactExchangeModeField(body, "cursor") || !exactExchangeModeField(body, "coin") || strictjson.Decode(body, &request) != nil || (request.From != "FUND" && request.From != "UNIFIED") || len(request.Cursor) > 64 || request.Coin != "" && (!bybit.ValidCoin(string(request.Coin)) || request.Cursor != "") {
 		return exchangeTransferOptionsPage{}, ipc.NewRequestError("INVALID_ARGUMENT")
 	}
 	from := string(request.From)
@@ -121,7 +122,19 @@ func (c *core) exchangeTransferOptionsAt(epoch uint64, body []byte) (exchangeTra
 			cache.wallets[row.Coin] = row.WalletBalance
 		}
 		sort.Strings(cache.coins)
-		encoded, _ := json.Marshal(cache.wallets)
+		if request.Coin != "" {
+			index := sort.SearchStrings(cache.coins, string(request.Coin))
+			if index >= len(cache.coins) || cache.coins[index] != string(request.Coin) {
+				return exchangeTransferOptionsPage{}, ipc.NewRequestError("EXCHANGE_TRANSFER_ASSET_UNAVAILABLE")
+			}
+			selected := cache.coins[index]
+			copy(cache.coins[1:index+1], cache.coins[:index])
+			cache.coins[0] = selected
+		}
+		encoded, _ := json.Marshal(struct {
+			Wallets map[string]string
+			Coins   []string
+		}{cache.wallets, cache.coins})
 		digest := sha256.Sum256(encoded)
 		cache.fingerprint = hex.EncodeToString(digest[:])
 		if err = c.exchangeInventoryScopeAt(ctx, epoch, status); err != nil {
@@ -168,7 +181,11 @@ func (c *core) exchangeTransferOptionsAt(epoch uint64, body []byte) (exchangeTra
 		}
 		available := ""
 		if readErr == nil {
-			available, readErr = exchangeSafeBalance(balance)
+			purpose := exchangeTransferToUnified
+			if from == "UNIFIED" {
+				purpose = exchangeTransferToFunding
+			}
+			available, readErr = exchangeCustodyAvailable(balance, purpose)
 		}
 		if readErr != nil {
 			page.Unknown = append(page.Unknown, exchangeTransferOptionUnknown{Coin: coin, Error: inventoryReadCode("BALANCE", readErr)})

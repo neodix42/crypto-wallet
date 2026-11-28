@@ -26,7 +26,7 @@ func TestExchangeReadDiagnosticsRejectTextAndKeepCanonicalNumericCodes(t *testin
 	if PublicErrorCode(NewExchangeReadError("POST_WITHDRAW_CANARY", "BYBIT_10005")) != "REQUEST_FAILED_STATE_UNKNOWN" {
 		t.Fatal("an unreviewed write stage became a read diagnostic")
 	}
-	for _, cause := range []string{"TON_RPC_RATE_LIMITED", "PAYMENT_QUOTE_INSUFFICIENT_FUNDS", "PAYMENT_QUOTE_BALANCE_UNAVAILABLE", "PAYMENT_QUOTE_UNSTABLE", "PAYMENT_QUOTE_UNAVAILABLE"} {
+	for _, cause := range []string{"TON_RPC_RATE_LIMITED", "PAYMENT_QUOTE_INSUFFICIENT_FUNDS", "PAYMENT_QUOTE_NATIVE_FEE_INSUFFICIENT", "PAYMENT_QUOTE_BALANCE_UNAVAILABLE", "PAYMENT_QUOTE_UNSTABLE", "PAYMENT_QUOTE_UNAVAILABLE"} {
 		if _, _, ok := ExchangeReadErrorParts(PublicErrorCode(NewExchangeReadError("WALLET_FEE", cause))); !ok {
 			t.Fatal("known fee failure lost")
 		}

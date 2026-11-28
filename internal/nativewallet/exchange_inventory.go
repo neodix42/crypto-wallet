@@ -235,6 +235,34 @@ func inventoryBalanceCell(pool freeInventoryPool) webui.Node {
 	return cell
 }
 
+func inventoryPoolPositive(pool freeInventoryPool) bool {
+	return pool.State == "observed" && freePositiveTransfer(pool.WalletBalance)
+}
+
+func inventoryPoolZero(pool freeInventoryPool) bool {
+	value, err := exchangeInputAtomic(pool.WalletBalance)
+	return pool.State == "observed" && err == nil && value.Sign() == 0
+}
+
+func (a *App) freeInventoryAsset(coin string) (freeInventoryRow, bool) {
+	r := a.freeData().inventory
+	connection, _, valid := a.freeTrackingStatus()
+	if !valid || !connection.Connected || r == nil || r.connection != connection || r.page == nil {
+		return freeInventoryRow{}, false
+	}
+	var result freeInventoryRow
+	found := false
+	for _, row := range r.page.Rows {
+		if row.Coin == coin {
+			if found {
+				return freeInventoryRow{}, false
+			}
+			result, found = row, true
+		}
+	}
+	return result, found
+}
+
 func (a *App) freeInventoryNodes(step int, disabled bool) []webui.Node {
 	u := a.freeData()
 	r := u.inventory
@@ -248,6 +276,18 @@ func (a *App) freeInventoryNodes(step int, disabled bool) []webui.Node {
 		status = "Reading Bybit assets and networks…"
 	}
 	balances := webui.Node{Kind: "column", ID: "freeExchangeBalancesTable", Children: []webui.Node{row(label("Asset"), label("Funding balance"), label("Unified balance"))}}
+	from, key := "", ""
+	if step == 2 {
+		from, key = "FUND", "freeMoveAsset"
+	}
+	if step == 4 {
+		from, key = "UNIFIED", "freeReturnAsset"
+	}
+	if from != "" && a.freeTransferSelectionCurrent(from) {
+		balances.Value = a.fields[key]
+	}
+	showZero := a.check("freeShowZeroBalances", "Show zero balances")
+	showZero.Value = strconv.FormatBool(a.fields["freeShowZeroBalances"] == "true")
 	table := webui.Node{Kind: "column", ID: "freeExchangeInventoryTable", Children: []webui.Node{row(label("Asset"), label("Funding balance"), label("Unified balance"), label("Network"), label("Deposit"), label("Withdrawal"))}}
 	if current && r.page != nil {
 		p := r.page
@@ -265,9 +305,20 @@ func (a *App) freeInventoryNodes(step int, disabled bool) []webui.Node {
 			status += " Some owned-wallet route links could not be enumerated."
 		}
 		for _, asset := range p.Rows {
-			line := row(label(asset.Coin), inventoryBalanceCell(asset.Funding), inventoryBalanceCell(asset.Unified))
-			line.ID = "freeBalance/" + asset.Coin
-			balances.Children = append(balances.Children, line)
+			if showZero.Value == "true" || !inventoryPoolZero(asset.Funding) || !inventoryPoolZero(asset.Unified) {
+				selection := label(asset.Coin)
+				if from != "" {
+					pool := asset.Funding
+					if from == "UNIFIED" {
+						pool = asset.Unified
+					}
+					selection = a.button("freeSelectTransfer/"+from+"/"+asset.Coin, asset.Coin, disabled || a.busy || !inventoryPoolPositive(pool))
+					selection.Tooltip = "Select " + asset.Coin + " and fill its maximum source balance. Availability is checked before moving funds."
+				}
+				line := row(selection, inventoryBalanceCell(asset.Funding), inventoryBalanceCell(asset.Unified))
+				line.ID = "freeBalance/" + asset.Coin
+				balances.Children = append(balances.Children, line)
+			}
 			networks := asset.Networks
 			if len(networks) == 0 {
 				networks = []freeInventoryNetwork{{State: "unknown"}}
@@ -317,7 +368,7 @@ func (a *App) freeInventoryNodes(step int, disabled bool) []webui.Node {
 	}
 	observation := node("label", "observationStatus/exchangeInventory", "Assets", state)
 	observation.Tooltip = status
-	group := webui.Node{Kind: "column", ID: "freeExchangeInventory", Children: []webui.Node{observation, balances}}
+	group := webui.Node{Kind: "column", ID: "freeExchangeInventory", Children: []webui.Node{observation, showZero, balances}}
 	if step == 1 || step == 5 {
 		group.Children = append(group.Children, table)
 	}

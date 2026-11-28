@@ -339,7 +339,7 @@ func TestVenueActionsRejectForeignOrUnsafeAvailableFundsBeforePreparing(t *testi
 						case "wrong coin":
 							b.Balance.Coin = "ETH"
 						case "safe insufficient":
-							b.Balance.TransferSafeAmount = "0.1"
+							b.Balance.TransferBalance = "0.1"
 						case "wallet insufficient":
 							b.Balance.WalletBalance = "0.1"
 						}

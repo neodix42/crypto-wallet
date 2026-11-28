@@ -633,13 +633,14 @@ func (c *core) handleAt(m ipc.Message, epoch uint64) (out any, err error) {
 		return c.publicJournalAt(epoch, m.Session, string(b.AccountID), string(b.Asset), string(b.Cursor))
 	case "prepare", "max", "quotePayment":
 		var t model.Transfer
-		maximum, readOnly := m.Method == "max", m.Method != "prepare"
+		maximum, readOnly, amountOnly := m.Method == "max", m.Method != "prepare", false
 		if m.Method == "quotePayment" {
 			var request paymentQuoteRequest
-			if strictjson.Decode(m.Body, &request) != nil || request.Maximum == nil {
+			if strictjson.Decode(m.Body, &request) != nil || request.Maximum == nil || !exactExchangeModeField(m.Body, "amountOnly") || bool(request.AmountOnly) && !*request.Maximum {
 				return nil, ipc.NewRequestError("PAYMENT_QUOTE_INVALID_INPUT")
 			}
 			t, maximum = request.transfer(), *request.Maximum
+			amountOnly = bool(request.AmountOnly)
 		} else if e := strictjson.Decode(m.Body, &t); e != nil {
 			return nil, e
 		}
@@ -705,6 +706,15 @@ func (c *core) handleAt(m ipc.Message, epoch uint64) (out any, err error) {
 			p, e = adapter.Prepare(ctx, a, t)
 		}
 		if e != nil {
+			if amountOnly && ctx.Err() == nil {
+				var maximumFee *maximumFeeAmountError
+				if errors.As(e, &maximumFee) && maximumFee != nil {
+					if !validPaymentMaximumAmount(adapter, a, t, maximumFee.quote) {
+						return nil, ipc.NewRequestError("PAYMENT_QUOTE_INVALID_PLAN")
+					}
+					return maximumFee.quote, nil
+				}
+			}
 			if readOnly {
 				return nil, paymentQuoteError(e)
 			}
@@ -723,6 +733,16 @@ func (c *core) handleAt(m ipc.Message, epoch uint64) (out any, err error) {
 		if readOnly {
 			if !validPaymentQuotePlan(adapter, a, t, p, maximum) {
 				return nil, ipc.NewRequestError("PAYMENT_QUOTE_INVALID_PLAN")
+			}
+			if amountOnly {
+				quote := model.PaymentMaximumQuote{Account: a, Asset: t.Asset, Recipient: t.Recipient, Memo: t.Memo, Amount: p.Amount, Expires: time.Now().Add(time.Minute).Unix(), FeeReady: true}
+				if p.Expires < quote.Expires {
+					quote.Expires = p.Expires
+				}
+				if ctx.Err() != nil || !validPaymentMaximumAmount(adapter, a, t, quote) {
+					return nil, ipc.NewRequestError("PAYMENT_QUOTE_INVALID_PLAN")
+				}
+				return quote, nil
 			}
 			// A quote is not a durable operation or authorization capability.
 			// Explicit Prepare must observe state and fees again before recording.
@@ -1106,15 +1126,21 @@ func maxPlan(ctx context.Context, a model.Adapter, ac model.Account, t model.Tra
 		return model.Plan{}, errors.New("invalid maximum account or asset")
 	}
 	assets := map[string]bool{}
+	policies := map[string]model.Asset{}
+	nativeAsset := ""
 	for _, network := range a.Networks() {
 		if network.ID != ac.Network {
 			continue
+		}
+		if network.Family == ac.Family && len(network.Assets) > 0 {
+			nativeAsset = network.Assets[0].ID
 		}
 		for _, asset := range network.Assets {
 			if assets[asset.ID] {
 				return model.Plan{}, errors.New("ambiguous maximum asset registry")
 			}
 			assets[asset.ID] = true
+			policies[asset.ID] = asset
 		}
 	}
 	if !assets[t.Asset] {
@@ -1165,6 +1191,12 @@ func maxPlan(ctx context.Context, a model.Adapter, ac model.Account, t model.Tra
 			var evmQuote *evm.InsufficientFeeBalanceError
 			var tonQuote *ton.InsufficientNativeFeeBalanceError
 			var bitcoinQuote *bitcoin.InsufficientFeeBalanceError
+			if ac.Family == "evm" && errors.As(err, &evmQuote) && evmQuote != nil && evmQuote.FeeAsset != t.Asset {
+				return model.Plan{}, tokenMaximumFeeError(a, ac, t, policies, nativeAsset, evmQuote.FeeAsset, evmQuote.MaxFee, balance, err)
+			}
+			if ac.Family == "ton" && errors.As(err, &tonQuote) && tonQuote != nil && t.Asset != ac.Network+":TON" {
+				return model.Plan{}, tokenMaximumFeeError(a, ac, t, policies, nativeAsset, ac.Network+":TON", tonQuote.MaxFee, balance, err)
+			}
 			switch {
 			case ac.Family == "evm" && errors.As(err, &evmQuote) && evmQuote != nil && evmQuote.FeeAsset == t.Asset:
 				quotedFee = evmQuote.MaxFee
@@ -1225,7 +1257,7 @@ func maxPlan(ctx context.Context, a model.Adapter, ac model.Account, t model.Tra
 				if err != nil {
 					return model.Plan{}, errQuoteBalance
 				}
-				return model.Plan{}, errQuoteInsufficient
+				return model.Plan{}, tokenMaximumFeeError(a, ac, t, policies, nativeAsset, p.FeeAsset, p.MaxFee, balance, errQuoteNativeFee)
 			}
 		}
 		if next.Sign() <= 0 {

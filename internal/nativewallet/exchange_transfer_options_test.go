@@ -3,6 +3,7 @@ package nativewallet
 import (
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -21,7 +22,8 @@ func nativeTransferPage(from string, coins ...string) freeTransferOptionsPage {
 	return page
 }
 
-// A typed trusted-core observation, independent of wallet descriptors.
+// A ready test state with explicit ledger, safe observations and a deliberate
+// prior selection. No fixture-only fallback exists in production.
 func seedTransferFunds(t *testing.T, a *App, from string, values map[string]string) {
 	t.Helper()
 	connection, _, valid := a.freeTrackingStatus()
@@ -39,6 +41,35 @@ func seedTransferFunds(t *testing.T, a *App, from string, values map[string]stri
 		}
 	}
 	u.transferOptions[from] = r
+	seedTransferLedger(t, a, from, values)
+	key, amount, _, _ := transferSelectionFields(from)
+	coin := a.fields[key]
+	if _, exists := r.entries[coin]; !exists {
+		coins := make([]string, 0, len(r.entries))
+		for candidate := range r.entries {
+			coins = append(coins, candidate)
+		}
+		sort.Strings(coins)
+		coin = ""
+		if len(coins) > 0 {
+			coin = coins[0]
+		}
+	}
+	if coin == "" {
+		delete(a.fields, key)
+		delete(u.transferSelections, from)
+	} else {
+		seedTransferPin(t, a, from, coin)
+	}
+	if !u.transferEdited[amount] {
+		previous, managed := u.transferDefaults[amount]
+		if a.fields[amount] == "" || managed && a.fields[amount] == previous {
+			if u.transferDefaults == nil {
+				u.transferDefaults = map[string]string{}
+			}
+			a.fields[amount], u.transferDefaults[amount] = values[coin], values[coin]
+		}
+	}
 }
 func transferNativeFixture(t *testing.T, step int) (*App, *testFrontend, *testBackend) {
 	t.Helper()
@@ -49,14 +80,19 @@ func transferNativeFixture(t *testing.T, step int) (*App, *testFrontend, *testBa
 func assertTransferRead(t *testing.T, method string, body any, from string) string {
 	t.Helper()
 	fields := freeRequestFields(t, body)
-	if method != "exchangeTransferOptions" || len(fields) != 2 || fields["fromAccountType"] != from {
+	coin, present := fields["coin"]
+	validCoin := !present
+	if name, okay := coin.(string); present && okay {
+		validCoin = freeTransferCoin(name)
+	}
+	if method != "exchangeTransferOptions" || (len(fields) != 2 && len(fields) != 3) || fields["fromAccountType"] != from || !validCoin {
 		t.Errorf("safe-options gained unrelated authority: %s %v", method, fields)
 	}
 	cursor, _ := fields["cursor"].(string)
 	return cursor
 }
 
-func TestTransferSelectorsUseOnlyPositiveSafeSourcePoolCoinsIndependentOfOwnedWallets(t *testing.T) {
+func TestTransferSafeOptionsDoNotAutomaticallySelectRowsOrGrantAuthority(t *testing.T) {
 	for _, step := range []int{2, 4} {
 		t.Run(fmt.Sprint(step), func(t *testing.T) {
 			a, ui, backend := transferNativeFixture(t, step)
@@ -65,6 +101,7 @@ func TestTransferSelectorsUseOnlyPositiveSafeSourcePoolCoinsIndependentOfOwnedWa
 				from, key = "UNIFIED", "freeReturnAsset"
 			}
 			a.fields[key] = "old-owned-HYPE|hyperevm-mainnet:native"
+			seedTransferLedger(t, a, from, map[string]string{"VENUECOIN": "7.123456789123456789", "HYPE": "0", "UNKNOWN": "1"})
 			page := nativeTransferPage(from, "VENUECOIN")
 			page.CheckedCoins = append(page.CheckedCoins, "HYPE", "UNKNOWN")
 			page.Total, page.Inspected = 3, 3
@@ -77,9 +114,16 @@ func TestTransferSelectorsUseOnlyPositiveSafeSourcePoolCoinsIndependentOfOwnedWa
 				t.Fatal("safe funds read did not start")
 			}
 			ui.apply(t)
-			control, _ := findNode(a.exchangePage(), "field/"+key)
-			if len(control.Options) != 1 || control.Options[0].ID != "VENUECOIN" || control.Value != "VENUECOIN" || control.Disabled {
-				t.Fatal("zero/unknown/ownedwallet default survived", control)
+			view := a.exchangePage()
+			choices := a.freeTransferChoices(key)
+			table, _ := findNode(view, "freeExchangeBalancesTable")
+			_, _, action, _ := transferSelectionFields(from)
+			button, _ := findNode(view, action)
+			if len(choices) != 1 || choices[0].Coin != "VENUECOIN" || table.Value != "" || !button.Disabled {
+				t.Fatal("safe observation silently selected a row or acquired authority", choices, table.Value, button)
+			}
+			if _, found := findNode(view, "field/"+key); found {
+				t.Fatal("removed asset dropdown remains visible")
 			}
 			if len(a.freeData().operations) != 0 || a.busy || a.background {
 				t.Fatal("read acquired economic authority")
@@ -90,6 +134,7 @@ func TestTransferSelectorsUseOnlyPositiveSafeSourcePoolCoinsIndependentOfOwnedWa
 
 func TestTransferOptionsPaginateAllCoinsAndKeepEditedDraftDuringRefresh(t *testing.T) {
 	a, ui, backend := transferNativeFixture(t, 2)
+	seedTransferLedger(t, a, "FUND", map[string]string{"COIN000": "9"})
 	first, second := nativeTransferPage("FUND"), nativeTransferPage("FUND")
 	for i := 0; i < 40; i++ {
 		coin := fmt.Sprintf("COIN%03d", i)
@@ -110,25 +155,28 @@ func TestTransferOptionsPaginateAllCoinsAndKeepEditedDraftDuringRefresh(t *testi
 	}
 	a.nextFreeTransferOptions()
 	ui.apply(t)
+	seedTransferPin(t, a, "FUND", "COIN000")
 	a.event(webui.Event{ID: "field/freeMoveAmount", Value: "0.123456789123456789"})
 	if !a.nextFreeTransferOptions() {
 		t.Fatal("remaining positive funds were silently capped32")
 	}
 	ui.apply(t)
-	control, _ := findNode(a.exchangePage(), "field/freeMoveAsset")
-	if len(control.Options) != 40 || a.fields["freeMoveAmount"] != "0.123456789123456789" || a.fields["freeMoveAsset"] != "COIN000" {
-		t.Fatal("pagination moved selection/draft or lost options", control, a.fields["freeMoveAmount"])
+	table, _ := findNode(a.exchangePage(), "freeExchangeBalancesTable")
+	if len(a.freeTransferChoices("freeMoveAsset")) != 40 || table.Value != "COIN000" || a.fields["freeMoveAmount"] != "0.123456789123456789" || a.fields["freeMoveAsset"] != "COIN000" {
+		t.Fatal("pagination moved selection/draft or lost safe observations", table.Value, a.fields["freeMoveAmount"])
 	}
 }
 
-func TestTransferSelectorDropsNewlyZeroUnknownExpiredAndFailedChoices(t *testing.T) {
+func TestTransferSelectionKeepsDraftButLosesAuthorityWhenAvailabilityExpiresOrFails(t *testing.T) {
 	for _, scenario := range []string{"zero", "unknown", "expired", "failed"} {
 		t.Run(scenario, func(t *testing.T) {
 			a, ui, backend := transferNativeFixture(t, 2)
+			seedTransferLedger(t, a, "FUND", map[string]string{"USDT": "7.123456789123456789"})
 			page := nativeTransferPage("FUND", "USDT")
 			backend.handler = func(_ uint64, _ string, _, out any) error { return answer(out, page) }
 			a.nextFreeTransferOptions()
 			ui.apply(t)
+			seedTransferPin(t, a, "FUND", "USDT")
 			a.fields["freeMoveAmount"] = "2"
 			if scenario == "expired" {
 				r := a.freeData().transferOptions["FUND"]
@@ -147,10 +195,11 @@ func TestTransferSelectorDropsNewlyZeroUnknownExpiredAndFailedChoices(t *testing
 				a.startFreeTransferOptions("FUND", true)
 				ui.apply(t)
 			}
-			control, _ := findNode(a.exchangePage(), "field/freeMoveAsset")
-			button, _ := findNode(a.exchangePage(), "freeMove")
-			if len(control.Options) != 0 || control.Value != "" || !control.Disabled || !button.Disabled || a.fields["freeMoveAmount"] != "" {
-				t.Fatal("unverified funds retained a selectable default", scenario, control)
+			view := a.exchangePage()
+			table, _ := findNode(view, "freeExchangeBalancesTable")
+			button, _ := findNode(view, "freeMove")
+			if len(a.freeTransferChoices("freeMoveAsset")) != 0 || table.Value != "USDT" || !button.Disabled || a.fields["freeMoveAmount"] != "2" {
+				t.Fatal("unverified funds retained authority or replaced a draft", scenario, table.Value, button, a.fields["freeMoveAmount"])
 			}
 		})
 	}
@@ -190,7 +239,8 @@ func TestVenueTransferActionSendsOnlyExactCoinAmountDirectionOnceAndNoticeCannot
 				}
 				return uiprompt.Reply{}, uiprompt.ErrCancelled
 			}
-			a.nextFreeTransferOptions()
+			seedTransferLedger(t, a, from, map[string]string{"VENUECOIN": "7.123456789123456789"})
+			a.event(webui.Event{ID: "freeSelectTransfer/" + from + "/VENUECOIN"})
 			ui.apply(t)
 			a.event(webui.Event{ID: "field/" + amount, Value: "0.123456789123456789"})
 			a.event(webui.Event{ID: action})

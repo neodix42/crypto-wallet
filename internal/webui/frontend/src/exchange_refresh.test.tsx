@@ -248,7 +248,7 @@ describe('Exchange read-only refresh continuity', () => {
       expect([main.scrollTop, main.scrollLeft]).toEqual([287, 13]);
       expect(host.textContent).toContain('8.125');
       expect(host.textContent).not.toContain('Bybit connection verified.');
-      expect(host.querySelector('[data-observation="observationStatus/exchangeConnection"] button')!.getAttribute('aria-label')).toBe('Connection: Up to date');
+      expect(host.querySelector('[data-observation]')).toBeNull();
       expect(host.querySelector('code')!.textContent).toBe('bc1qpublicfixture');
       expect(changed.length).toBeGreaterThan(0);
       expect(changed.every(record => observations.some(observation => record.target === observation || observation.contains(record.target)))).toBe(true);

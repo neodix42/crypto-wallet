@@ -3267,7 +3267,7 @@ class WailsIconControls(unittest.TestCase):
 class WailsExchangeStepNavigation(unittest.TestCase):
     def setUp(self):
         tree=ast.parse((ROOT/'scripts/wails-wallet-test.py').read_text())
-        names=('exchange_step_target','click_exchange_step','exchange_public_field','public_label_boxes','exchange_inventory_headers','exchange_balance_headers','exchange_disconnected_context','exchange_deposit_gear_target','exchange_deposit_gear_hover','exchange_observation_tooltip_bounds','retain_exchange_hover_failure','retain_exchange_control_failure','exchange_unverified_move_target','click_unverified_exchange_move','observe_exchange_inventory','account_overview_headers','address_phrase_bounds','exchange_return_visibility','observe_exchange_return','exchange_scroll_return_campaign')
+        names=('exchange_step_target','click_exchange_step','exchange_public_field','public_label_boxes','exchange_inventory_headers','exchange_balance_headers','exchange_disconnected_context','retain_exchange_control_failure','blur_exchange_deposit_amount','exchange_transfer_geometry','exchange_zero_filter_state','observe_exchange_zero_filter_toggle','click_unverified_exchange_move','observe_exchange_inventory','account_overview_headers','address_phrase_bounds','exchange_return_visibility','observe_exchange_return','exchange_scroll_return_campaign')
         self.scope={'re':re}
         exec(compile(ast.Module(body=[n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name in names],type_ignores=[]),'exchange-step-navigation','exec'),self.scope)
         self.bounds=(80,32,1440,1036)
@@ -3395,7 +3395,10 @@ class WailsExchangeStepNavigation(unittest.TestCase):
         return desktop
     def disconnected_inventory_frame(self,network=False):
         compact=self.inventory_fixture(650)[:5]
-        return self.fixture()+compact+(self.inventory_fixture(850) if network else []),object(),self.bounds
+        filter_rows,picture,_=self.filter_fixture()
+        for row in filter_rows:row[7]='600'
+        picture=Image.new('RGB',(1600,1100),'white');ImageDraw.Draw(picture).rounded_rectangle((145,603,160,618),radius=2,outline=(118,118,118),fill='white')
+        return self.fixture()+filter_rows+compact+(self.inventory_fixture(850) if network else []),picture,self.bounds
     def test_inventory_observation_scrolls_and_records_only_static_disconnected_evidence(self):
         self.observation_scope([(self.fixture(),object(),self.bounds),([],object(),self.bounds),self.disconnected_inventory_frame()])
         self.scope['observe_exchange_inventory'](3)
@@ -3448,89 +3451,97 @@ class WailsExchangeStepNavigation(unittest.TestCase):
         for step in (2,3,4):
             self.observation_scope([self.disconnected_inventory_frame(True)]*2)
             with self.assertRaisesRegex(RuntimeError,'outside Deposit'):self.scope['observe_exchange_inventory'](step)
-    def gear_fixture(self):
-        rows=self.fixture();left=140
-        for word in 'Network / source account'.split():
-            width=len(word)*9;rows.append(self.row(word,left,620,width));left+=width+10
-        return rows
-    def test_deposit_gear_requires_two_complete_owned_observation_buttons_before_source(self):
-        rows=self.gear_fixture();rects=[(140,460,178,498),(140,510,178,548)]
-        self.scope['public_icon_rectangles']=mock.Mock(return_value=rects)
-        self.assertEqual(self.scope['exchange_deposit_gear_target'](rows,object(),self.bounds),rects[1])
-        for bad in (rects[:1],rects+[(140,560,178,598)],[(140,460,180,498),(140,510,200,548)],[(140,400,178,438),rects[1]],[(140,460,178,498),(540,510,578,548)]):
-            self.scope['public_icon_rectangles'].return_value=bad
-            with self.assertRaisesRegex(RuntimeError,'measured|observation group'):
-                self.scope['exchange_deposit_gear_target'](rows,object(),self.bounds)
-    def test_deposit_gear_hover_never_clicks_and_rechecks_private_geometry(self):
-        rows=self.gear_fixture();geometry=self.bounds
-        for mode in ('success','private','moved'):
-            image=Image.new('RGB',(1600,1100),'white')
-            desktop=self.observation_scope([(rows,image,geometry)]*3)
-            desktop.d=17;desktop.park_pointer=mock.Mock()
-            desktop.assert_dialog_owner=mock.Mock()
-            motion=mock.Mock();self.scope.update(public_icon_rectangles=lambda *args:[(140,460,178,498),(140,510,178,548)],mod=SimpleNamespace(T=SimpleNamespace(XTestFakeMotionEvent=motion),X=SimpleNamespace(XFlush=mock.Mock())),wait=lambda condition:self.assertTrue(condition()),text=mock.Mock(side_effect=['Connect Bybit to load the selected deposit address automatically','']),stage=mock.Mock(),report={})
-            self.scope.update(exchange_observation_tooltip_bounds=mock.Mock(side_effect=[(140,554,660,632),None]),appearance={'theme':'light'},Image=Image,ImageOps=ImageOps,io=io,subprocess=SimpleNamespace(check_output=mock.Mock(return_value=b'Connect Bybit to load the selected deposit address\nautomatically.\n'),DEVNULL=subprocess.DEVNULL))
+    def test_deposit_blur_rechecks_exact_owned_heading_private_state_and_process(self):
+        heading=[self.row('Deposit',140,580,75),self.row('to',225,580,25),self.row('Funding',260,580,90)]
+        for mode in ('success','private','moved','owner','missing','duplicate'):
+            rows=[] if mode=='missing' else heading+heading if mode=='duplicate' else heading
+            desktop=self.observation_scope([(rows,object(),self.bounds)])
+            desktop.assert_dialog_owner=mock.Mock();desktop.focus=mock.Mock();desktop.click=mock.Mock();desktop.park_pointer=mock.Mock()
+            self.scope.update(time=SimpleNamespace(sleep=mock.Mock()))
             if mode=='private':desktop.secret_window.return_value=True
-            if mode=='moved':desktop.geometry.return_value=(81,32,1440,1036)
+            elif mode=='moved':desktop.geometry.return_value=(81,32,1440,1036)
+            elif mode=='owner':desktop.assert_dialog_owner.side_effect=RuntimeError('foreign owner')
             if mode=='success':
-                self.scope['exchange_deposit_gear_hover']()
-                self.assertEqual(self.scope['report']['exchangeObservationHover']['hoverOnly'],True)
-                motion.assert_called_once();desktop.park_pointer.assert_called_once()
+                self.scope['blur_exchange_deposit_amount']()
+                desktop.assert_dialog_owner.assert_called_once_with(7);desktop.click.assert_called_once_with(245,591)
             else:
-                with self.assertRaisesRegex(RuntimeError,'Private dialog|moved'):self.scope['exchange_deposit_gear_hover']()
-                motion.assert_not_called()
-    def test_tooltip_rectangle_requires_complete_actual_chrome_borders_and_unique_gear_adjacency(self):
-        chrome,border=(237,241,246),(197,207,219)
-        self.scope['palette']=lambda:{'chrome':chrome,'border':border}
-        gear=(141,604,178,641)
-        def frame(rect=(141,648,660,725)):
-            result=Image.new('RGB',(1600,1100),'white');draw=ImageDraw.Draw(result);draw.rounded_rectangle(rect,radius=7,fill=chrome,outline=border);return result
-        valid=frame();ImageDraw.Draw(valid).text((804,665),'Asset to deposit',fill='black')
-        self.assertEqual(self.scope['exchange_observation_tooltip_bounds'](valid,self.bounds,gear),(141,648,661,726))
-        for mode in ('clipped','remote','missing-border','duplicate','wrong-chrome'):
-            image=frame((141,648,655,725) if mode=='clipped' else (141,680,660,757) if mode=='remote' else (141,648,660,725))
-            draw=ImageDraw.Draw(image)
-            if mode=='missing-border':draw.line((152,648,649,648),fill='white')
-            elif mode=='duplicate':draw.rounded_rectangle((141,520,660,597),radius=7,fill=chrome,outline=border)
-            elif mode=='wrong-chrome':draw.rectangle((142,656,659,717),fill=(238,242,247))
-            with self.subTest(mode=mode):self.assertIsNone(self.scope['exchange_observation_tooltip_bounds'](image,self.bounds,gear))
-    def test_public_hover_failure_capture_checks_owner_before_and_after_atomic_publication(self):
-        gear=(140,510,178,548)
-        for mode in ('success','capture-private','moved-before','owner-before','private-after','owner-after'):
-            with tempfile.TemporaryDirectory(prefix='owned-public-hover-test-') as folder:
-                picture=Image.new('RGB',(1600,1100),'white')
-                desktop=self.observation_scope([([],picture,self.bounds)])
-                owner=mock.Mock();desktop.assert_dialog_owner=owner
-                verify=mock.Mock(return_value=7)
-                self.scope.update(REPORTS=pathlib.Path(folder),args=SimpleNamespace(report_name='public-hover-test'),tempfile=tempfile,pathlib=pathlib,verify_public_tab_frame=verify)
-                if mode=='capture-private':self.scope['public_rows'].side_effect=RuntimeError('private pixels refused')
-                elif mode=='moved-before':self.scope['public_rows'].return_value=([],picture,(81,32,1440,1036));self.scope['public_rows'].side_effect=None
-                elif mode=='owner-before':owner.side_effect=RuntimeError('foreign owner')
-                elif mode=='private-after':verify.side_effect=[7,RuntimeError('private dialog appeared')]
-                elif mode=='owner-after':owner.side_effect=[{},RuntimeError('foreign owner')]
-                if mode=='success':
-                    self.scope['retain_exchange_hover_failure'](self.bounds,gear)
-                    self.assertEqual(owner.call_count,2)
-                    self.assertEqual(len(list(pathlib.Path(folder).glob('*.png'))),1)
-                    self.assertEqual(self.scope['report']['exchangeHoverFailure']['publicCrop'],[92,440,1508,878])
-                else:
-                    with self.subTest(mode=mode),self.assertRaises(RuntimeError):self.scope['retain_exchange_hover_failure'](self.bounds,gear)
-                    self.assertEqual(list(pathlib.Path(folder).iterdir()),[])
-    def move_fixture(self,step):
+                with self.subTest(mode=mode),self.assertRaises(RuntimeError):self.scope['blur_exchange_deposit_amount']()
+                desktop.click.assert_not_called()
+    def control_palette(self):
+        colors={'surface':(255,255,255),'input':(255,255,255),'border':(197,207,219),'primary':(32,99,67),'error':(139,37,48),'disabled':(245,247,250)}
+        self.scope['palette']=lambda:colors
+        return colors
+    def filter_fixture(self,checked=False):
+        colors=self.control_palette()
+        rows=[self.row('Show',174,650,45),self.row('zero',229,650,40),self.row('balances',279,650,85)]
+        picture=Image.new('RGB',(1600,1100),colors['surface']);draw=ImageDraw.Draw(picture)
+        draw.rounded_rectangle((145,653,160,668),radius=2,outline=(118,118,118),fill=colors['primary'] if checked else colors['surface'])
+        if checked:draw.line((148,660,151,664,158,656),fill='white',width=2)
+        return rows,picture,self.bounds
+    def test_zero_filter_measures_exact_checkbox_default_off_and_explicit_on(self):
+        for checked in (False,True):
+            rows,picture,bounds=self.filter_fixture(checked)
+            state=self.scope['exchange_zero_filter_state'](rows,picture,bounds)
+            self.assertEqual(state,{'box':[145,653,161,669],'checked':checked})
+        rows,picture,bounds=self.filter_fixture()
+        for bad in (rows[:-1],rows+rows,[self.row(r[11],int(r[6])-160,int(r[7]),int(r[8])) for r in rows]):
+            with self.assertRaisesRegex(RuntimeError,'uniquely visible'):self.scope['exchange_zero_filter_state'](bad,picture,bounds)
+        ImageDraw.Draw(picture).rectangle((145,653,160,668),fill='white')
+        with self.assertRaisesRegex(RuntimeError,'uniquely measured'):self.scope['exchange_zero_filter_state'](rows,picture,bounds)
+    def test_zero_filter_toggle_rechecks_private_owner_geometry_and_returns_off(self):
+        off,on=self.filter_fixture(False),self.filter_fixture(True)
+        for mode in ('success','default-on','private','moved','unchanged','foreign-owner'):
+            desktop=self.observation_scope([on if mode=='default-on' else off,on,off])
+            desktop.assert_dialog_owner=mock.Mock();desktop.focus=mock.Mock();desktop.click=mock.Mock();desktop.park_pointer=mock.Mock()
+            self.scope.update(time=SimpleNamespace(sleep=mock.Mock()))
+            if mode=='private':desktop.secret_window.return_value=True
+            elif mode=='moved':desktop.geometry.return_value=(81,32,1440,1036)
+            elif mode=='unchanged':self.scope['public_rows'].side_effect=[off,off]
+            elif mode=='foreign-owner':desktop.assert_dialog_owner.side_effect=RuntimeError('foreign owner')
+            if mode=='success':
+                self.scope['observe_exchange_zero_filter_toggle']()
+                self.assertEqual(desktop.click.call_count,2)
+                self.assertFalse(self.scope['report']['exchangeZeroBalanceFilter']['defaultChecked'])
+                self.assertTrue(self.scope['report']['exchangeZeroBalanceFilter']['toggleOnAndOff'])
+            else:
+                with self.subTest(mode=mode),self.assertRaises(RuntimeError):self.scope['observe_exchange_zero_filter_toggle']()
+                if mode!='unchanged':desktop.click.assert_not_called()
+    def transfer_fixture(self,step=2):
+        colors=self.control_palette()
+        label='Deposit amount (ETH)' if step==1 else 'Amount to move'
+        action='Deposit' if step==1 else 'Move to Unified' if step==2 else 'Move to Funding'
         rows=[]
-        for label,yy in ((f'No verified positive {"Funding" if step==2 else "Unified"} transfer funds.',600),('Amount to move',680),('Move to Unified' if step==2 else 'Move to Funding',790)):
-            left=140
-            for word in label.split():width=len(word)*9;rows.append(self.row(word,left,yy,width));left+=width+10
-        return rows
-    def test_unverified_move_requires_complete_own_source_state_and_visible_inert_action(self):
-        for step in (2,4):
-            rows=self.move_fixture(step)
-            self.assertIsNotNone(self.scope['exchange_unverified_move_target'](step,rows,self.bounds))
-            for bad in ([r for r in rows if int(r[7])!=790],rows+[self.row('Move',700,790,45),self.row('to',755,790,20),self.row('Unified' if step==2 else 'Funding',785,790,80)],self.move_fixture(4 if step==2 else 2)):
-                with self.assertRaisesRegex(RuntimeError,'not uniquely'):self.scope['exchange_unverified_move_target'](step,bad,self.bounds)
-    def test_unverified_move_scrolls_amount_before_contrast_and_rechecks_owner_before_click(self):
+        for phrase,xx,yy in ((label,140,680),(action,604,725)):
+            for word in phrase.split():
+                width=len(word)*9;rows.append(self.row(word,xx,yy,width));xx+=width+8
+        picture=Image.new('RGB',(1600,1100),colors['surface']);draw=ImageDraw.Draw(picture)
+        draw.rounded_rectangle((140,713,580,757),radius=6,fill=colors['input'],outline=colors['border'])
+        faded=tuple(round(.45*a+.55*b) for a,b in zip(colors['border'],colors['surface']))
+        draw.rounded_rectangle((590,713,755 if step!=1 else 685,757),radius=6,fill=colors['disabled'],outline=faded)
+        if step==1:
+            rows.extend([self.row('Deposit',709,725,63),self.row('max',780,725,27),self.row('(…)',815,725,30)])
+            draw.rounded_rectangle((695,713,900,757),radius=6,fill=colors['disabled'],outline=faded)
+        return rows,picture,self.bounds
+    def test_compact_transfer_and_deposit_actions_require_same_row_complete_independent_controls(self):
+        for step in (1,2,4):
+            rows,picture,bounds=self.transfer_fixture(step)
+            measured=self.scope['exchange_transfer_geometry'](step,rows,picture,bounds)
+            self.assertEqual(measured['input'],[140,713,580,757]);self.assertTrue(measured['sameRow'])
+            self.assertEqual(measured['button'][0],590)
+        rows,picture,bounds=self.transfer_fixture()
+        for mode in ('missing','duplicate','below','broken','enabled'):
+            bad=[list(row) for row in rows];frame=picture.copy()
+            if mode=='missing':bad=[row for row in bad if int(row[7])!=725]
+            elif mode=='duplicate':bad+=rows[-3:]
+            elif mode=='below':
+                for row in bad:
+                    if int(row[7])==725:row[7]='800'
+            elif mode=='broken':ImageDraw.Draw(frame).line((150,713,570,713),fill='white')
+            else:ImageDraw.Draw(frame).rectangle((596,719,749,751),fill=(233,238,245))
+            with self.subTest(mode=mode),self.assertRaises(RuntimeError):self.scope['exchange_transfer_geometry'](2,bad,frame,bounds)
+    def test_unverified_move_measures_compact_row_and_rechecks_owner_before_click(self):
         for mode in ('success','private','moved'):
-            desktop=self.observation_scope([(self.move_fixture(2),object(),self.bounds)])
+            desktop=self.observation_scope([self.transfer_fixture()])
             desktop.assert_dialog_owner=mock.Mock();desktop.focus=mock.Mock();desktop.click=mock.Mock();desktop.park_pointer=mock.Mock()
             self.scope.update(exchange_public_field=mock.Mock(),time=SimpleNamespace(sleep=mock.Mock()))
             if mode=='private':desktop.secret_window.return_value=True
@@ -3538,11 +3549,33 @@ class WailsExchangeStepNavigation(unittest.TestCase):
             if mode=='success':
                 self.scope['click_unverified_exchange_move'](2)
                 self.scope['exchange_public_field'].assert_called_once_with('Amount to move')
-                self.scope['public_rows'].assert_called_once_with(contrast=True,with_geometry=True)
+                self.scope['public_rows'].assert_called_once_with(contrast=True,with_picture=True,with_geometry=True)
                 desktop.assert_dialog_owner.assert_called_once_with(7);desktop.click.assert_called_once()
             else:
                 with self.assertRaisesRegex(RuntimeError,'Private dialog|moved'):self.scope['click_unverified_exchange_move'](2)
                 desktop.click.assert_not_called()
+    def test_public_control_failure_capture_checks_owner_before_and_after_atomic_publication(self):
+        target=(140,510,178,548)
+        for mode in ('success','capture-private','moved-before','owner-before','private-after','owner-after'):
+            with tempfile.TemporaryDirectory(prefix='owned-public-control-test-') as folder:
+                picture=Image.new('RGB',(1600,1100),'white')
+                desktop=self.observation_scope([([],picture,self.bounds)])
+                owner=mock.Mock();desktop.assert_dialog_owner=owner
+                verify=mock.Mock(return_value=7)
+                self.scope.update(REPORTS=pathlib.Path(folder),args=SimpleNamespace(report_name='public-control-test'),tempfile=tempfile,pathlib=pathlib,verify_public_tab_frame=verify)
+                if mode=='capture-private':self.scope['public_rows'].side_effect=RuntimeError('private pixels refused')
+                elif mode=='moved-before':self.scope['public_rows'].return_value=([],picture,(81,32,1440,1036));self.scope['public_rows'].side_effect=None
+                elif mode=='owner-before':owner.side_effect=RuntimeError('foreign owner')
+                elif mode=='private-after':verify.side_effect=[7,RuntimeError('private dialog appeared')]
+                elif mode=='owner-after':owner.side_effect=[{},RuntimeError('foreign owner')]
+                if mode=='success':
+                    self.scope['retain_exchange_control_failure'](self.bounds,target,'move-control')
+                    self.assertEqual(owner.call_count,2)
+                    self.assertEqual(len(list(pathlib.Path(folder).glob('*.png'))),1)
+                    self.assertEqual(self.scope['report']['exchangeMoveFailure']['publicCrop'],[92,440,1508,878])
+                else:
+                    with self.subTest(mode=mode),self.assertRaises(RuntimeError):self.scope['retain_exchange_control_failure'](self.bounds,target,'move-control')
+                    self.assertEqual(list(pathlib.Path(folder).iterdir()),[])
     def root_return_fixture(self):
         rows=[]
         for label,y in (('Add deterministic account',330),('Recover deterministic accounts',420),('Recover deterministic accounts',520)):

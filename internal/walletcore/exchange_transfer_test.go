@@ -60,7 +60,7 @@ func TestOwnBybitTransfersRejectWrongUIDCoinAccountsAndUnsafeAvailabilityBeforeP
 					case scenario == "missing-account-id":
 						balance.AccountID = ""
 					case scenario == "safe-source" && kind == from:
-						balance.Balance.TransferSafeAmount = "0.01"
+						balance.Balance.TransferBalance = "0.01"
 					}
 					return balance, nil
 				}

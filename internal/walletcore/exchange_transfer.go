@@ -1,6 +1,7 @@
 package walletcore
 
 import (
+	"context"
 	"strconv"
 	"time"
 
@@ -8,6 +9,87 @@ import (
 	"localwallet/internal/exchange/bybit"
 	"localwallet/internal/ipc"
 )
+
+type exchangeCustodyPurpose uint8
+
+const (
+	exchangeTransferToUnified exchangeCustodyPurpose = iota
+	exchangeTransferToFunding
+	exchangeSpotNoBorrow
+)
+
+// Bybit distinguishes funds movable within the UID from funds withdrawable
+// outside it. A valid withdrawal-safe zero must not block an internal move or
+// an ordinary spot trade. Only an outgoing UNIFIED→FUND transfer consumes the
+// institutional LTV exit cap. All reported cap values must still be well formed.
+func exchangeCustodyAvailable(balance bybit.Balance, purpose exchangeCustodyPurpose) (string, error) {
+	values := []string{balance.Balance.WalletBalance, balance.Balance.TransferBalance}
+	for _, cap := range []string{balance.Balance.TransferSafeAmount, balance.Balance.LtvTransferSafeAmount} {
+		if cap != "" {
+			if _, err := exchangeAtomic(cap); err != nil {
+				return "", bybit.ErrInvalidResponse
+			}
+		}
+	}
+	if purpose == exchangeTransferToFunding && balance.Balance.LtvTransferSafeAmount != "" {
+		values = append(values, balance.Balance.LtvTransferSafeAmount)
+	}
+	var safe = balance.Balance.WalletBalance
+	for _, raw := range values {
+		value, err := exchangeAtomic(raw)
+		current, currentErr := exchangeAtomic(safe)
+		if err != nil || currentErr != nil {
+			return "", bybit.ErrInvalidResponse
+		}
+		if value.Cmp(current) < 0 {
+			safe = raw
+		}
+	}
+	value, _ := exchangeAtomic(safe)
+	return exchangeDecimal(value)
+}
+
+func exchangeOwnTransferBalances(ctx context.Context, client exchangeAPI, coins ...string) ([]exchangeBalance, error) {
+	return exchangeBalancesForPurpose(ctx, client, exchangeTransferToUnified, coins...)
+}
+
+func exchangeSpotBalances(ctx context.Context, client exchangeAPI, coins ...string) ([]exchangeBalance, error) {
+	return exchangeBalancesForPurpose(ctx, client, exchangeSpotNoBorrow, coins...)
+}
+
+func exchangeBalancesForPurpose(ctx context.Context, client exchangeAPI, purpose exchangeCustodyPurpose, coins ...string) ([]exchangeBalance, error) {
+	provider, known := exchange.ProviderForEndpoint(client.Endpoint())
+	if !known || provider.ID != "bybit" {
+		return exchangeBalances(ctx, client, coins...)
+	}
+	out := []exchangeBalance{}
+	seen := map[string]bool{}
+	for _, coin := range coins {
+		if seen[coin] {
+			continue
+		}
+		seen[coin] = true
+		for _, kind := range []string{"FUND", "UNIFIED"} {
+			balance, err := client.AccountBalance(ctx, kind, coin)
+			if err != nil {
+				return nil, err
+			}
+			if balance.AccountType != kind || balance.Balance.Coin != coin {
+				return nil, bybit.ErrInvalidResponse
+			}
+			poolPurpose := purpose
+			if purpose != exchangeSpotNoBorrow && kind == "UNIFIED" {
+				poolPurpose = exchangeTransferToFunding
+			}
+			available, err := exchangeCustodyAvailable(balance, poolPurpose)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, exchangeBalance{AccountType: kind, Coin: coin, Available: available, WalletBalance: balance.Balance.WalletBalance, memberID: balance.MemberID, accountID: balance.AccountID})
+		}
+	}
+	return out, nil
+}
 
 // This proof exists only on the current trusted core stack. It is neither a
 // public flag nor persisted authority; it retains identity from fresh reads
@@ -44,7 +126,7 @@ func (c *core) verifyOwnBybitTransferAt(epoch uint64, client exchangeAPI, intent
 		if err != nil {
 			return exchangeReadFailure("KEY", err)
 		}
-		balances, err := exchangeBalances(ctx, client, request.Coin)
+		balances, err := exchangeOwnTransferBalances(ctx, client, request.Coin)
 		if err != nil {
 			return exchangeReadFailure("BALANCE", err)
 		}

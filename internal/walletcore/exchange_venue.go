@@ -89,7 +89,7 @@ func (c *core) exchangeVenueAt(message ipc.Message, epoch uint64) (any, error) {
 		if err != nil {
 			return nil, exchangeReadFailure("KEY", err)
 		}
-		balances, err := exchangeBalances(ctx, client, string(request.Coin))
+		balances, err := exchangeOwnTransferBalances(ctx, client, string(request.Coin))
 		if err != nil {
 			return nil, exchangeReadFailure("BALANCE", err)
 		}
@@ -210,7 +210,7 @@ func (c *core) venueSpotQuoteAt(ctx context.Context, client exchangeAPI, api exc
 	if balance.MemberID != uid || balance.AccountType != "UNIFIED" || balance.AccountID == "" || balance.Balance.Coin != q.SpendCoin {
 		return q, "", exchangeReadFailure("BALANCE", bybit.ErrInvalidResponse)
 	}
-	q.UnifiedAvailable, err = exchangeSafeBalance(balance)
+	q.UnifiedAvailable, err = exchangeCustodyAvailable(balance, exchangeSpotNoBorrow)
 	if err != nil {
 		return q, "", exchangeReadFailure("BALANCE", bybit.ErrInvalidResponse)
 	}

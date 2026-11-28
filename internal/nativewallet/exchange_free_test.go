@@ -161,7 +161,13 @@ func TestFreeExchangeFundingUsesActualAvailabilityWithoutCertifyingOldCredit(t *
 			return errors.New("unexpected Funding method")
 		}
 	}
+	seedTransferLedger(t, a, "FUND", map[string]string{"ETH": "5.99998566"})
 	a.wizardAction("freeRefreshFunding")
+	ui.apply(t)
+	if a.fields["freeMoveAmount"] != "" || a.freeTransferSelectionCurrent("FUND") {
+		t.Fatal("a safe observation silently selected a new transfer")
+	}
+	a.event(webui.Event{ID: "freeSelectTransfer/FUND/ETH"})
 	ui.apply(t)
 	if a.fields["freeMoveAmount"] != "5.99998566" {
 		t.Fatal("Funding default is not affordable", a.fields["freeMoveAmount"])
@@ -179,7 +185,7 @@ func TestFreeExchangeFundingUsesActualAvailabilityWithoutCertifyingOldCredit(t *
 	if moves != 1 || creditReads != 0 || a.wizard.credit.Ready || a.wizard.state.TransferOperation != "" || a.wizard.state.DepositOperation != saved.DepositOperation {
 		t.Fatal("custody transfer changed the old workflow or falsely approved credit")
 	}
-	if balanceReads != 2 || len(a.freeTransferChoices("freeMoveAsset")) != 0 || a.fields["freeMoveAsset"] != "" || a.fields["freeAccount"] != source.ID {
+	if balanceReads != 3 || len(a.freeTransferChoices("freeMoveAsset")) != 0 || a.freeTransferSelectionCurrent("FUND") || a.fields["freeAccount"] != source.ID {
 		t.Fatal("confirmed transfer retained stale safe source funds or changed deposit identity")
 	}
 }
@@ -670,8 +676,11 @@ func TestFreeExchangeAsyncTransferRefreshesOnlyItsSelectedOriginalPools(t *testi
 			} else {
 				a.nextFreeTransferOptions()
 				ui.apply(t)
-				if wizardAvailable(u.balances, "FUND", "ETH") != "0.25" || wizardAvailable(u.balances, "UNIFIED", "ETH") != "4.75" || a.fields["freeMoveAmount"] != "0.25" {
+				if wizardAvailable(u.balances, "FUND", "ETH") != "0.25" || wizardAvailable(u.balances, "UNIFIED", "ETH") != "4.75" || a.fields["freeMoveAmount"] != "5" || a.freeTransferSelectionCurrent("FUND") {
 					t.Fatal("async confirmation retained stale pools or old transfer default")
+				}
+				if button, _ := findNode(a.exchangePage(), "freeMove"); !button.Disabled {
+					t.Fatal("historical confirmation selected authority for another transfer")
 				}
 			}
 		})

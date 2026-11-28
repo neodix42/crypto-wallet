@@ -1,7 +1,6 @@
 package nativewallet
 
 import (
-	"encoding/json"
 	"reflect"
 	"strings"
 	"testing"
@@ -25,12 +24,12 @@ func depositMaximumFixture(t *testing.T) (*App, *testFrontend, *testBackend, mod
 	return a, ui, core, account, asset
 }
 
-func depositMaxPlan(account model.Account, asset model.Asset, request paymentQuoteRequest) model.Plan {
+func depositMaxPlan(account model.Account, asset model.Asset, request paymentQuoteRequest) model.PaymentMaximumQuote {
 	value, _ := amount.Parse("1.234567891234567891", asset.Decimals)
 	if asset.Decimals < 18 {
 		value, _ = amount.Parse("1.234567", asset.Decimals)
 	}
-	return model.Plan{ID: "read-only-max", Account: account, Asset: asset.ID, Recipient: request.Recipient, Memo: request.Memo, Amount: value, FeeAsset: asset.ID, MaxFee: "100", Expires: time.Now().Add(time.Minute).Unix(), Payload: json.RawMessage(`{}`)}
+	return model.PaymentMaximumQuote{Account: account, Asset: asset.ID, Recipient: request.Recipient, Memo: request.Memo, Amount: value, Expires: time.Now().Add(time.Minute).Unix(), FeeReady: true}
 }
 
 func TestDepositMaxUsesReadOnlyFeeAwareQuoteAndKeepsTypedDraft(t *testing.T) {

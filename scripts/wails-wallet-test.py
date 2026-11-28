@@ -38,7 +38,7 @@ mode.add_argument("--ton-only", action="store_true", help="Actual offline TON co
 mode.add_argument("--history-layout-only", action="store_true", help="Actual offline transaction-table headers, header utility icons, Info/Refresh controls, Settings Networks RPC cancellation and acknowledged exchange selection on a disposable public profile; no credentials or funds")
 mode.add_argument("--arbitrum-copy-only", action="store_true", help="Targeted repeated Arbitrum receive-copy diagnostics after disposable public-fixture import; no spending or public RPC")
 mode.add_argument("--appearance-only", action="store_true", help="Targeted actual appearance persistence, Enter unlock and private Bybit credential layout; cancels custody confirmation without connecting")
-mode.add_argument("--exchange-only", action="store_true", help="Actual disconnected Bybit compact balances on five steps, Deposit/Withdraw network tables, gear hover, positive-funds guards and amount validation; no credentials or funds")
+mode.add_argument("--exchange-only", action="store_true", help="Actual disconnected Bybit compact balances on five steps, Deposit/Withdraw network tables, zero-balance filter, selectable-asset guards and amount validation; no credentials or funds")
 mode.add_argument("--recovery-layout-only", action="store_true", help="Targeted actual 24-word authenticated backup, initial Copy phrase visibility and small-workarea layout after public-fixture import")
 mode.add_argument("--main-row-copy-only", action="store_true", help="Targeted actual main-account Ethereum row icon and direct address copy using a public disposable phrase; no wallet opening, RPC service or payment")
 mode.add_argument("--account-layout-only", action="store_true", help="Actual account/header/wallet-child-tab layout and recipient/amount validation on a disposable public profile; no funding, successful RPC response or approval")
@@ -74,7 +74,7 @@ if args.appearance_only:
     report["scope"]="Targeted actual Light/18 px defaults, selected Settings tabs, Dark/24 px rendering and persistence after graceful restart, Enter-only unlock, and private two-field Bybit/footer layout. Disposable public fixture and API canaries only; custody confirmation is cancelled before encrypted credentials or any Bybit observation. No private pixels or values are retained."
     report["notRun"].append("Generated-root setup, backup and exact nine-wallet address comparison (appearance-only mode)")
 if args.exchange_only:
-    report["scope"]="Actual uninstrumented offline X11 Bybit wizard on a disposable public phrase: all five steps show compact Funding/Unified balance headers; Deposit and Withdraw also show network catalogue headers. Safe gear hover, empty unverified transfer selectors/inert Move actions, reviewed USDT/USDC withdrawal selectors, Buy/Sell with unknown prices, invalid drafts and three scrolled wallet-return roundtrips are exercised. Authenticated positive holdings/options, market listings, Max value and execution remain NOT_RUN; no API credential, provider result, balance, route or payment is fabricated."
+    report["scope"]="Actual uninstrumented offline X11 Bybit wizard on a disposable public phrase: all five steps show compact Funding/Unified balance headers; Deposit and Withdraw also show network catalogue headers. Removed status gear controls, a default-off zero-balance filter, table-based selection with compact inert Move actions, reviewed USDT/USDC withdrawal selectors, Buy/Sell with unknown prices, invalid drafts and three scrolled wallet-return roundtrips are exercised. Authenticated positive holdings/options, market listings, Max value and execution remain NOT_RUN; no API credential, provider result, balance, route or payment is fabricated."
     report["notRun"].extend(["Authenticated exchange balances, transfers, orders and withdrawals", "Generated-root all-wallet recovery (targeted Exchange mode)"])
 if args.main_row_copy_only:
     report["scope"]="Targeted actual Ethereum main-account copy icon, measured public button geometry and direct native copying of the displayed public address using the disposable abandon/about phrase. The Copy icon must keep the account overview open, avoid wallet confirmation and copy the exact independent fixture address. Its separate QR icon opens the Go-owned address dialog; one Close action and Escape both dismiss without errors or clipboard changes. No RPC response, private phrase or transaction is mocked."
@@ -2903,141 +2903,89 @@ def exchange_disconnected_context(rows,geometry):
     if len(titles)!=1 or len(guidance)!=1 or not 0<guidance[0][1]-titles[0][3]<=300:return None
     return guidance[0]
 
-def exchange_deposit_gear_target(rows,picture,geometry):
-    context=exchange_disconnected_context(rows,geometry)
-    if context is None:raise RuntimeError("Disconnected Exchange context missing before gear hover")
-    x,y,w,h=geometry
-    sources=[box for box in public_label_boxes("Network / source account",rows) if x+12<box[0]<box[2]<x+w-12 and context[3]<box[1]<box[3]<y+h-31]
-    if len(sources)!=1:raise RuntimeError("Deposit source field was not unique before gear hover")
-    region=(x+12,context[3]+2,x+w-12,sources[0][1]-2)
-    buttons=sorted(public_icon_rectangles(picture,region),key=lambda box:(box[1],box[0]))
-    if "report" in globals():report.setdefault("exchangeGearMeasurements",[]).append({"region":list(region),"buttons":[list(box) for box in buttons]})
-    if len(buttons)!=2 or any(not 36<=box[2]-box[0]<=40 or not 36<=box[3]-box[1]<=40 or not(region[0]<=box[0]<box[2]<=region[2] and region[1]<=box[1]<box[3]<=region[3]) for box in buttons):
-        raise RuntimeError("Connection and deposit gears were not uniquely measured")
-    first,second=buttons
-    vertical=abs(first[0]-second[0])<=4 and 4<=second[1]-first[3]<=24
-    horizontal=abs(first[1]-second[1])<=4 and 4<=second[0]-first[2]<=24
-    if not(vertical or horizontal):raise RuntimeError("Deposit gear did not share its measured observation group")
-    return second
-
-def exchange_deposit_gear_hover():
-    rows,picture,geometry=public_rows(with_picture=True,with_geometry=True)
-    gear=exchange_deposit_gear_target(rows,picture,geometry)
-    if desktop.secret_window():raise PrivateWindowVisible("Private dialog appeared before observation hover")
-    window,_=desktop.wait("CryptoWallet")
-    if desktop.geometry(window)!=geometry:raise RuntimeError("Exchange window moved before observation hover")
-    desktop.assert_dialog_owner(window)
-    mod.T.XTestFakeMotionEvent(desktop.d,-1,(gear[0]+gear[2])//2,(gear[1]+gear[3])//2,0);mod.X.XFlush(desktop.d)
-    expected="Connect Bybit to load the selected deposit address automatically."
-    def tooltip_matches():
-        _,frame,bounds=public_rows(with_picture=True,with_geometry=True)
-        if bounds!=geometry:raise RuntimeError("Exchange window moved during observation hover")
-        box=exchange_observation_tooltip_bounds(frame,bounds,gear)
-        if box is None:return False
-        crop=frame.crop(box).convert("L")
-        if appearance["theme"]=="dark":crop=ImageOps.invert(crop)
-        data=io.BytesIO();crop.resize((crop.width*3,crop.height*3),Image.Resampling.LANCZOS).save(data,format="PNG")
-        raw=subprocess.check_output(["tesseract","stdin","stdout","--psm","6"],input=data.getvalue(),stderr=subprocess.DEVNULL,timeout=10)
-        if " ".join(raw.decode().split())!=expected:return False
-        report["exchangeTooltipMeasurement"]={"box":list(box),"exactNormalizedGuidance":True}
-        return True
-    stage("Observe the owned deposit gear's exact safe tooltip")
-    try:
-        wait(tooltip_matches)
-    except RuntimeError:
-        retain_exchange_hover_failure(geometry,gear)
-        raise
-    if desktop.secret_window():raise PrivateWindowVisible("Observation hover opened a private dialog")
-    if desktop.geometry(desktop.wait("CryptoWallet")[0])!=geometry:raise RuntimeError("Exchange window moved during observation hover")
-    desktop.assert_dialog_owner(window)
-    desktop.park_pointer()
-    stage("Dismiss the deposit gear tooltip by moving the pointer away")
-    try:
-        def dismissed():
-            _,frame,bounds=public_rows(with_picture=True,with_geometry=True)
-            if bounds!=geometry:raise RuntimeError("Exchange window moved while dismissing observation hover")
-            return exchange_observation_tooltip_bounds(frame,bounds,gear) is None
-        wait(dismissed)
-    except RuntimeError:
-        retain_exchange_hover_failure(geometry,gear)
-        raise
-    report["exchangeObservationHover"]={"gear":list(gear),"safeDepositGuidanceVisible":True,"hoverOnly":True,"privatePrompt":False}
-
-def exchange_observation_tooltip_bounds(picture,geometry,gear):
-    # Bind one complete public tooltip to the measured gear using the actual
-    # chrome fill and all four borders. Another column's text cannot join it.
-    x,y,w,h=geometry
-    if picture.mode!="RGB" or min(x,y)<0 or min(w,h)<200 or x+w>picture.width or y+h>picture.height:return None
-    width=min(520,w-32)
-    seed=max(x+26,min(gear[0]+10,x+w-width-6))
-    chrome,border=palette()["chrome"],palette()["border"]
-    candidates=set()
-    rows=list(range(gear[3]+4,min(y+h-16,gear[3]+330)))+list(range(max(y+77,gear[1]-330),gear[1]-3))
-    for yy in rows:
-        if any(box[1]<yy<box[3]-1 for box in candidates):continue
-        if picture.getpixel((seed,yy))!=chrome:continue
-        left=right=seed
-        while left>x+15 and picture.getpixel((left-1,yy))==chrome:left-=1
-        while right<x+w-16 and picture.getpixel((right+1,yy))==chrome:right+=1
-        if right-left+1!=width-2:continue
-        edge=left+8;top=bottom=yy
-        while top>y+77 and picture.getpixel((edge,top-1))==chrome:top-=1
-        while bottom<y+h-16 and picture.getpixel((edge,bottom+1))==chrome:bottom+=1
-        box=(left-1,top-1,right+2,bottom+2)
-        l,t,r,b=box
-        if not(x+15<=l<r<=x+w-15 and y+77<=t<b<=y+h-15 and 35<=b-t<=320):continue
-        adjacent=4<=t-gear[3]<=16 or 4<=gear[1]-b<=16
-        near=lambda xx,zz:max(abs(a-c) for a,c in zip(picture.getpixel((xx,zz)),border))<=3
-        if adjacent and all(near(xx,zz) for xx in (l+10,(l+r)//2,r-11) for zz in (t,b-1)) and all(near(xx,(t+b)//2) for xx in (l,r-1)):
-            candidates.add(box)
-    return next(iter(candidates)) if len(candidates)==1 else None
-
-def retain_exchange_hover_failure(geometry,gear):
-    return retain_exchange_control_failure(geometry,gear,"gear-hover")
-
-def retain_exchange_control_failure(geometry,gear,kind):
+def retain_exchange_control_failure(geometry,target,kind):
     # Only the already measured public observation region is diagnostic. Never
     # publish a prompt, credentials, a whole desktop or unowned window pixels.
-    if kind not in ("gear-hover","move-control"):raise RuntimeError("Unexpected public Exchange diagnostic kind")
+    if kind not in ("move-control","deposit-control"):raise RuntimeError("Unexpected public Exchange diagnostic kind")
     rows,picture,current=public_rows(with_picture=True,with_geometry=True)
     if current!=geometry:raise RuntimeError("Exchange diagnostic window changed")
     x,y,w,h=geometry
-    crop=(x+12,max(y+201,gear[1]-70),x+w-12,min(y+h-31,gear[3]+330))
+    crop=(x+12,max(y+201,target[1]-70),x+w-12,min(y+h-31,target[3]+330))
     if not(x<crop[0]<crop[2]<x+w and y<crop[1]<crop[3]<y+h):raise RuntimeError("Exchange diagnostic crop exceeds owned bounds")
     window=verify_public_tab_frame(geometry)
     desktop.assert_dialog_owner(window)
     path=REPORTS/(args.report_name+"-public-"+kind+"-failure.png")
-    with tempfile.NamedTemporaryFile(dir=REPORTS,prefix="owned-public-hover-",suffix=".png",delete=False) as output:
+    with tempfile.NamedTemporaryFile(dir=REPORTS,prefix="owned-public-control-",suffix=".png",delete=False) as output:
         temporary=pathlib.Path(output.name)
     try:
         picture.crop(crop).save(temporary,format="PNG")
         if verify_public_tab_frame(geometry)!=window:raise RuntimeError("Exchange diagnostic owner changed")
         desktop.assert_dialog_owner(window)
         temporary.replace(path)
-        key="exchangeHoverFailure" if kind=="gear-hover" else "exchangeMoveFailure"
-        report[key]={"artifact":path.name,"publicCrop":list(crop),"target":list(gear)}
+        report["exchangeMoveFailure"]={"artifact":path.name,"publicCrop":list(crop),"target":list(target)}
     finally:
         temporary.unlink(missing_ok=True)
 
-def exchange_unverified_move_target(number,rows,geometry):
-    if number not in (2,4):raise RuntimeError("Unknown Exchange transfer direction")
+def blur_exchange_deposit_amount():
+    # The heading is public and noninteractive. Recheck its captured owner
+    # before using it to retire the keyboard focus ring around the amount.
+    rows,_,geometry=public_rows(with_geometry=True)
     x,y,w,h=geometry
-    if min(x,y)<0 or min(w,h)<200 or x+w>1600 or y+h>1100:raise RuntimeError("Exchange transfer exceeds owned public display")
+    labels=[box for box in public_label_boxes("Deposit to Funding",rows) if x+12<box[0]<box[2]<x+w-12 and y+201<box[1]<box[3]<y+h-31]
+    if len(labels)!=1:raise RuntimeError("Deposit heading was not uniquely visible before amount geometry")
+    if desktop.secret_window():raise PrivateWindowVisible("Private dialog appeared before deposit amount observation")
+    window,_=desktop.wait("CryptoWallet")
+    if desktop.geometry(window)!=geometry:raise RuntimeError("Exchange window moved before deposit amount observation")
+    desktop.assert_dialog_owner(window)
+    box=labels[0];desktop.focus(window);desktop.click((box[0]+box[2])//2,(box[1]+box[3])//2);desktop.park_pointer();time.sleep(.2)
+
+def exchange_transfer_geometry(number,rows,picture,geometry):
+    if number not in (1,2,4):raise RuntimeError("Unknown Exchange transfer direction")
+    x,y,w,h=geometry
+    if picture.mode!="RGB" or min(x,y)<0 or min(w,h)<200 or x+w>picture.width or y+h>picture.height:raise RuntimeError("Exchange transfer exceeds owned public display")
     owned=lambda box:x+12<box[0]<box[2]<x+w-12 and y+201<box[1]<box[3]<y+h-31
-    source="Funding" if number==2 else "Unified"
-    unavailable=[box for box in public_label_boxes("No verified positive "+source+" transfer funds",rows) if owned(box)]
-    amount=[box for box in public_label_boxes("Amount to move",rows) if owned(box)]
-    buttons=[box for box in public_label_boxes("Move to Unified" if number==2 else "Move to Funding",rows) if owned(box)]
-    if len(unavailable)!=1 or len(amount)!=1 or len(buttons)!=1 or not unavailable[0][3]<amount[0][1]<amount[0][3]<buttons[0][1]:
-        raise RuntimeError("Unverified transfer state, amount and inert action were not uniquely visible")
-    return buttons[0]
+    amounts=[box for box in public_label_boxes("Deposit amount" if number==1 else "Amount to move",rows) if owned(box)]
+    if len(amounts)!=1:raise RuntimeError("Transfer amount and action were not uniquely visible")
+    label=amounts[0]
+    action_text="Deposit" if number==1 else "Move to Unified" if number==2 else "Move to Funding"
+    maximum=[box for box in public_label_boxes("Deposit max",rows) if owned(box) and label[3]+6<box[1]<label[3]+51] if number==1 else []
+    if number==1 and len(maximum)!=1:raise RuntimeError("Deposit max was not uniquely visible beside the deposit action")
+    actions=[box for box in public_label_boxes(action_text,rows) if owned(box) and label[3]+6<box[1]<label[3]+51 and not any(other[0]<=box[0] and box[2]<=other[2] and abs(other[1]-box[1])<=3 for other in maximum)]
+    if len(actions)!=1:raise RuntimeError("Transfer amount and action were not uniquely visible")
+    action=actions[0]
+    cy=(action[1]+action[3])//2
+    if not 10<=action[1]-label[3]<=50 or action[0]<=label[2]+100:raise RuntimeError("Transfer action is not beside the amount input")
+    colors=palette()
+    borders=(colors["border"],colors["primary"],colors["error"],tuple(round(.45*a+.55*b) for a,b in zip(colors["border"],colors["surface"])))
+    outlined=lambda xx,yy:any(max(abs(a-b) for a,b in zip(picture.getpixel((xx,yy)),wanted))<=3 for wanted in borders)
+    edges=[]
+    for xx in range(max(x+13,label[0]-5),min(x+w-13,action[2]+35)):
+        if all(outlined(xx,cy+dy) for dy in (-5,0,5)):
+            if not edges or xx>edges[-1][-1]+1:edges.append([])
+            edges[-1].append(xx)
+    lines=[span[0] for span in edges if len(span)<=3]
+    left=[xx for xx in lines if abs(xx-label[0])<=4]
+    middle=[xx for xx in lines if label[2]+10<xx<action[0]-5]
+    right_limit=min(action[2]+35,(action[2]+maximum[0][0])//2) if maximum else action[2]+35
+    right=[xx for xx in lines if action[2]+5<xx<right_limit]
+    if "report" in globals():report.setdefault("exchangeAmountMeasurements",[]).append({"step":number,"amountLabel":list(label),"actionLabel":list(action),"edges":lines,"left":left,"middle":middle,"right":right})
+    if len(left)!=1 or len(middle)!=2 or len(right)!=1 or not 5<=middle[1]-middle[0]<=20:raise RuntimeError("Transfer input and action outlines are not independent")
+    if not 150<=middle[0]-left[0]<=min(600,w*.65):raise RuntimeError("Transfer amount input is not compact")
+    def rectangle(l,r):
+        full=lambda yy:all(outlined(xx,yy) for xx in (l+8,(l+r)//2,r-8))
+        tops=[yy for yy in range(max(y+201,action[1]-26),action[1]-1) if full(yy)]
+        bottoms=[yy for yy in range(action[3]+1,min(y+h-31,action[3]+27)) if full(yy)]
+        if len(tops)!=1 or len(bottoms)!=1 or not 34<=bottoms[0]-tops[0]<=65:raise RuntimeError("Transfer control outline is incomplete")
+        return [l,tops[0],r,bottoms[0]]
+    field,button=rectangle(left[0],middle[0]),rectangle(middle[1],right[0])
+    if abs(field[3]-button[3])>2 or abs((field[3]-field[1])-(button[3]-button[1]))>4:raise RuntimeError("Transfer amount and action are not aligned")
+    if any(max(abs(a-b) for a,b in zip(picture.getpixel(point),colors["disabled"]))>3 for point in ((button[0]+6,button[1]+6),(button[2]-6,button[1]+6),(button[0]+6,button[3]-6),(button[2]-6,button[3]-6))):raise RuntimeError("Unselected transfer action was not visibly disabled")
+    return {"input":field,"button":button,"sameRow":True,"compactAmount":True}
 
 def click_unverified_exchange_move(number):
-    # Show the Amount field plus its action, then use the existing contrast
-    # pass for intentionally disabled text in the same immutable owned frame.
     exchange_public_field("Amount to move")
-    rows,_,geometry=public_rows(contrast=True,with_geometry=True)
-    try:box=exchange_unverified_move_target(number,rows,geometry)
+    rows,picture,geometry=public_rows(contrast=True,with_picture=True,with_geometry=True)
+    try:measured=exchange_transfer_geometry(number,rows,picture,geometry)
     except RuntimeError:
         amount=public_label_boxes("Amount to move",rows)
         if len(amount)==1:retain_exchange_control_failure(geometry,amount[0],"move-control")
@@ -3046,9 +2994,55 @@ def click_unverified_exchange_move(number):
     window,_=desktop.wait("CryptoWallet")
     if desktop.geometry(window)!=geometry:raise RuntimeError("Exchange window moved before unverified transfer action")
     desktop.assert_dialog_owner(window)
+    box=measured["button"]
     desktop.focus(window);desktop.click((box[0]+box[2])//2,(box[1]+box[3])//2);desktop.park_pointer();time.sleep(.4)
     if desktop.secret_window():raise RuntimeError("Unverified transfer action opened authority or an error dialog")
-    report.setdefault("exchangeUnverifiedMoveTargets",[]).append({"step":number,"label":list(box),"contrastPass":True,"privatePrompt":False})
+    report.setdefault("exchangeUnverifiedMoveTargets",[]).append({"step":number,**measured,"contrastPass":True,"privatePrompt":False})
+
+def exchange_zero_filter_state(rows,picture,geometry):
+    x,y,w,h=geometry
+    if picture.mode!="RGB" or min(x,y)<0 or min(w,h)<200 or x+w>picture.width or y+h>picture.height:raise RuntimeError("Exchange filter exceeds owned public display")
+    labels=[box for box in public_label_boxes("Show zero balances",rows) if x+35<box[0]<box[2]<x+w-12 and y+201<box[1]<box[3]<y+h-31]
+    if len(labels)!=1:raise RuntimeError("Show zero balances was not uniquely visible")
+    label=labels[0];cx,cy=label[0],(label[1]+label[3])//2
+    region=(max(x+12,cx-40),max(y+201,cy-13),cx-5,min(y+h-31,cy+14))
+    background=palette()["surface"]
+    points={(xx,yy) for xx in range(region[0],region[2]) for yy in range(region[1],region[3]) if max(abs(a-b) for a,b in zip(picture.getpixel((xx,yy)),background))>30}
+    components=[]
+    while points:
+        todo=[points.pop()];group=[]
+        while todo:
+            point=todo.pop();group.append(point)
+            for dx,dy in ((-1,0),(1,0),(0,-1),(0,1),(-1,-1),(1,1),(-1,1),(1,-1)):
+                neighbor=(point[0]+dx,point[1]+dy)
+                if neighbor in points:points.remove(neighbor);todo.append(neighbor)
+        l,r=min(p[0] for p in group),max(p[0] for p in group)+1
+        t,b=min(p[1] for p in group),max(p[1] for p in group)+1
+        if 13<=r-l<=20 and 13<=b-t<=20 and abs((t+b)//2-cy)<=3:components.append((l,t,r,b))
+    if len(components)!=1:raise RuntimeError("Zero-balance checkbox was not uniquely measured")
+    box=components[0];l,t,r,b=box
+    accent=palette()["primary"]
+    marked=sum(max(abs(a-b) for a,b in zip(picture.getpixel((xx,yy)),accent))<=12 for xx in range(l+3,r-3) for yy in range(t+3,b-3))
+    return {"box":list(box),"checked":marked>=8}
+
+def observe_exchange_zero_filter_toggle():
+    rows,picture,geometry=public_rows(with_picture=True,with_geometry=True)
+    before=exchange_zero_filter_state(rows,picture,geometry)
+    if before["checked"]:raise RuntimeError("Zero-balance assets were visible by default")
+    def toggle():
+        if desktop.secret_window():raise PrivateWindowVisible("Private dialog appeared before zero-balance filter")
+        window,_=desktop.wait("CryptoWallet")
+        if desktop.geometry(window)!=geometry:raise RuntimeError("Exchange window moved before zero-balance filter")
+        desktop.assert_dialog_owner(window)
+        box=before["box"];desktop.focus(window);desktop.click((box[0]+box[2])//2,(box[1]+box[3])//2);desktop.park_pointer();time.sleep(.3)
+    for checked in (True,False):
+        toggle()
+        rows,frame,bounds=public_rows(with_picture=True,with_geometry=True)
+        if bounds!=geometry:raise RuntimeError("Exchange window moved during zero-balance filter")
+        state=exchange_zero_filter_state(rows,frame,bounds)
+        if state["box"]!=before["box"] or state["checked"]!=checked:raise RuntimeError("Zero-balance checkbox did not retain its explicit user state")
+        if desktop.secret_window():raise PrivateWindowVisible("Zero-balance filter requested authority")
+    report["exchangeZeroBalanceFilter"]={"defaultChecked":False,"toggleOnAndOff":True,"checkbox":before["box"],"authenticatedRowsObserved":False,"preparedOrSent":False}
 
 def observe_exchange_inventory(number):
     # Establish the exact owned disconnected page before scrolling its public
@@ -3057,19 +3051,22 @@ def observe_exchange_inventory(number):
     rows,_,context_geometry=public_rows(with_geometry=True)
     context=exchange_disconnected_context(rows,context_geometry)
     if context is None:raise RuntimeError("Disconnected Exchange context missing before inventory observation")
-    balances=catalogue=None
+    balances=catalogue=zero_filter=None
     for _ in range(8):
-        rows,_,geometry=public_rows(with_geometry=True)
+        rows,picture,geometry=public_rows(with_picture=True,with_geometry=True)
         if geometry!=context_geometry:raise RuntimeError("Exchange window moved during inventory observation")
+        if public_label_boxes("Show zero balances",rows):
+            zero_filter=exchange_zero_filter_state(rows,picture,geometry)
+            if zero_filter["checked"]:raise RuntimeError("Zero-balance assets were visible by default")
         balances=exchange_balance_headers(rows,geometry) or balances
         observed=exchange_inventory_headers(rows,geometry)
         if observed and number not in (1,5):raise RuntimeError("Network catalogue appeared outside Deposit and Withdraw")
         catalogue=observed or catalogue
-        if balances and (catalogue or number not in (1,5)):
+        if balances and zero_filter is not None and (catalogue or number not in (1,5)):
             if desktop.secret_window():raise PrivateWindowVisible("Private dialog appeared during Exchange inventory observation")
             if desktop.geometry(desktop.wait("CryptoWallet")[0])!=geometry:
                 raise RuntimeError("Exchange window moved during inventory observation")
-            report.setdefault("exchangeInventoryObservations",[]).append({"step":number,"window":list(geometry),"balanceHeaders":[list(box) for box in balances],"networkHeaders":[list(box) for box in catalogue] if catalogue else [],"disconnectedGuidance":list(context),"disconnectedStateObservedBeforeScroll":True,"authenticatedRowsObserved":False})
+            report.setdefault("exchangeInventoryObservations",[]).append({"step":number,"window":list(geometry),"balanceHeaders":[list(box) for box in balances],"networkHeaders":[list(box) for box in catalogue] if catalogue else [],"disconnectedGuidance":list(context),"disconnectedStateObservedBeforeScroll":True,"authenticatedRowsObserved":False,"zeroBalanceFilter":zero_filter})
             return
         scroll_public(5,2)
     raise RuntimeError("Exchange compact balances and expected network headers did not fit the owned viewport")
@@ -3144,8 +3141,14 @@ def exchange_wizard_draft_campaign():
     choose_public_option("Asset to deposit",0)
     if "Refresh market / deposit address" in text():
         raise RuntimeError("Removed deposit-address refresh button remains visible")
-    stage("Hover the measured deposit observation gear without issuing a request")
-    exchange_deposit_gear_hover()
+    stage("Verify removed Exchange status gear controls")
+    rows,picture,geometry=public_rows(with_picture=True,with_geometry=True)
+    context=exchange_disconnected_context(rows,geometry)
+    source=public_label_boxes("Network / source account",rows)
+    if context is None or len(source)!=1:raise RuntimeError("Deposit context missing before status-control check")
+    region=(geometry[0]+12,context[3]+2,geometry[0]+geometry[2]-12,source[0][1]-2)
+    if public_icon_rectangles(picture,region) or public_icon_rectangles(picture,region,disabled=True):raise RuntimeError("Removed Exchange status gear controls remain visible")
+    report["exchangeStatusControls"]={"observationButtons":0,"privatePrompt":False}
     def fill_deposit(value):
         stage("Validate the visible disconnected deposit amount")
         point=exchange_public_field("Deposit amount")
@@ -3158,6 +3161,16 @@ def exchange_wizard_draft_campaign():
     fill_deposit("1")
     wait(lambda:"Enter a positive ETH amount" not in text())
     if "Bybit deposit address:" in text():raise RuntimeError("Disconnected wizard invented an exchange deposit address")
+    stage("Measure the compact Deposit amount and neighboring action")
+    # Typing leaves a keyboard focus ring outside the input. Blur through the
+    # actual public heading before measuring its own input/button borders.
+    blur_exchange_deposit_amount()
+    rows,picture,geometry=public_rows(contrast=True,with_picture=True,with_geometry=True)
+    try:report["exchangeDepositAmountRow"]=exchange_transfer_geometry(1,rows,picture,geometry)
+    except RuntimeError:
+        amount=public_label_boxes("Deposit amount",rows)
+        if len(amount)==1:retain_exchange_control_failure(geometry,amount[0],"deposit-control")
+        raise
     navigation=[]
     inventory_pages=[]
     stablecoin_selections=[]
@@ -3171,11 +3184,10 @@ def exchange_wizard_draft_campaign():
         if "Refresh Bybit status" in visible or number in (2,4) and "Refresh Funding / Unified balances" in visible:
             raise RuntimeError("Removed duplicate wizard refresh control remains visible")
         if number in (2,4):
-            source="Funding" if number==2 else "Unified"
-            wait(lambda:"No verified positive "+source+" transfer funds" in text())
-            if "HYPE" in text():raise RuntimeError("Unverified transfer selected a zero/unknown HYPE fallback")
+            wait(lambda:"Select an asset in the balances table" in text())
+            if "Asset to move" in text():raise RuntimeError("Removed transfer asset dropdown remains visible")
             click_unverified_exchange_move(number)
-            wait(lambda:"No verified positive "+source+" transfer funds" in text())
+            if "Selected asset:" in text():raise RuntimeError("Disconnected balances fabricated a selected asset")
             unverified_transfers.append(number)
         if number==5:
             label="Asset to withdraw" if number==5 else "Asset to move"
@@ -3195,11 +3207,12 @@ def exchange_wizard_draft_campaign():
             scroll_public(4,35)
         stage("Inspect the disconnected full asset-inventory table in Exchange step "+str(number))
         observe_exchange_inventory(number)
+        if number==3:observe_exchange_zero_filter_toggle()
         inventory_pages.append(number)
         scroll_public(4,35)
         navigation.append(number)
     if "Connect your Bybit account in Settings" not in text():raise RuntimeError("Disconnected navigation invented an authenticated exchange session")
-    report["exchangeWizardDraft"]={"sequentialSteps":5,"initialStep":"Deposit to Funding","freelySelectableSteps":True,"navigationSequence":navigation,"networkAndAssetSelectors":True,"compactBalanceSteps":inventory_pages,"networkCatalogueSteps":[1,5],"authenticatedInventoryRows":"NOT_RUN","authenticatedPositiveTransferChoices":"NOT_RUN","unverifiedMoveActionsInert":unverified_transfers,"independentStablecoinWithdrawalSelections":stablecoin_selections,"removedManualRefreshControls":True,"automaticDepositGuidance":True,"malformedAmountsRejected":["-1","1e3","0","NaN"],"credentialsOrPayments":False,"liveAddressRead":"NOT_RUN"}
+    report["exchangeWizardDraft"]={"sequentialSteps":5,"initialStep":"Deposit to Funding","freelySelectableSteps":True,"navigationSequence":navigation,"networkAndAssetSelectors":True,"compactBalanceSteps":inventory_pages,"networkCatalogueSteps":[1,5],"authenticatedInventoryRows":"NOT_RUN","authenticatedPositiveTransferChoices":"NOT_RUN","unverifiedMoveActionsInert":unverified_transfers,"independentStablecoinWithdrawalSelections":stablecoin_selections,"removedManualRefreshControls":True,"observationGearButtons":False,"zeroBalanceFilterDefaultOff":True,"transferSelectionFromTable":True,"malformedAmountsRejected":["-1","1e3","0","NaN"],"credentialsOrPayments":False,"liveAddressRead":"NOT_RUN"}
     passed("Actual disconnected Exchange steps navigate freely, validate deposit drafts and create no address, approval or payment")
 
 def exchange_input_campaign():

@@ -766,7 +766,11 @@ func exchangeAtLeast(value, minimum string) bool {
 }
 func exchangeSafeBalance(balance bybit.Balance) (string, error) {
 	var safe *big.Int
-	for _, raw := range []string{balance.Balance.WalletBalance, balance.Balance.TransferBalance, balance.Balance.TransferSafeAmount} {
+	values := []string{balance.Balance.WalletBalance, balance.Balance.TransferBalance, balance.Balance.TransferSafeAmount}
+	if balance.Balance.LtvTransferSafeAmount != "" {
+		values = append(values, balance.Balance.LtvTransferSafeAmount)
+	}
+	for _, raw := range values {
 		n, err := exchangeAtomic(raw)
 		if err != nil {
 			return "", err
@@ -855,7 +859,11 @@ func (c *core) exchangeQuoteModeAt(epoch uint64, client exchangeAPI, accountID, 
 			quote.Route.Reason = "No unambiguous selected-exchange deposit/withdrawal route matches this exact wallet network and token contract."
 		}
 	}
-	quote.Balances, err = exchangeBalances(ctx, client, asset.Symbol, quoteCoin)
+	if service.ID == "bybit" && unifiedOnly {
+		quote.Balances, err = exchangeSpotBalances(ctx, client, asset.Symbol, quoteCoin)
+	} else {
+		quote.Balances, err = exchangeBalances(ctx, client, asset.Symbol, quoteCoin)
+	}
 	if err != nil {
 		return quote, chain, info, exchangeReadFailure("BALANCE", err)
 	}
