@@ -188,12 +188,15 @@ func (c *core) exchangeCoinWithdrawalChoicesAt(epoch uint64, ctx context.Context
 }
 
 func (c *core) exchangeOwnedFundingAvailable(ctx context.Context, client exchangeAPI, info bybit.APIKeyInformation, coin string) (string, error) {
-	balance, err := client.AccountBalance(ctx, "FUND", coin)
+	balance, err := exchangeBalanceForPurpose(ctx, client, "FUND", coin, bybit.BalancePurposeWithdrawal)
 	if err != nil {
 		return "", err
 	}
-	if info.UserID <= 0 || balance.MemberID != strconv.FormatInt(info.UserID, 10) || balance.AccountID == "" || balance.AccountType != "FUND" || balance.Balance.Coin != coin {
-		return "", bybit.ErrInvalidResponse
+	if info.UserID <= 0 {
+		return "", &bybit.BalanceResponseError{Field: "MEMBER_ID"}
+	}
+	if err := exchangeBalanceIdentityError(balance, "FUND", coin, strconv.FormatInt(info.UserID, 10)); err != nil {
+		return "", err
 	}
 	return exchangeSafeBalance(balance)
 }

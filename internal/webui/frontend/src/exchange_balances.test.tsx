@@ -66,6 +66,29 @@ it('does not specialize a Unified-only snapshot containing an unexpected action 
   expect(host.querySelector('table,input[type="radio"]')).toBeNull();
 });
 
+it('shows exact Funding-only withdrawal observations without exposing Unified balances', async () => {
+  const table = balances(), emit = vi.fn();
+  table.Children = table.Children!.map(row => ({ ...row, Children: row.Children!.slice(0, 2) }));
+  table.Children[2].Children![1].Text = 'Not reported';
+  await render(table, emit);
+  const rendered = host.querySelector('table[aria-label="Bybit Funding balances"]')!;
+  expect(rendered.querySelector('caption')!.textContent).toBe('Bybit Funding balances');
+  expect([...rendered.querySelectorAll('thead th')].map(cell => cell.textContent)).toEqual(['Asset', 'Funding balance']);
+  expect([...rendered.querySelectorAll('tbody tr')].map(row => [...row.children].map(cell => cell.textContent))).toEqual([['BTC', '9007199254740993.12345678'], ['ZEN', 'Not reported']]);
+  expect(rendered.querySelector('tbody td')!.getAttribute('title')).toBe('Transferable: 9007199254740993.12345678 BTC');
+  expect(rendered.textContent).not.toContain('Unified');
+  await act(async () => { rendered.querySelector('td')!.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+  expect(emit).not.toHaveBeenCalled();
+});
+
+it.each(['FUND', 'UNIFIED'])('does not specialize a Funding-only snapshot containing a %s transfer action', async pool => {
+  const table = balances();
+  table.Children = table.Children!.map(row => ({ ...row, Children: row.Children!.slice(0, 2) }));
+  table.Children[1].Children![0] = node('button', `freeSelectTransfer/${pool}/BTC`, 'BTC');
+  await render(table);
+  expect(host.querySelector('table,input[type="radio"]')).toBeNull();
+});
+
 it.each(['header', 'width', 'duplicate', 'interactive'])('preserves generic public nodes when a compact balance table has malformed %s data', async bad => {
   const table = balances(), emit = vi.fn();
   if (bad === 'header') table.Children![0].Children![1].Text = 'Unexpected balance';

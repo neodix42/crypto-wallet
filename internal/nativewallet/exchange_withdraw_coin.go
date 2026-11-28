@@ -121,6 +121,18 @@ func (a *App) startFreeCoinWithdrawalRead(user bool) bool {
 					}
 				}
 				a.syncFreeCoinWithdrawalDestination()
+				if out.FundingState != "ready" {
+					code := out.FundingError
+					if code == "" {
+						code = "EXCHANGE_READ_BALANCE__PROVIDER_UNAVAILABLE"
+					}
+					failure := ipc.NewRequestError(code)
+					if user {
+						a.reportError("Reading Funding withdrawal balance", failure)
+					} else {
+						a.notice("Withdrawal balance unavailable. " + safeError(failure))
+					}
+				}
 			}
 			a.render()
 		})
@@ -189,7 +201,10 @@ func (a *App) freeCoinDestinationMatches(network freeCoinWithdrawNetwork, destin
 	account, _ := a.account(destination.AccountID)
 	for _, asset := range a.network(account.Network).Assets {
 		if asset.ID == destination.AssetID && exchange.LedgerAsset(asset).Symbol == destination.Coin {
-			return strings.EqualFold(asset.Contract, network.ContractAddress)
+			if asset.Contract == "" || network.ContractAddress == "" {
+				return asset.Contract == "" && network.ContractAddress == ""
+			}
+			return exchange.ContractMatches(account.Network, asset.Contract, network.ContractAddress)
 		}
 	}
 	return false

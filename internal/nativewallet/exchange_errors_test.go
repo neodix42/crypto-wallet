@@ -47,3 +47,18 @@ func TestBybitFollowupReadDiagnosticsKeepTheirExactPublicStage(t *testing.T) {
 		}
 	}
 }
+
+func TestBalanceFieldErrorsIdentifyTheRejectedFieldWithoutProviderValues(t *testing.T) {
+	for field, hint := range map[string]string{
+		"SHAPE": "balance object", "ACCOUNT_TYPE": "account type", "ACCOUNT_ID": "optional account identifier",
+		"MEMBER_ID": "UID", "COIN": "asset", "WALLET": "walletBalance", "TRANSFER": "transferBalance",
+		"SAFE": "transferSafeAmount", "LTV": "institutional-loan",
+	} {
+		a, _, _ := fixture(t)
+		a.reportError("Move own Bybit funds", fmt.Errorf("PRIVATE_BODY_CANARY: %w", ipc.NewExchangeReadError("BALANCE", "BALANCE_"+field)))
+		view := a.view()
+		if view.ErrorNotice == nil || !strings.Contains(view.ErrorNotice.Message, hint) || strings.Contains(view.ErrorNotice.Message, "malformed or inconsistent") || strings.Contains(viewText(view), "CANARY") {
+			t.Fatal("balance rejection stayed generic or exposed private provider data", field, view.ErrorNotice)
+		}
+	}
+}

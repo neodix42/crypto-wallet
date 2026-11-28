@@ -67,19 +67,31 @@ func TestFreeAllReportedAssetsRemainVisibleOnAllFiveIndependentPages(t *testing.
 		columns, rows := 3, 7
 		if step == "3" {
 			columns, rows = 2, 6
+		} else if step == "5" {
+			columns, rows = 2, 6
 		}
 		if !ok || summary.Kind != "column" || len(summary.Children) != rows {
 			t.Fatal("complete reported-asset balances missing", step, summary)
 		}
-		for _, expected := range []string{"Unified balance", "USDT", "USDC", "ZEN", "BTC", "VENUECOIN", "12.5", "9.5"} {
+		expectedValues := []string{"USDC", "ZEN", "BTC", "VENUECOIN"}
+		if step == "5" {
+			expectedValues = append(expectedValues, "Funding balance", "8.125", "FUNDONLY", "4.5")
+		} else {
+			expectedValues = append(expectedValues, "Unified balance", "USDT", "12.5", "9.5")
+		}
+		for _, expected := range expectedValues {
 			if !strings.Contains(viewText(summary), expected) {
 				t.Fatal("reported asset balance missing", step, expected)
 			}
 		}
-		usdt, _ := findNode(summary.Children, "freeBalance/USDT")
+		usdt, usdtVisible := findNode(summary.Children, "freeBalance/USDT")
 		if step == "3" {
 			if summary.Children[0].Children[1].Text != "Unified balance" || usdt.Children[1].Text != "12.5" || strings.Contains(viewText(summary), "Funding balance") || strings.Contains(viewText(summary), "8.125") {
 				t.Fatal("Swap projected Funding amounts into its Unified-only table", summary)
+			}
+		} else if step == "5" {
+			if usdtVisible || summary.Children[0].Children[1].Text != "Funding balance" || strings.Contains(viewText(summary), "Unified balance") || strings.Contains(viewText(summary), "12.5") || strings.Contains(viewText(summary), "9.5") {
+				t.Fatal("Withdraw projected Unified holdings or a verified zero Funding row", summary)
 			}
 		} else if summary.Children[0].Children[1].Text != "Funding balance" || usdt.Children[1].Text != "0" || !strings.Contains(viewText(summary), "8.125") {
 			t.Fatal("Funding/Unified observations or explicit zero were lost", summary)

@@ -172,12 +172,12 @@ func (c *core) exchangeTransferOptionsAt(epoch uint64, body []byte) (exchangeTra
 		if parseErr != nil || wallet.Sign() <= 0 {
 			continue
 		}
-		balance, readErr := client.AccountBalance(ctx, from, coin)
+		balance, readErr := exchangeBalanceForPurpose(ctx, client, from, coin, bybit.BalancePurposeTransfer)
 		if ctx.Err() != nil {
 			return exchangeTransferOptionsPage{}, ctx.Err()
 		}
-		if readErr == nil && (balance.AccountType != from || balance.Balance.Coin != coin || balance.MemberID != uid || balance.AccountID == "") {
-			readErr = bybit.ErrInvalidResponse
+		if readErr == nil {
+			readErr = exchangeBalanceIdentityError(balance, from, coin, uid)
 		}
 		available := ""
 		if readErr == nil {

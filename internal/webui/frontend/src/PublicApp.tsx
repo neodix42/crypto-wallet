@@ -65,8 +65,9 @@ function StablecoinBalances({ node }: { node: Node }) {
 }
 
 function isExchangeBalancesTable(node: Node): boolean {
-  const rows = node.Children || [], unifiedOnly = rows[0]?.Children?.length === 2;
-  const headers = unifiedOnly ? ['Asset', 'Unified balance'] : ['Asset', 'Funding balance', 'Unified balance'];
+  const rows = node.Children || [], singleBalance = rows[0]?.Children?.length === 2 ? rows[0].Children[1].Text : '';
+  const unifiedOnly = singleBalance === 'Unified balance', fundingOnly = singleBalance === 'Funding balance';
+  const headers = unifiedOnly ? ['Asset', 'Unified balance'] : fundingOnly ? ['Asset', 'Funding balance'] : ['Asset', 'Funding balance', 'Unified balance'];
   const primitive = (cell: Node) => !cell.Children?.length && !cell.Options?.length;
   if (node.ID !== 'freeExchangeBalancesTable' || !rows.length || !rows.every(row => row.Kind === 'row' && row.Children?.length === headers.length && row.Children.every(primitive))) return false;
   if (!rows[0].Children!.every(cell => cell.Kind === 'label')) return false;
@@ -79,6 +80,7 @@ function isExchangeBalancesTable(node: Node): boolean {
     if (asset.Kind === 'button') {
       if (unifiedOnly) return false;
       const coin = row.ID.slice('freeBalance/'.length), transfer = /^freeSelectTransfer\/(FUND|UNIFIED)\/([A-Z0-9]{1,24})$/.exec(asset.ID), withdrawal = /^freeSelectWithdrawal\/([A-Z0-9]{1,24})$/.exec(asset.ID);
+      if (fundingOnly && !withdrawal) return false;
       if ((!transfer || transfer[2] !== coin) && (!withdrawal || withdrawal[1] !== coin) || asset.Text !== coin) return false;
       pools.add(transfer ? transfer[1] : 'WITHDRAWAL');
       if (pools.size !== 1) return false;
@@ -89,7 +91,7 @@ function isExchangeBalancesTable(node: Node): boolean {
 
 function ExchangeBalances({ node, emit }: { node: Node; emit: Emit }) {
   const [head, ...rows] = node.Children!;
-  const title = head.Children!.length === 2 ? 'Bybit Unified balances' : 'Bybit Funding and Unified balances';
+  const title = head.Children!.length === 2 ? head.Children![1].Text === 'Funding balance' ? 'Bybit Funding balances' : 'Bybit Unified balances' : 'Bybit Funding and Unified balances';
   return <div className="exchange-balances-wrap exchange-compact-balances" role="region" aria-label={title} tabIndex={0}><table className="exchange-balances" aria-label={title}><caption>{title}</caption><thead><tr>{head.Children!.map((cell, index) => <th key={index} scope="col">{cell.Text}</th>)}</tr></thead><tbody>{rows.map(row => {
     const asset = row.Children![0], selectable = asset.Kind === 'button', selected = selectable && node.Value === row.ID.slice('freeBalance/'.length);
     return <tr key={row.ID} className={selectable ? `exchange-selectable-balance${selected ? ' selected' : ''}${asset.Disabled ? ' unavailable' : ''}` : undefined} onClick={selectable ? event => {

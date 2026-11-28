@@ -36,6 +36,25 @@ func TestExchangeReadDiagnosticsRejectTextAndKeepCanonicalNumericCodes(t *testin
 	}
 }
 
+func TestBalanceFieldDiagnosticsStayWithinTheBalanceReadStage(t *testing.T) {
+	for _, field := range []string{"SHAPE", "ACCOUNT_TYPE", "ACCOUNT_ID", "MEMBER_ID", "COIN", "WALLET", "TRANSFER", "SAFE", "LTV"} {
+		cause := "BALANCE_" + field
+		code := PublicErrorCode(NewExchangeReadError("BALANCE", cause))
+		stage, parsed, valid := ExchangeReadErrorParts(code)
+		if !valid || stage != "BALANCE" || parsed != cause {
+			t.Fatal("safe balance field was lost", code)
+		}
+		if PublicErrorCode(NewExchangeReadError("KEY", cause)) != "REQUEST_FAILED_STATE_UNKNOWN" {
+			t.Fatal("balance field acquired authority in another read stage")
+		}
+	}
+	for _, cause := range []string{"BALANCE_PRIVATE_BODY_CANARY", "BALANCE_SAFE/private", "BALANCE_SAFE\nkey"} {
+		if PublicErrorCode(NewExchangeReadError("BALANCE", cause)) != "REQUEST_FAILED_STATE_UNKNOWN" {
+			t.Fatal("provider text became a balance diagnostic")
+		}
+	}
+}
+
 func TestDepositCreditDiagnosticsOnlyAdmitFixedFieldsAtCreditStage(t *testing.T) {
 	causes := []string{"DEPOSIT_RECORD_RESPONSE", "DEPOSIT_RECORD_PAGE", "DEPOSIT_RECORD_CURSOR", "DEPOSIT_RECORD_ID", "DEPOSIT_RECORD_COIN", "DEPOSIT_RECORD_TRANSACTION", "DEPOSIT_RECORD_CHAIN", "DEPOSIT_RECORD_AMOUNT", "DEPOSIT_RECORD_ADDRESS", "DEPOSIT_RECORD_SOURCE", "DEPOSIT_RECORD_MEMO", "DEPOSIT_RECORD_STATUS", "DEPOSIT_RECORD_FEE", "DEPOSIT_RECORD_TIME", "DEPOSIT_RECORD_CONFIRMATIONS", "DEPOSIT_RECORD_TYPE", "DEPOSIT_RECORD_REVIEW", "CREDIT_TRANSACTION", "CREDIT_COIN", "CREDIT_CHAIN", "CREDIT_ADDRESS", "CREDIT_SOURCE", "CREDIT_MEMO", "CREDIT_DUPLICATE", "CREDIT_PAGINATION", "CREDIT_AMOUNT", "CREDIT_FEE"}
 	for _, cause := range causes {

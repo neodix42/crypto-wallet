@@ -75,7 +75,7 @@ func TestTransferOptionsOnlyExposeFreshSafePositiveOwnPoolFundsWithoutWalletRout
 }
 
 func TestTransferOptionsIsolateUnknownAmountsAndRequireExactUIDCoinPool(t *testing.T) {
-	for _, failure := range []string{"uid", "coin", "pool", "missing-account", "malformed-safe", "unavailable"} {
+	for _, failure := range []string{"uid", "coin", "pool", "missing-member", "malformed-safe", "unavailable"} {
 		t.Run(failure, func(t *testing.T) {
 			c, api, _ := inventoryCoordinator(t)
 			api.funding.Rows = []bybit.InventoryBalance{inventoryBalance("GOOD", "2", "2"), inventoryBalance("BAD", "2", "2")}
@@ -89,8 +89,8 @@ func TestTransferOptionsIsolateUnknownAmountsAndRequireExactUIDCoinPool(t *testi
 						value.Balance.Coin = "GOOD"
 					case "pool":
 						value.AccountType = "UNIFIED"
-					case "missing-account":
-						value.AccountID = ""
+					case "missing-member":
+						value.MemberID = ""
 					case "malformed-safe":
 						value.Balance.TransferSafeAmount = "NaN"
 					case "unavailable":

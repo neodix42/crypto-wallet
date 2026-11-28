@@ -92,7 +92,7 @@ func TestAllowlistedReadSchemasAndCanonicalization(t *testing.T) {
 				copyQ, _ := url.ParseQuery(r.Payload)
 				copyQ.Del(key)
 				changed.Payload = copyQ.Encode()
-				optional := key == "cursor" || r.Path == "/v5/market/instruments-info" && key == "symbol"
+				optional := key == "cursor" || r.Path == "/v5/market/instruments-info" && key == "symbol" || r.Path == "/v5/asset/transfer/query-account-coin-balance" && key == "toAccountType"
 				if !optional && ValidateAuthRequest(changed) == nil {
 					t.Fatal("missing required", key)
 				}

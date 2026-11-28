@@ -251,7 +251,13 @@ func ValidateAuthRequest(r AuthRequest) error {
 	case "/v5/asset/deposit/query-address":
 		valid = keys([]string{"coin", "chainType"}) && coinName(q.Get("coin")) && identifier(q.Get("chainType"), 40)
 	case "/v5/asset/transfer/query-account-coin-balance":
-		valid = keys([]string{"accountType", "coin", "withTransferSafeAmount", "toAccountType"}) && accountType(q.Get("accountType")) && accountType(q.Get("toAccountType")) && q.Get("accountType") != q.Get("toAccountType") && coinName(q.Get("coin")) && q.Get("withTransferSafeAmount") == "1"
+		valid = keys([]string{"accountType", "coin", "withTransferSafeAmount"}, "toAccountType", "withLtvTransferSafeAmount") && accountType(q.Get("accountType")) && coinName(q.Get("coin")) && q.Get("withTransferSafeAmount") == "1"
+		if to := q.Get("toAccountType"); to != "" {
+			valid = valid && accountType(to) && q.Get("accountType") != to
+		}
+		if ltv := q.Get("withLtvTransferSafeAmount"); ltv != "" {
+			valid = valid && ltv == "1" && q.Get("accountType") == "UNIFIED" && q.Get("toAccountType") == "FUND"
+		}
 	case "/v5/asset/transfer/query-account-coins-balance":
 		// Inventory is an own-account observation, never a cross-member read
 		// or authority to move funds. UNIFIED requires at most ten named coins.

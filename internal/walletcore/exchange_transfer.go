@@ -24,10 +24,13 @@ const (
 // institutional LTV exit cap. All reported cap values must still be well formed.
 func exchangeCustodyAvailable(balance bybit.Balance, purpose exchangeCustodyPurpose) (string, error) {
 	values := []string{balance.Balance.WalletBalance, balance.Balance.TransferBalance}
-	for _, cap := range []string{balance.Balance.TransferSafeAmount, balance.Balance.LtvTransferSafeAmount} {
-		if cap != "" {
-			if _, err := exchangeAtomic(cap); err != nil {
-				return "", bybit.ErrInvalidResponse
+	for _, cap := range []struct {
+		field bybit.BalanceResponseField
+		value string
+	}{{bybit.BalanceResponseSafe, balance.Balance.TransferSafeAmount}, {bybit.BalanceResponseLTV, balance.Balance.LtvTransferSafeAmount}} {
+		if cap.value != "" {
+			if _, err := exchangeAtomic(cap.value); err != nil {
+				return "", &bybit.BalanceResponseError{Field: cap.field}
 			}
 		}
 	}
@@ -35,11 +38,12 @@ func exchangeCustodyAvailable(balance bybit.Balance, purpose exchangeCustodyPurp
 		values = append(values, balance.Balance.LtvTransferSafeAmount)
 	}
 	var safe = balance.Balance.WalletBalance
-	for _, raw := range values {
+	for index, raw := range values {
 		value, err := exchangeAtomic(raw)
 		current, currentErr := exchangeAtomic(safe)
 		if err != nil || currentErr != nil {
-			return "", bybit.ErrInvalidResponse
+			field := []bybit.BalanceResponseField{bybit.BalanceResponseWallet, bybit.BalanceResponseTransfer, bybit.BalanceResponseLTV}[index]
+			return "", &bybit.BalanceResponseError{Field: field}
 		}
 		if value.Cmp(current) < 0 {
 			safe = raw
@@ -70,12 +74,19 @@ func exchangeBalancesForPurpose(ctx context.Context, client exchangeAPI, purpose
 		}
 		seen[coin] = true
 		for _, kind := range []string{"FUND", "UNIFIED"} {
-			balance, err := client.AccountBalance(ctx, kind, coin)
+			wirePurpose := bybit.BalancePurposeTransfer
+			if purpose == exchangeSpotNoBorrow && kind == "UNIFIED" {
+				wirePurpose = bybit.BalancePurposeSpot
+			}
+			balance, err := exchangeBalanceForPurpose(ctx, client, kind, coin, wirePurpose)
 			if err != nil {
 				return nil, err
 			}
-			if balance.AccountType != kind || balance.Balance.Coin != coin {
-				return nil, bybit.ErrInvalidResponse
+			if balance.AccountType != kind {
+				return nil, &bybit.BalanceResponseError{Field: "ACCOUNT_TYPE"}
+			}
+			if balance.Balance.Coin != coin {
+				return nil, &bybit.BalanceResponseError{Field: "COIN"}
 			}
 			poolPurpose := purpose
 			if purpose != exchangeSpotNoBorrow && kind == "UNIFIED" {
@@ -151,8 +162,12 @@ func (c *core) verifyOwnBybitTransferAt(epoch uint64, client exchangeAPI, intent
 		if balance.Coin != request.Coin {
 			continue
 		}
-		if balance.memberID != uid || balance.accountID == "" || balance.AccountType != "FUND" && balance.AccountType != "UNIFIED" || seen[balance.AccountType] {
-			return exchangeReadFailure("BALANCE", bybit.ErrInvalidResponse)
+		if balance.memberID != uid || balance.AccountType != "FUND" && balance.AccountType != "UNIFIED" || seen[balance.AccountType] {
+			field := bybit.BalanceResponseShape
+			if balance.memberID != uid {
+				field = bybit.BalanceResponseMemberID
+			}
+			return exchangeReadFailure("BALANCE", &bybit.BalanceResponseError{Field: field})
 		}
 		seen[balance.AccountType] = true
 		if balance.AccountType == request.FromAccountType {

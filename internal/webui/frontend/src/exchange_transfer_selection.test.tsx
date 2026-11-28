@@ -55,9 +55,13 @@ it('selects an unowned SLP funding row for withdrawal without inventing a wallet
   page.Nodes!.pop();
   const slp = table.Children![1]; slp.ID = 'freeBalance/SLP'; slp.Children![0].Text = 'SLP';
   for (const row of table.Children!.slice(1)) row.Children![0].ID = 'freeSelectWithdrawal/' + row.ID.slice('freeBalance/'.length);
+  for (const row of table.Children!) row.Children = row.Children!.slice(0, 2);
   table.Value = '';
   await render(page, emit);
   const rows = host.querySelectorAll('tbody tr'), radios = host.querySelectorAll<HTMLInputElement>('input[type="radio"]');
+  expect(host.querySelector('table')!.getAttribute('aria-label')).toBe('Bybit Funding balances');
+  expect([...host.querySelectorAll('thead th')].map(cell => cell.textContent)).toEqual(['Asset', 'Funding balance']);
+  expect(host.textContent).not.toContain('Unified');
   expect(radios).toHaveLength(3); expect(radios[0].labels![0].textContent).toBe('SLP');
   await act(async () => { rows[0].querySelector('td')!.click(); });
   expect(emit.mock.calls).toEqual([['freeSelectWithdrawal/SLP']]);
@@ -74,6 +78,7 @@ it('selects an unowned SLP funding row for withdrawal without inventing a wallet
 
 it.each(['mismatched-coin', 'mixed-kind'])('does not specialize withdrawal rows with %s action identity', async scenario => {
   const page = transferPage(), table = page.Nodes![1];
+  for (const row of table.Children!) row.Children = row.Children!.slice(0, 2);
   if (scenario === 'mismatched-coin') table.Children![1].Children![0].ID = 'freeSelectWithdrawal/SLP';
   else table.Children![1].Children![0].ID = 'freeSelectWithdrawal/USDT';
   await render(page);

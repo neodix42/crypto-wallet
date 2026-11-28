@@ -3393,11 +3393,11 @@ class WailsExchangeStepNavigation(unittest.TestCase):
         desktop=SimpleNamespace(wait=mock.Mock(return_value=(7,'CryptoWallet')),secret_window=mock.Mock(return_value=False),geometry=mock.Mock(return_value=self.bounds))
         self.scope.update(public_rows=mock.Mock(side_effect=frames),scroll_public=mock.Mock(),desktop=desktop,PrivateWindowVisible=RuntimeError,report={},exchange_public_frame_contrast_rows=mock.Mock(return_value=[]))
         return desktop
-    def disconnected_inventory_frame(self,network=False,unified=False):
+    def disconnected_inventory_frame(self,network=False,unified=False,funding=False):
         complete=self.inventory_fixture(650)
-        compact=[complete[0],*complete[3:5]] if unified else complete[:5]
+        compact=[complete[0],*complete[3:5]] if unified else complete[:3] if funding else complete[:5]
         caption=[];xx=140
-        for word in ('Bybit Unified balances' if unified else 'Bybit Funding and Unified balances').split():
+        for word in ('Bybit Unified balances' if unified else 'Bybit Funding balances' if funding else 'Bybit Funding and Unified balances').split():
             width=len(word)*9;caption.append(self.row(word,xx,620,width));xx+=width+8
         filter_rows,picture,_=self.filter_fixture()
         for row in filter_rows:row[7]='500'
@@ -3452,7 +3452,7 @@ class WailsExchangeStepNavigation(unittest.TestCase):
         for bad in (compact[:-1],compact+[self.row('Asset',235,650,50)],compact+self.inventory_fixture(800)[:5]):
             self.assertIsNone(self.scope['exchange_balance_headers'](bad,self.bounds))
         for step in (1,5):
-            frame=self.disconnected_inventory_frame(True)
+            frame=self.disconnected_inventory_frame(True,funding=step==5)
             self.observation_scope([frame]*2)
             self.scope['exchange_public_frame_contrast_rows'].return_value=frame[0]
             self.scope['observe_exchange_inventory'](step)
@@ -3472,10 +3472,10 @@ class WailsExchangeStepNavigation(unittest.TestCase):
                     [row for row in rows if not(row[11]=='balance' and row[7]=='650')]):
             with self.subTest(rows=bad):self.assertIsNone(self.scope['exchange_balance_headers'](bad,self.bounds,unified_only=True))
     def test_balance_caption_is_exact_unique_owned_and_bound_above_its_table(self):
-        for unified in (False,True):
-            rows,_,_=self.disconnected_inventory_frame(unified=unified)
-            headers=self.scope['exchange_balance_headers'](rows,self.bounds,unified_only=unified)
-            caption=self.scope['exchange_balance_caption'](rows,self.bounds,headers,unified_only=unified)
+        for unified,funding in ((False,False),(True,False),(False,True)):
+            rows,_,_=self.disconnected_inventory_frame(unified=unified,funding=funding)
+            headers=self.scope['exchange_balance_headers'](rows,self.bounds,unified_only=unified,funding_only=funding)
+            caption=self.scope['exchange_balance_caption'](rows,self.bounds,headers,unified_only=unified,funding_only=funding)
             self.assertEqual(caption[0],140);self.assertEqual(caption[1],620)
             for mode in ('missing','duplicate','below','remote','foreign'):
                 bad=[]
@@ -3488,7 +3488,25 @@ class WailsExchangeStepNavigation(unittest.TestCase):
                     elif mode=='foreign':changed[6]=str(int(changed[6])+200)
                     bad.append(changed)
                     if mode=='duplicate':bad.append(list(changed))
-                with self.subTest(unified=unified,mode=mode):self.assertIsNone(self.scope['exchange_balance_caption'](bad,self.bounds,headers,unified_only=unified))
+                with self.subTest(unified=unified,funding=funding,mode=mode):self.assertIsNone(self.scope['exchange_balance_caption'](bad,self.bounds,headers,unified_only=unified,funding_only=funding))
+    def test_funding_only_withdrawal_headers_reject_unified_or_catalogue_columns(self):
+        rows,_,_=self.disconnected_inventory_frame(network=True,funding=True)
+        headers=self.scope['exchange_balance_headers'](rows,self.bounds,funding_only=True)
+        self.assertEqual(len(headers),2)
+        self.assertEqual(headers[1],(300,650,480,672))
+        self.assertIsNone(self.scope['exchange_balance_headers'](rows,self.bounds))
+        self.assertIsNone(self.scope['exchange_balance_headers'](rows,self.bounds,unified_only=True))
+        for bad in (rows+[self.row('Unified',560,650,90),self.row('balance',660,650,80)],
+                    rows+[self.row('Network',820,650,100)],
+                    rows+[self.row('Asset',235,650,50)],
+                    [row for row in rows if not(row[11]=='balance' and row[7]=='650')]):
+            with self.subTest(rows=bad):self.assertIsNone(self.scope['exchange_balance_headers'](bad,self.bounds,funding_only=True))
+        self.observation_scope([self.disconnected_inventory_frame(network=True,funding=True)]*2)
+        self.scope['observe_exchange_inventory'](5)
+        observed=self.scope['report']['exchangeInventoryObservations'][0]
+        self.assertTrue(observed['fundingOnly']);self.assertFalse(observed['unifiedOnly'])
+        self.assertEqual(len(observed['balanceHeaders']),2);self.assertEqual(len(observed['networkHeaders']),6)
+        self.assertIsNone(self.scope['exchange_balance_headers'](rows,self.bounds,unified_only=True,funding_only=True))
     def test_deposit_refresh_is_unique_owned_and_bound_above_its_balance_caption(self):
         rows,_,_=self.disconnected_inventory_frame(network=True)
         headers=self.scope['exchange_balance_headers'](rows,self.bounds)

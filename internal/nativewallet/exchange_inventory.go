@@ -341,6 +341,8 @@ func (a *App) freeInventoryNodes(step int, disabled bool) []webui.Node {
 	headers := row(label("Asset"), label("Funding balance"), label("Unified balance"))
 	if step == 3 {
 		headers = row(label("Asset"), label("Unified balance"))
+	} else if step == 5 {
+		headers = row(label("Asset"), label("Funding balance"))
 	}
 	balances := webui.Node{Kind: "column", ID: "freeExchangeBalancesTable", Children: []webui.Node{headers}}
 	from, key := "", ""
@@ -378,6 +380,8 @@ func (a *App) freeInventoryNodes(step int, disabled bool) []webui.Node {
 			hideZero := inventoryPoolZero(asset.Funding) && inventoryPoolZero(asset.Unified)
 			if step == 3 {
 				hideZero = inventoryPoolZero(asset.Unified)
+			} else if step == 5 {
+				hideZero = inventoryPoolZero(asset.Funding)
 			}
 			if showZero.Value == "true" || !hideZero {
 				selection := label(asset.Coin)
@@ -395,6 +399,8 @@ func (a *App) freeInventoryNodes(step int, disabled bool) []webui.Node {
 				line := row(selection, inventoryBalanceCell(asset.Funding), inventoryBalanceCell(asset.Unified))
 				if step == 3 {
 					line = row(selection, inventoryBalanceCell(asset.Unified))
+				} else if step == 5 {
+					line = row(selection, inventoryBalanceCell(asset.Funding))
 				}
 				line.ID = "freeBalance/" + asset.Coin
 				balances.Children = append(balances.Children, line)

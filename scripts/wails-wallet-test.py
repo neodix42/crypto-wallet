@@ -74,7 +74,7 @@ if args.appearance_only:
     report["scope"]="Targeted actual Light/18 px defaults, selected Settings tabs, Dark/24 px rendering and persistence after graceful restart, Enter-only unlock, and private two-field Bybit/footer layout. Disposable public fixture and API canaries only; custody confirmation is cancelled before encrypted credentials or any Bybit observation. No private pixels or values are retained."
     report["notRun"].append("Generated-root setup, backup and exact nine-wallet address comparison (appearance-only mode)")
 if args.exchange_only:
-    report["scope"]="Actual uninstrumented offline X11 Bybit wizard on a disposable public phrase: Swap shows only Unified balance headers; the other steps show Funding/Unified headers, with network catalogue tables only on Deposit and Withdraw. Removed status gears, Deposit Max and selection instructions, a default-off zero-balance filter, compact Deposit/Move controls, Refresh balances above the Deposit balances table, no transfer/withdrawal asset dropdowns, Buy/Sell with unknown prices, invalid drafts and three scrolled wallet-return roundtrips are exercised. Authenticated positive holdings, refresh results, withdrawal rows including SLP, market listings, routes and execution remain NOT_RUN; no API credential, provider result, balance, route or payment is fabricated."
+    report["scope"]="Actual uninstrumented offline X11 Bybit wizard on a disposable public phrase: Swap shows only Unified balance headers, Withdraw shows only Funding balance headers, and Deposit plus both transfer steps show Funding/Unified headers. Network catalogue tables appear only on Deposit and Withdraw. Removed status gears, Deposit Max and selection instructions, a default-off zero-balance filter, compact Deposit/Move controls, Refresh balances above the Deposit balances table, no transfer/withdrawal asset dropdowns, Buy/Sell with unknown prices, invalid drafts and three scrolled wallet-return roundtrips are exercised. Authenticated positive holdings, refresh results, withdrawal rows including SLP, market listings, routes and execution remain NOT_RUN; no API credential, provider result, balance, route or payment is fabricated."
     report["notRun"].extend(["Authenticated exchange balances, transfers, orders and withdrawals", "Generated-root all-wallet recovery (targeted Exchange mode)"])
 if args.main_row_copy_only:
     report["scope"]="Targeted actual Ethereum main-account copy icon, measured public button geometry and direct native copying of the displayed public address using the disposable abandon/about phrase. The Copy icon must keep the account overview open, avoid wallet confirmation and copy the exact independent fixture address. Its separate QR icon opens the Go-owned address dialog; one Close action and Escape both dismiss without errors or clipboard changes. No RPC response, private phrase or transaction is mocked."
@@ -2875,14 +2875,15 @@ def exchange_inventory_headers(rows,geometry):
     if len(matches)!=1:return None
     return matches[0]
 
-def exchange_balance_headers(rows,geometry,unified_only=False):
+def exchange_balance_headers(rows,geometry,unified_only=False,funding_only=False):
     x,y,w,h=geometry
     if min(x,y)<0 or min(w,h)<200 or x+w>1600 or y+h>1100:
         raise RuntimeError("Exchange balances exceed the owned public display")
     owned=lambda box:x+12<box[0]<box[2]<x+w-12 and y+77<box[1]<box[3]<y+h-31
-    labels=("Asset","Unified balance") if unified_only else ("Asset","Funding balance","Unified balance")
+    if unified_only and funding_only:return None
+    labels=("Asset","Unified balance") if unified_only else ("Asset","Funding balance") if funding_only else ("Asset","Funding balance","Unified balance")
     columns=[[box for box in public_label_boxes(label,rows) if owned(box)] for label in labels]
-    forbidden=("Funding balance","Network","Deposit","Withdrawal") if unified_only else ("Network","Deposit","Withdrawal")
+    forbidden=("Funding balance","Network","Deposit","Withdrawal") if unified_only else ("Unified balance","Network","Deposit","Withdrawal") if funding_only else ("Network","Deposit","Withdrawal")
     extras=[box for label in forbidden for box in public_label_boxes(label,rows) if owned(box)]
     found=[]
     for anchor in columns[1]:
@@ -2895,12 +2896,13 @@ def exchange_balance_headers(rows,geometry,unified_only=False):
         found.append(chosen)
     return found[0] if len(found)==1 else None
 
-def exchange_balance_caption(rows,geometry,headers,unified_only=False):
+def exchange_balance_caption(rows,geometry,headers,unified_only=False,funding_only=False):
     if not headers:return None
     x,y,w,h=geometry
     owned=lambda box:x+12<box[0]<box[2]<x+w-12 and y+77<box[1]<box[3]<y+h-31
     if not all(owned(box) for box in headers):return None
-    title="Bybit Unified balances" if unified_only else "Bybit Funding and Unified balances"
+    if unified_only and funding_only:return None
+    title="Bybit Unified balances" if unified_only else "Bybit Funding balances" if funding_only else "Bybit Funding and Unified balances"
     captions=[box for box in public_label_boxes(title,rows) if owned(box) and abs(box[0]-headers[0][0])<=24 and 0<min(header[1] for header in headers)-box[3]<=70]
     return captions[0] if len(captions)==1 else None
 
@@ -3137,8 +3139,8 @@ def observe_exchange_inventory(number):
         if public_label_boxes("Show zero balances",rows):
             zero_filter=exchange_zero_filter_state(rows,picture,geometry)
             if zero_filter["checked"]:raise RuntimeError("Zero-balance assets were visible by default")
-        candidate=exchange_balance_headers(rows,geometry,unified_only=number==3)
-        measured_caption=exchange_balance_caption(rows,geometry,candidate,unified_only=number==3)
+        candidate=exchange_balance_headers(rows,geometry,unified_only=number==3,funding_only=number==5)
+        measured_caption=exchange_balance_caption(rows,geometry,candidate,unified_only=number==3,funding_only=number==5)
         if measured_caption:
             if number==1:
                 measured_refresh=exchange_balance_refresh_above(rows,geometry,measured_caption,candidate)
@@ -3151,7 +3153,7 @@ def observe_exchange_inventory(number):
             if desktop.secret_window():raise PrivateWindowVisible("Private dialog appeared during Exchange inventory observation")
             if desktop.geometry(desktop.wait("CryptoWallet")[0])!=geometry:
                 raise RuntimeError("Exchange window moved during inventory observation")
-            report.setdefault("exchangeInventoryObservations",[]).append({"step":number,"window":list(geometry),"balanceHeaders":[list(box) for box in balances],"balanceCaption":list(caption),"unifiedOnly":number==3,"networkHeaders":[list(box) for box in catalogue] if catalogue else [],"disconnectedGuidance":list(context),"disconnectedStateObservedBeforeScroll":True,"authenticatedRowsObserved":False,"zeroBalanceFilter":zero_filter,"refreshAboveBalances":list(refresh_above) if refresh_above else [],"contrastPass":number==1 and appearance["theme"]=="light","selectionInstructions":False,"authenticatedRefreshPreservesKnownRows":"NOT_RUN","authenticatedRefreshFailureStatus":"NOT_RUN"})
+            report.setdefault("exchangeInventoryObservations",[]).append({"step":number,"window":list(geometry),"balanceHeaders":[list(box) for box in balances],"balanceCaption":list(caption),"unifiedOnly":number==3,"fundingOnly":number==5,"networkHeaders":[list(box) for box in catalogue] if catalogue else [],"disconnectedGuidance":list(context),"disconnectedStateObservedBeforeScroll":True,"authenticatedRowsObserved":False,"zeroBalanceFilter":zero_filter,"refreshAboveBalances":list(refresh_above) if refresh_above else [],"contrastPass":number==1 and appearance["theme"]=="light","selectionInstructions":False,"authenticatedRefreshPreservesKnownRows":"NOT_RUN","authenticatedRefreshFailureStatus":"NOT_RUN"})
             return
         scroll_public(5,2)
     raise RuntimeError("Exchange compact balances and expected network headers did not fit the owned viewport")
@@ -3294,7 +3296,7 @@ def exchange_wizard_draft_campaign():
         scroll_public(4,35)
         navigation.append(number)
     if "Connect your Bybit account in Settings" not in text():raise RuntimeError("Disconnected navigation invented an authenticated exchange session")
-    report["exchangeWizardDraft"]={"sequentialSteps":5,"initialStep":"Deposit to Funding","freelySelectableSteps":True,"navigationSequence":navigation,"networkAndAssetSelectors":True,"compactBalanceSteps":inventory_pages,"unifiedOnlyBalanceSteps":[3],"networkCatalogueSteps":[1,5],"authenticatedInventoryRows":"NOT_RUN","authenticatedPositiveTransferChoices":"NOT_RUN","unverifiedMoveActionsInert":unverified_transfers,"withdrawalTableSelection":withdrawal_selection,"authenticatedWithdrawalRowsIncludingSLP":"NOT_RUN","removedManualRefreshControls":True,"observationGearButtons":False,"depositMaxButton":False,"zeroBalanceFilterDefaultOff":True,"transferSelectionFromTable":True,"malformedAmountsRejected":["-1","1e3","0","NaN"],"credentialsOrPayments":False,"liveAddressRead":"NOT_RUN"}
+    report["exchangeWizardDraft"]={"sequentialSteps":5,"initialStep":"Deposit to Funding","freelySelectableSteps":True,"navigationSequence":navigation,"networkAndAssetSelectors":True,"compactBalanceSteps":inventory_pages,"unifiedOnlyBalanceSteps":[3],"fundingOnlyBalanceSteps":[5],"networkCatalogueSteps":[1,5],"authenticatedInventoryRows":"NOT_RUN","authenticatedPositiveTransferChoices":"NOT_RUN","unverifiedMoveActionsInert":unverified_transfers,"withdrawalTableSelection":withdrawal_selection,"authenticatedWithdrawalRowsIncludingSLP":"NOT_RUN","removedManualRefreshControls":True,"observationGearButtons":False,"depositMaxButton":False,"zeroBalanceFilterDefaultOff":True,"transferSelectionFromTable":True,"malformedAmountsRejected":["-1","1e3","0","NaN"],"credentialsOrPayments":False,"liveAddressRead":"NOT_RUN"}
     passed("Actual disconnected Exchange steps navigate freely, validate deposit drafts and create no address, approval or payment")
 
 def exchange_input_campaign():

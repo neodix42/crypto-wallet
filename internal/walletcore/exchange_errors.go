@@ -67,9 +67,16 @@ func exchangeReadFailure(stage string, err error) error {
 		return ipc.NewRequestError(code)
 	}
 	var api *bybit.APIError
+	var balance *bybit.BalanceResponseError
 	var metadata *bybit.CoinMetadataError
 	var record *bybit.DepositRecordError
 	var credit *exchangeDepositCreditError
+	if stage == "BALANCE" && errors.As(err, &balance) && balance != nil {
+		switch balance.Field {
+		case "SHAPE", "ACCOUNT_TYPE", "ACCOUNT_ID", "MEMBER_ID", "COIN", "WALLET", "TRANSFER", "SAFE", "LTV":
+			code = "BALANCE_" + string(balance.Field)
+		}
+	}
 	if stage == "COIN" && errors.As(err, &metadata) && metadata != nil {
 		code = "METADATA_" + metadata.Field
 	}

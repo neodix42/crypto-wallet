@@ -202,17 +202,17 @@ func (c *core) venueSpotQuoteAt(ctx context.Context, client exchangeAPI, api exc
 	if info.UserID <= 0 || info.UTA != 1 || !exchangePermission(info, "SpotTrade") {
 		return q, "", ipc.NewRequestError("EXCHANGE_UNIFIED_REQUIRED")
 	}
-	balance, err := client.AccountBalance(ctx, "UNIFIED", q.SpendCoin)
+	balance, err := exchangeBalanceForPurpose(ctx, client, "UNIFIED", q.SpendCoin, bybit.BalancePurposeSpot)
 	if err != nil {
 		return q, "", exchangeReadFailure("BALANCE", err)
 	}
 	uid := strconv.FormatInt(info.UserID, 10)
-	if balance.MemberID != uid || balance.AccountType != "UNIFIED" || balance.AccountID == "" || balance.Balance.Coin != q.SpendCoin {
-		return q, "", exchangeReadFailure("BALANCE", bybit.ErrInvalidResponse)
+	if err := exchangeBalanceIdentityError(balance, "UNIFIED", q.SpendCoin, uid); err != nil {
+		return q, "", exchangeReadFailure("BALANCE", err)
 	}
 	q.UnifiedAvailable, err = exchangeCustodyAvailable(balance, exchangeSpotNoBorrow)
 	if err != nil {
-		return q, "", exchangeReadFailure("BALANCE", bybit.ErrInvalidResponse)
+		return q, "", exchangeReadFailure("BALANCE", err)
 	}
 	q.LastPrice, q.BidPrice, q.AskPrice = ticker.LastPrice, ticker.Bid1Price, ticker.Ask1Price
 	q.BasePrecision, q.QuotePrecision, q.MinOrderAmount, q.MaxOrderQty = instrument.LotSizeFilter.BasePrecision, instrument.LotSizeFilter.QuotePrecision, instrument.LotSizeFilter.MinOrderAmt, instrument.LotSizeFilter.MaxMarketOrderQty

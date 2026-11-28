@@ -31,9 +31,6 @@ type Client struct {
 // New never accepts arbitrary endpoints, environment proxies, cookies, or
 // redirects. The secret-owning signer supplies only this request's signature.
 func New(endpoint string, authorize Authorizer) (*Client, error) {
-	if ValidateEndpoint(endpoint) != nil {
-		return nil, ErrInvalidRequest
-	}
 	transport := &http.Transport{
 		Proxy:             nil,
 		DialContext:       (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
@@ -42,6 +39,16 @@ func New(endpoint string, authorize Authorizer) (*Client, error) {
 		IdleConnTimeout: 60 * time.Second, TLSHandshakeTimeout: 10 * time.Second,
 		ResponseHeaderTimeout: 10 * time.Second, MaxResponseHeaderBytes: 16 << 10,
 		DisableCompression: true,
+	}
+	return NewWithTransport(endpoint, authorize, transport)
+}
+
+// NewWithTransport permits trusted Go integrations to supply a transport while
+// retaining the exact endpoint allowlist, bounded timeout and no-redirect policy.
+// A transport is never an IPC or wallet-settings option.
+func NewWithTransport(endpoint string, authorize Authorizer, transport http.RoundTripper) (*Client, error) {
+	if ValidateEndpoint(endpoint) != nil || transport == nil {
+		return nil, ErrInvalidRequest
 	}
 	return &Client{endpoint: endpoint, authorize: authorize, now: time.Now,
 		http: &http.Client{Transport: transport, Timeout: 15 * time.Second,
@@ -323,49 +330,6 @@ func (c *Client) DepositAddress(ctx context.Context, coin, chain string) (Deposi
 		return Deposit{}, ErrInvalidResponse
 	}
 	return d, nil
-}
-
-// AccountBalance reports transferable/safe funding values, not a fabricated
-// spendable spot balance. UNIFIED margin, locked funds and debt need separate
-// treatment by the caller; every trade explicitly disables leverage.
-func (c *Client) AccountBalance(ctx context.Context, kind, coin string) (Balance, error) {
-	to := "UNIFIED"
-	if kind == "UNIFIED" {
-		to = "FUND"
-	}
-	var raw map[string]json.RawMessage
-	if e := c.get(ctx, "/v5/asset/transfer/query-account-coin-balance", url.Values{"accountType": {kind}, "toAccountType": {to}, "coin": {coin}, "withTransferSafeAmount": {"1"}}, true, &raw); e != nil {
-		return Balance{}, e
-	}
-	var result Balance
-	var amounts map[string]json.RawMessage
-	if json.Unmarshal(raw["balance"], &amounts) != nil || amounts == nil {
-		return Balance{}, ErrInvalidResponse
-	}
-	for key, target := range map[string]*string{"accountType": &result.AccountType, "accountId": &result.AccountID, "memberId": &result.MemberID} {
-		value, valid := inventoryString(raw, key, true)
-		if !valid {
-			return Balance{}, ErrInvalidResponse
-		}
-		*target = value
-	}
-	for key, target := range map[string]*string{"coin": &result.Balance.Coin, "walletBalance": &result.Balance.WalletBalance, "transferBalance": &result.Balance.TransferBalance, "transferSafeAmount": &result.Balance.TransferSafeAmount, "ltvTransferSafeAmount": &result.Balance.LtvTransferSafeAmount} {
-		optional := key == "transferSafeAmount" || key == "ltvTransferSafeAmount"
-		for name := range amounts {
-			if name != key && strings.EqualFold(name, key) {
-				return Balance{}, ErrInvalidResponse
-			}
-		}
-		value, valid := inventoryString(amounts, key, !optional)
-		if !valid {
-			return Balance{}, ErrInvalidResponse
-		}
-		*target = value
-	}
-	if result.AccountType != kind || result.Balance.Coin != coin || !identifier(result.AccountID, 128) || !identifier(result.MemberID, 32) || !decimal(result.Balance.WalletBalance, false) || !decimal(result.Balance.TransferBalance, false) || result.Balance.TransferSafeAmount != "" && !decimal(result.Balance.TransferSafeAmount, false) || result.Balance.LtvTransferSafeAmount != "" && !decimal(result.Balance.LtvTransferSafeAmount, false) {
-		return Balance{}, ErrInvalidResponse
-	}
-	return result, nil
 }
 
 func (c *Client) SpotInstrument(ctx context.Context, symbol string) (Instrument, error) {

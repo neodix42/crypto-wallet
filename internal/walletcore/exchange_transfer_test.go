@@ -38,7 +38,7 @@ func TestOwnBybitTransfersUseFreshUIDBoundBalancesOnceAndKeepExactDirection(t *t
 
 func TestOwnBybitTransfersRejectWrongUIDCoinAccountsAndUnsafeAvailabilityBeforePreparation(t *testing.T) {
 	for _, method := range []string{"exchangeFundingMove", "exchangeUnifiedMove"} {
-		for _, scenario := range []string{"source-uid", "target-uid", "key-uid", "source-coin", "target-account", "missing-account-id", "safe-source"} {
+		for _, scenario := range []string{"source-uid", "target-uid", "key-uid", "source-coin", "target-account", "missing-member-id", "safe-source"} {
 			t.Run(method+"/"+scenario, func(t *testing.T) {
 				c, api, _, path := fixtureExchangeCoordinator(t)
 				from := "FUND"
@@ -57,8 +57,8 @@ func TestOwnBybitTransfersRejectWrongUIDCoinAccountsAndUnsafeAvailabilityBeforeP
 						balance.Balance.Coin = "USDT"
 					case scenario == "target-account" && kind != from:
 						balance.AccountType = from
-					case scenario == "missing-account-id":
-						balance.AccountID = ""
+					case scenario == "missing-member-id":
+						balance.MemberID = ""
 					case scenario == "safe-source" && kind == from:
 						balance.Balance.TransferBalance = "0.01"
 					}

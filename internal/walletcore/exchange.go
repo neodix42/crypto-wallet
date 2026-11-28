@@ -771,10 +771,10 @@ func exchangeSafeBalance(balance bybit.Balance) (string, error) {
 	if balance.Balance.LtvTransferSafeAmount != "" {
 		values = append(values, balance.Balance.LtvTransferSafeAmount)
 	}
-	for _, raw := range values {
+	for index, raw := range values {
 		n, err := exchangeAtomic(raw)
 		if err != nil {
-			return "", err
+			return "", &bybit.BalanceResponseError{Field: []bybit.BalanceResponseField{bybit.BalanceResponseWallet, bybit.BalanceResponseTransfer, bybit.BalanceResponseSafe, bybit.BalanceResponseLTV}[index]}
 		}
 		if safe == nil || n.Cmp(safe) < 0 {
 			safe = n
@@ -791,12 +791,19 @@ func exchangeBalances(ctx context.Context, client exchangeAPI, coins ...string) 
 		}
 		seen[coin] = true
 		for _, kind := range []string{"FUND", "UNIFIED"} {
-			b, err := client.AccountBalance(ctx, kind, coin)
+			purpose := bybit.BalancePurposeTransfer
+			if kind == "FUND" {
+				purpose = bybit.BalancePurposeWithdrawal
+			}
+			b, err := exchangeBalanceForPurpose(ctx, client, kind, coin, purpose)
 			if err != nil {
 				return nil, err
 			}
-			if b.AccountType != kind || b.Balance.Coin != coin {
-				return nil, errExchange
+			if b.AccountType != kind {
+				return nil, &bybit.BalanceResponseError{Field: "ACCOUNT_TYPE"}
+			}
+			if b.Balance.Coin != coin {
+				return nil, &bybit.BalanceResponseError{Field: "COIN"}
 			}
 			safe, err := exchangeSafeBalance(b)
 			if err != nil {
@@ -866,6 +873,9 @@ func (c *core) exchangeQuoteModeAt(epoch uint64, client exchangeAPI, accountID, 
 		quote.Balances, err = exchangeBalances(ctx, client, asset.Symbol, quoteCoin)
 	}
 	if err != nil {
+		return quote, chain, info, exchangeReadFailure("BALANCE", err)
+	}
+	if err := exchangeBalancesUIDError(client, info, quote.Balances); err != nil {
 		return quote, chain, info, exchangeReadFailure("BALANCE", err)
 	}
 	if asset.Symbol == quoteCoin {
@@ -1115,6 +1125,9 @@ func (c *core) ensureExchangeFunds(epoch uint64, client exchangeAPI, info bybit.
 	if err != nil {
 		return nil, err
 	}
+	if err := exchangeBalancesUIDError(client, info, balances); err != nil {
+		return nil, exchangeReadFailure("BALANCE", err)
+	}
 	available := exchangeAvailable(balances, target, coin)
 	if exchangeAtLeast(available, value) {
 		return nil, nil
@@ -1158,6 +1171,9 @@ func (c *core) ensureExchangeFunds(epoch uint64, client exchangeAPI, info bybit.
 	cancel()
 	if err != nil {
 		return nil, err
+	}
+	if err := exchangeBalancesUIDError(client, info, balances); err != nil {
+		return nil, exchangeReadFailure("BALANCE", err)
 	}
 	if !exchangeAtLeast(exchangeAvailable(balances, target, coin), value) {
 		return &exchangeResult{ID: result.ID, Kind: "transfer", State: "CONFIRMED", Message: "The internal transfer is confirmed. Refresh balances and approve a new swap/withdrawal only after the target balance is available."}, nil
