@@ -2993,8 +2993,12 @@ def exchange_observation_tooltip_bounds(picture,geometry,gear):
     return next(iter(candidates)) if len(candidates)==1 else None
 
 def retain_exchange_hover_failure(geometry,gear):
+    return retain_exchange_control_failure(geometry,gear,"gear-hover")
+
+def retain_exchange_control_failure(geometry,gear,kind):
     # Only the already measured public observation region is diagnostic. Never
     # publish a prompt, credentials, a whole desktop or unowned window pixels.
+    if kind not in ("gear-hover","move-control"):raise RuntimeError("Unexpected public Exchange diagnostic kind")
     rows,picture,current=public_rows(with_picture=True,with_geometry=True)
     if current!=geometry:raise RuntimeError("Exchange diagnostic window changed")
     x,y,w,h=geometry
@@ -3002,7 +3006,7 @@ def retain_exchange_hover_failure(geometry,gear):
     if not(x<crop[0]<crop[2]<x+w and y<crop[1]<crop[3]<y+h):raise RuntimeError("Exchange diagnostic crop exceeds owned bounds")
     window=verify_public_tab_frame(geometry)
     desktop.assert_dialog_owner(window)
-    path=REPORTS/(args.report_name+"-public-gear-hover-failure.png")
+    path=REPORTS/(args.report_name+"-public-"+kind+"-failure.png")
     with tempfile.NamedTemporaryFile(dir=REPORTS,prefix="owned-public-hover-",suffix=".png",delete=False) as output:
         temporary=pathlib.Path(output.name)
     try:
@@ -3010,9 +3014,41 @@ def retain_exchange_hover_failure(geometry,gear):
         if verify_public_tab_frame(geometry)!=window:raise RuntimeError("Exchange diagnostic owner changed")
         desktop.assert_dialog_owner(window)
         temporary.replace(path)
-        report["exchangeHoverFailure"]={"artifact":path.name,"publicCrop":list(crop),"gear":list(gear)}
+        key="exchangeHoverFailure" if kind=="gear-hover" else "exchangeMoveFailure"
+        report[key]={"artifact":path.name,"publicCrop":list(crop),"target":list(gear)}
     finally:
         temporary.unlink(missing_ok=True)
+
+def exchange_unverified_move_target(number,rows,geometry):
+    if number not in (2,4):raise RuntimeError("Unknown Exchange transfer direction")
+    x,y,w,h=geometry
+    if min(x,y)<0 or min(w,h)<200 or x+w>1600 or y+h>1100:raise RuntimeError("Exchange transfer exceeds owned public display")
+    owned=lambda box:x+12<box[0]<box[2]<x+w-12 and y+201<box[1]<box[3]<y+h-31
+    source="Funding" if number==2 else "Unified"
+    unavailable=[box for box in public_label_boxes("No verified positive "+source+" transfer funds",rows) if owned(box)]
+    amount=[box for box in public_label_boxes("Amount to move",rows) if owned(box)]
+    buttons=[box for box in public_label_boxes("Move to Unified" if number==2 else "Move to Funding",rows) if owned(box)]
+    if len(unavailable)!=1 or len(amount)!=1 or len(buttons)!=1 or not unavailable[0][3]<amount[0][1]<amount[0][3]<buttons[0][1]:
+        raise RuntimeError("Unverified transfer state, amount and inert action were not uniquely visible")
+    return buttons[0]
+
+def click_unverified_exchange_move(number):
+    # Show the Amount field plus its action, then use the existing contrast
+    # pass for intentionally disabled text in the same immutable owned frame.
+    exchange_public_field("Amount to move")
+    rows,_,geometry=public_rows(contrast=True,with_geometry=True)
+    try:box=exchange_unverified_move_target(number,rows,geometry)
+    except RuntimeError:
+        amount=public_label_boxes("Amount to move",rows)
+        if len(amount)==1:retain_exchange_control_failure(geometry,amount[0],"move-control")
+        raise
+    if desktop.secret_window():raise PrivateWindowVisible("Private dialog appeared before unverified transfer action")
+    window,_=desktop.wait("CryptoWallet")
+    if desktop.geometry(window)!=geometry:raise RuntimeError("Exchange window moved before unverified transfer action")
+    desktop.assert_dialog_owner(window)
+    desktop.focus(window);desktop.click((box[0]+box[2])//2,(box[1]+box[3])//2);desktop.park_pointer();time.sleep(.4)
+    if desktop.secret_window():raise RuntimeError("Unverified transfer action opened authority or an error dialog")
+    report.setdefault("exchangeUnverifiedMoveTargets",[]).append({"step":number,"label":list(box),"contrastPass":True,"privatePrompt":False})
 
 def observe_exchange_inventory(number):
     # Establish the exact owned disconnected page before scrolling its public
@@ -3138,10 +3174,7 @@ def exchange_wizard_draft_campaign():
             source="Funding" if number==2 else "Unified"
             wait(lambda:"No verified positive "+source+" transfer funds" in text())
             if "HYPE" in text():raise RuntimeError("Unverified transfer selected a zero/unknown HYPE fallback")
-            exchange_public_field("Asset to move")
-            click("Move to Unified" if number==2 else "Move to Funding")
-            desktop.park_pointer();time.sleep(.4)
-            if desktop.secret_window():raise RuntimeError("Unverified transfer action opened authority or an error dialog")
+            click_unverified_exchange_move(number)
             wait(lambda:"No verified positive "+source+" transfer funds" in text())
             unverified_transfers.append(number)
         if number==5:

@@ -3267,7 +3267,7 @@ class WailsIconControls(unittest.TestCase):
 class WailsExchangeStepNavigation(unittest.TestCase):
     def setUp(self):
         tree=ast.parse((ROOT/'scripts/wails-wallet-test.py').read_text())
-        names=('exchange_step_target','click_exchange_step','exchange_public_field','public_label_boxes','exchange_inventory_headers','exchange_balance_headers','exchange_disconnected_context','exchange_deposit_gear_target','exchange_deposit_gear_hover','exchange_observation_tooltip_bounds','retain_exchange_hover_failure','observe_exchange_inventory','account_overview_headers','address_phrase_bounds','exchange_return_visibility','observe_exchange_return','exchange_scroll_return_campaign')
+        names=('exchange_step_target','click_exchange_step','exchange_public_field','public_label_boxes','exchange_inventory_headers','exchange_balance_headers','exchange_disconnected_context','exchange_deposit_gear_target','exchange_deposit_gear_hover','exchange_observation_tooltip_bounds','retain_exchange_hover_failure','retain_exchange_control_failure','exchange_unverified_move_target','click_unverified_exchange_move','observe_exchange_inventory','account_overview_headers','address_phrase_bounds','exchange_return_visibility','observe_exchange_return','exchange_scroll_return_campaign')
         self.scope={'re':re}
         exec(compile(ast.Module(body=[n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name in names],type_ignores=[]),'exchange-step-navigation','exec'),self.scope)
         self.bounds=(80,32,1440,1036)
@@ -3516,6 +3516,33 @@ class WailsExchangeStepNavigation(unittest.TestCase):
                 else:
                     with self.subTest(mode=mode),self.assertRaises(RuntimeError):self.scope['retain_exchange_hover_failure'](self.bounds,gear)
                     self.assertEqual(list(pathlib.Path(folder).iterdir()),[])
+    def move_fixture(self,step):
+        rows=[]
+        for label,yy in ((f'No verified positive {"Funding" if step==2 else "Unified"} transfer funds.',600),('Amount to move',680),('Move to Unified' if step==2 else 'Move to Funding',790)):
+            left=140
+            for word in label.split():width=len(word)*9;rows.append(self.row(word,left,yy,width));left+=width+10
+        return rows
+    def test_unverified_move_requires_complete_own_source_state_and_visible_inert_action(self):
+        for step in (2,4):
+            rows=self.move_fixture(step)
+            self.assertIsNotNone(self.scope['exchange_unverified_move_target'](step,rows,self.bounds))
+            for bad in ([r for r in rows if int(r[7])!=790],rows+[self.row('Move',700,790,45),self.row('to',755,790,20),self.row('Unified' if step==2 else 'Funding',785,790,80)],self.move_fixture(4 if step==2 else 2)):
+                with self.assertRaisesRegex(RuntimeError,'not uniquely'):self.scope['exchange_unverified_move_target'](step,bad,self.bounds)
+    def test_unverified_move_scrolls_amount_before_contrast_and_rechecks_owner_before_click(self):
+        for mode in ('success','private','moved'):
+            desktop=self.observation_scope([(self.move_fixture(2),object(),self.bounds)])
+            desktop.assert_dialog_owner=mock.Mock();desktop.focus=mock.Mock();desktop.click=mock.Mock();desktop.park_pointer=mock.Mock()
+            self.scope.update(exchange_public_field=mock.Mock(),time=SimpleNamespace(sleep=mock.Mock()))
+            if mode=='private':desktop.secret_window.return_value=True
+            if mode=='moved':desktop.geometry.return_value=(81,32,1440,1036)
+            if mode=='success':
+                self.scope['click_unverified_exchange_move'](2)
+                self.scope['exchange_public_field'].assert_called_once_with('Amount to move')
+                self.scope['public_rows'].assert_called_once_with(contrast=True,with_geometry=True)
+                desktop.assert_dialog_owner.assert_called_once_with(7);desktop.click.assert_called_once()
+            else:
+                with self.assertRaisesRegex(RuntimeError,'Private dialog|moved'):self.scope['click_unverified_exchange_move'](2)
+                desktop.click.assert_not_called()
     def root_return_fixture(self):
         rows=[]
         for label,y in (('Add deterministic account',330),('Recover deterministic accounts',420),('Recover deterministic accounts',520)):
