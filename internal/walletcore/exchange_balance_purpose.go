@@ -28,20 +28,33 @@ func exchangeBalancesUIDError(client exchangeAPI, info bybit.APIKeyInformation, 
 		return nil
 	}
 	if info.UserID <= 0 {
-		return &bybit.BalanceResponseError{Field: "MEMBER_ID"}
+		return &bybit.BalanceResponseError{Field: bybit.BalanceResponseMemberIDMissing}
 	}
-	uid := strconv.FormatInt(info.UserID, 10)
 	for _, balance := range balances {
-		if balance.memberID != uid {
-			return &bybit.BalanceResponseError{Field: "MEMBER_ID"}
+		if err := exchangeBalanceIdentityError(balance.parsedBalance, info, client.Endpoint(), balance.AccountType, balance.Coin); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
-func exchangeBalanceIdentityError(balance bybit.Balance, kind, coin, uid string) error {
-	if uid == "" || balance.MemberID != uid {
-		return &bybit.BalanceResponseError{Field: "MEMBER_ID"}
+func exchangeBalanceIdentityError(balance bybit.Balance, info bybit.APIKeyInformation, endpoint, kind, coin string) error {
+	if info.UserID <= 0 {
+		return &bybit.BalanceResponseError{Field: bybit.BalanceResponseMemberIDMissing}
+	}
+	if balance.MemberID == "" {
+		// Only the real signed own-query path can prove an implicit UID. A
+		// plain compatibility response cannot manufacture this provenance.
+		if !balance.OwnQueryMatches(info, endpoint, kind, coin) {
+			return &bybit.BalanceResponseError{Field: bybit.BalanceResponseMemberIDMissing}
+		}
+	} else if balance.MemberID != strconv.FormatInt(info.UserID, 10) {
+		return &bybit.BalanceResponseError{Field: bybit.BalanceResponseMemberIDMismatch}
+	}
+	// Explicit repeated UID values cannot downgrade a real signed read to the
+	// compatibility path when the API credential or original snapshot changed.
+	if balance.RequiresOwnQueryProof(info) && !balance.OwnQueryMatches(info, endpoint, kind, coin) {
+		return &bybit.BalanceResponseError{Field: bybit.BalanceResponseMemberIDMissing}
 	}
 	if balance.AccountType != kind {
 		return &bybit.BalanceResponseError{Field: "ACCOUNT_TYPE"}

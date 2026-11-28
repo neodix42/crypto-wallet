@@ -52,6 +52,7 @@ func TestBalanceFieldErrorsIdentifyTheRejectedFieldWithoutProviderValues(t *test
 	for field, hint := range map[string]string{
 		"SHAPE": "balance object", "ACCOUNT_TYPE": "account type", "ACCOUNT_ID": "optional account identifier",
 		"MEMBER_ID": "UID", "COIN": "asset", "WALLET": "walletBalance", "TRANSFER": "transferBalance",
+		"MEMBER_ID_MISSING": "same verified API connection", "MEMBER_ID_TYPE": "unsupported representation", "MEMBER_ID_MISMATCH": "different owner",
 		"SAFE": "transferSafeAmount", "LTV": "institutional-loan",
 	} {
 		a, _, _ := fixture(t)

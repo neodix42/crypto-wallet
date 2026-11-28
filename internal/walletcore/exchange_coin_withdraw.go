@@ -193,9 +193,9 @@ func (c *core) exchangeOwnedFundingAvailable(ctx context.Context, client exchang
 		return "", err
 	}
 	if info.UserID <= 0 {
-		return "", &bybit.BalanceResponseError{Field: "MEMBER_ID"}
+		return "", &bybit.BalanceResponseError{Field: bybit.BalanceResponseMemberIDMissing}
 	}
-	if err := exchangeBalanceIdentityError(balance, "FUND", coin, strconv.FormatInt(info.UserID, 10)); err != nil {
+	if err := exchangeBalanceIdentityError(balance, info, client.Endpoint(), "FUND", coin); err != nil {
 		return "", err
 	}
 	return exchangeSafeBalance(balance)

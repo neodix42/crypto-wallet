@@ -126,9 +126,9 @@ func TestSingleCoinBalanceFailuresExposeOnlyClosedFieldCategories(t *testing.T) 
 	}{
 		{BalanceResponseShape, func(r map[string]any) { r["balance"] = nil }, BalancePurposeTransfer},
 		{BalanceResponseAccountType, func(r map[string]any) { r["accountType"] = "UNIFIED" }, BalancePurposeTransfer},
-		{BalanceResponseMemberID, func(r map[string]any) { delete(r, "memberId") }, BalancePurposeTransfer},
-		{BalanceResponseMemberID, func(r map[string]any) { r["memberId"] = "0123" }, BalancePurposeTransfer},
-		{BalanceResponseMemberID, func(r map[string]any) { r["memberId"] = "PUBLIC_CANARY" }, BalancePurposeTransfer},
+		{BalanceResponseMemberIDType, func(r map[string]any) { r["memberId"] = true }, BalancePurposeTransfer},
+		{BalanceResponseMemberIDType, func(r map[string]any) { r["memberId"] = "0123" }, BalancePurposeTransfer},
+		{BalanceResponseMemberIDType, func(r map[string]any) { r["memberId"] = "PUBLIC_CANARY" }, BalancePurposeTransfer},
 		{BalanceResponseCoin, func(r map[string]any) { r["balance"].(map[string]any)["coin"] = "VVV" }, BalancePurposeTransfer},
 		{BalanceResponseWallet, func(r map[string]any) { r["balance"].(map[string]any)["walletBalance"] = "PUBLIC_CANARY" }, BalancePurposeTransfer},
 		{BalanceResponseTransfer, func(r map[string]any) { r["balance"].(map[string]any)["transferBalance"] = "" }, BalancePurposeTransfer},

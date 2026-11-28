@@ -33,15 +33,18 @@ func exchangeReadReason(code string) (string, bool) {
 	}
 	if strings.HasPrefix(cause, "BALANCE_") {
 		reason = map[string]string{
-			"BALANCE_SHAPE":        "Bybit's single-coin balance result or balance object is missing or has an invalid type.",
-			"BALANCE_ACCOUNT_TYPE": "Bybit's balance does not identify the requested Funding or Unified account type.",
-			"BALANCE_ACCOUNT_ID":   "Bybit's optional account identifier has an invalid representation. This field is not used as ownership proof.",
-			"BALANCE_MEMBER_ID":    "Bybit's balance owner UID is missing, invalid, or different from the authenticated API key's UID.",
-			"BALANCE_COIN":         "Bybit's single-coin balance names a missing or different asset.",
-			"BALANCE_WALLET":       "Bybit's walletBalance is missing or is not a valid nonnegative decimal amount.",
-			"BALANCE_TRANSFER":     "Bybit's transferBalance is missing or is not a valid nonnegative decimal amount for this operation.",
-			"BALANCE_SAFE":         "Bybit did not return a valid transferSafeAmount proving the amount available for withdrawal. The displayed wallet balance alone does not establish withdrawal availability.",
-			"BALANCE_LTV":          "Bybit's institutional-loan transfer limit is not a valid amount for the requested Unified-to-Funding transfer.",
+			"BALANCE_SHAPE":              "Bybit's single-coin balance result or balance object is missing or has an invalid type.",
+			"BALANCE_ACCOUNT_TYPE":       "Bybit's balance does not identify the requested Funding or Unified account type.",
+			"BALANCE_ACCOUNT_ID":         "Bybit's optional account identifier has an invalid representation. This field is not used as ownership proof.",
+			"BALANCE_MEMBER_ID":          "Bybit's balance owner UID is missing, invalid, or different from the authenticated API key's UID.",
+			"BALANCE_MEMBER_ID_MISSING":  "The balance response did not include an owner UID and its signed request could not be matched to the same verified API connection. Refresh balances to obtain a new authenticated observation.",
+			"BALANCE_MEMBER_ID_TYPE":     "Bybit's balance owner UID has an unsupported representation or conflicting fields. No provider values or response JSON are displayed.",
+			"BALANCE_MEMBER_ID_MISMATCH": "The balance explicitly identifies a different owner from the freshly authenticated API key. The wallet refused to use that account's funds.",
+			"BALANCE_COIN":               "Bybit's single-coin balance names a missing or different asset.",
+			"BALANCE_WALLET":             "Bybit's walletBalance is missing or is not a valid nonnegative decimal amount.",
+			"BALANCE_TRANSFER":           "Bybit's transferBalance is missing or is not a valid nonnegative decimal amount for this operation.",
+			"BALANCE_SAFE":               "Bybit did not return a valid transferSafeAmount proving the amount available for withdrawal. The displayed wallet balance alone does not establish withdrawal availability.",
+			"BALANCE_LTV":                "Bybit's institutional-loan transfer limit is not a valid amount for the requested Unified-to-Funding transfer.",
 		}[cause]
 	} else if strings.HasPrefix(cause, "DEPOSIT_RECORD_REVIEW_") {
 		reason = map[string]string{"DEPOSIT_RECORD_REVIEW_NULL": "Bybit returned null instead of a review result. The original deposit's review remains unclassified.", "DEPOSIT_RECORD_REVIEW_EMPTY": "Bybit returned an empty review result. The original deposit's review remains unclassified.", "DEPOSIT_RECORD_REVIEW_TYPE": "Bybit's review result is neither an integer nor a canonical numeric string.", "DEPOSIT_RECORD_REVIEW_VALUE": "Bybit returned an unknown review state; it was not treated as approved.", "DEPOSIT_RECORD_REVIEW_SHADOW": "Bybit returned conflicting spellings of its review field."}[cause]

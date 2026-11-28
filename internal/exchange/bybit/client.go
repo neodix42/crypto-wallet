@@ -72,6 +72,10 @@ func (e *APIError) Error() string {
 }
 
 func (c *Client) do(ctx context.Context, method, path string, query url.Values, value any, private bool, out any) error {
+	return c.doWithReadProof(ctx, method, path, query, value, private, out, nil)
+}
+
+func (c *Client) doWithReadProof(ctx context.Context, method, path string, query url.Values, value any, private bool, out any, proof *signedReadProof) error {
 	payload := query.Encode()
 	if method == "POST" {
 		b, e := json.Marshal(value)
@@ -101,6 +105,7 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values, 
 	if method == "POST" {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	var readProof signedReadProof
 	if private {
 		if c.authorize == nil {
 			return ErrAuthorization
@@ -120,6 +125,9 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values, 
 		req.Header.Set("X-BAPI-SIGN", a.Signature)
 		req.Header.Set("X-BAPI-TIMESTAMP", strconv.FormatInt(authRequest.TimestampMS, 10))
 		req.Header.Set("X-BAPI-RECV-WINDOW", "5000")
+		if method == "GET" && proof != nil {
+			readProof = newSignedReadProof(c.endpoint, a.APIKey)
+		}
 		defer req.Header.Del("X-BAPI-API-KEY")
 		defer req.Header.Del("X-BAPI-SIGN")
 	}
@@ -153,6 +161,9 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values, 
 	if len(result) == 0 || result[0] != '{' || json.Unmarshal(result, out) != nil {
 		return ErrInvalidResponse
 	}
+	if proof != nil {
+		*proof = readProof
+	}
 	return nil
 }
 
@@ -184,12 +195,14 @@ func required(b []byte, names ...string) bool {
 func (c *Client) APIKeyInfo(ctx context.Context) (APIKeyInformation, error) {
 	var raw json.RawMessage
 	var info APIKeyInformation
-	if e := c.get(ctx, "/v5/user/query-api", nil, true, &raw); e != nil {
+	var proof signedReadProof
+	if e := c.doWithReadProof(ctx, "GET", "/v5/user/query-api", nil, nil, true, &raw, &proof); e != nil {
 		return info, e
 	}
 	if !required(raw, "userID", "readOnly", "isMaster", "uta", "permissions") || json.Unmarshal(raw, &info) != nil || info.UserID <= 0 || (info.ReadOnly != 0 && info.ReadOnly != 1) || (info.UTA != 0 && info.UTA != 1) || len(info.Permissions.Spot) > 16 || len(info.Permissions.Wallet) > 16 {
 		return APIKeyInformation{}, ErrInvalidResponse
 	}
+	info.readProof = apiKeyReadProof{read: proof, userID: info.UserID}
 	for _, permission := range append(append([]string(nil), info.Permissions.Spot...), info.Permissions.Wallet...) {
 		if !identifier(permission, 64) {
 			return APIKeyInformation{}, ErrInvalidResponse

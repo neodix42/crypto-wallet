@@ -207,7 +207,7 @@ func (c *core) venueSpotQuoteAt(ctx context.Context, client exchangeAPI, api exc
 		return q, "", exchangeReadFailure("BALANCE", err)
 	}
 	uid := strconv.FormatInt(info.UserID, 10)
-	if err := exchangeBalanceIdentityError(balance, "UNIFIED", q.SpendCoin, uid); err != nil {
+	if err := exchangeBalanceIdentityError(balance, info, client.Endpoint(), "UNIFIED", q.SpendCoin); err != nil {
 		return q, "", exchangeReadFailure("BALANCE", err)
 	}
 	q.UnifiedAvailable, err = exchangeCustodyAvailable(balance, exchangeSpotNoBorrow)

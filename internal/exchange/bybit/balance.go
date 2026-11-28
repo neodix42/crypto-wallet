@@ -19,15 +19,18 @@ const (
 type BalanceResponseField string
 
 const (
-	BalanceResponseShape       BalanceResponseField = "SHAPE"
-	BalanceResponseAccountType BalanceResponseField = "ACCOUNT_TYPE"
-	BalanceResponseAccountID   BalanceResponseField = "ACCOUNT_ID"
-	BalanceResponseMemberID    BalanceResponseField = "MEMBER_ID"
-	BalanceResponseCoin        BalanceResponseField = "COIN"
-	BalanceResponseWallet      BalanceResponseField = "WALLET"
-	BalanceResponseTransfer    BalanceResponseField = "TRANSFER"
-	BalanceResponseSafe        BalanceResponseField = "SAFE"
-	BalanceResponseLTV         BalanceResponseField = "LTV"
+	BalanceResponseShape            BalanceResponseField = "SHAPE"
+	BalanceResponseAccountType      BalanceResponseField = "ACCOUNT_TYPE"
+	BalanceResponseAccountID        BalanceResponseField = "ACCOUNT_ID"
+	BalanceResponseMemberID         BalanceResponseField = "MEMBER_ID"
+	BalanceResponseMemberIDMissing  BalanceResponseField = "MEMBER_ID_MISSING"
+	BalanceResponseMemberIDType     BalanceResponseField = "MEMBER_ID_TYPE"
+	BalanceResponseMemberIDMismatch BalanceResponseField = "MEMBER_ID_MISMATCH"
+	BalanceResponseCoin             BalanceResponseField = "COIN"
+	BalanceResponseWallet           BalanceResponseField = "WALLET"
+	BalanceResponseTransfer         BalanceResponseField = "TRANSFER"
+	BalanceResponseSafe             BalanceResponseField = "SAFE"
+	BalanceResponseLTV              BalanceResponseField = "LTV"
 )
 
 // BalanceResponseError contains only a closed field category. Provider values,
@@ -36,7 +39,7 @@ type BalanceResponseError struct{ Field BalanceResponseField }
 
 func (e *BalanceResponseError) Error() string {
 	switch e.Field {
-	case BalanceResponseShape, BalanceResponseAccountType, BalanceResponseAccountID, BalanceResponseMemberID, BalanceResponseCoin, BalanceResponseWallet, BalanceResponseTransfer, BalanceResponseSafe, BalanceResponseLTV:
+	case BalanceResponseShape, BalanceResponseAccountType, BalanceResponseAccountID, BalanceResponseMemberID, BalanceResponseMemberIDMissing, BalanceResponseMemberIDType, BalanceResponseMemberIDMismatch, BalanceResponseCoin, BalanceResponseWallet, BalanceResponseTransfer, BalanceResponseSafe, BalanceResponseLTV:
 		return "Bybit returned a missing or invalid single-coin balance field (" + string(e.Field) + ")"
 	default:
 		return ErrInvalidResponse.Error()
@@ -81,13 +84,22 @@ func (c *Client) AccountBalanceForPurpose(ctx context.Context, kind, coin string
 		return Balance{}, ErrInvalidRequest
 	}
 	var raw map[string]json.RawMessage
-	if err := c.get(ctx, "/v5/asset/transfer/query-account-coin-balance", query, true, &raw); err != nil {
+	var proof signedReadProof
+	if err := c.doWithReadProof(ctx, "GET", "/v5/asset/transfer/query-account-coin-balance", query, nil, true, &raw, &proof); err != nil {
 		if errors.Is(err, ErrInvalidResponse) {
 			return Balance{}, &BalanceResponseError{Field: BalanceResponseShape}
 		}
 		return Balance{}, err
 	}
-	return parseSingleCoinBalance(raw, kind, coin, purpose)
+	own := proof.valid && proof.endpoint == c.endpoint && !query.Has("memberId") && !query.Has("toMemberId")
+	result, err := parseSingleCoinBalance(raw, kind, coin, purpose, own)
+	if err != nil {
+		return Balance{}, err
+	}
+	if own {
+		result = result.withOwnQueryProof(proof)
+	}
+	return result, nil
 }
 
 func balanceString(raw map[string]json.RawMessage, key string, required bool) (string, bool) {
@@ -99,7 +111,7 @@ func balanceString(raw map[string]json.RawMessage, key string, required bool) (s
 	return inventoryString(raw, key, required)
 }
 
-func parseSingleCoinBalance(raw map[string]json.RawMessage, kind, coin string, purpose BalancePurpose) (Balance, error) {
+func parseSingleCoinBalance(raw map[string]json.RawMessage, kind, coin string, purpose BalancePurpose, own bool) (Balance, error) {
 	invalid := func(field BalanceResponseField) (Balance, error) {
 		return Balance{}, &BalanceResponseError{Field: field}
 	}
@@ -109,9 +121,9 @@ func parseSingleCoinBalance(raw map[string]json.RawMessage, kind, coin string, p
 		return invalid(BalanceResponseAccountType)
 	}
 	result.AccountType = value
-	value, valid = balanceString(raw, "memberId", true)
-	if !valid || !inventoryMemberID(value) {
-		return invalid(BalanceResponseMemberID)
+	value, field := singleCoinMemberID(raw, own)
+	if field != "" {
+		return invalid(field)
 	}
 	result.MemberID = value
 	// accountId is a provider business-account diagnostic, not the API-key UID
@@ -147,4 +159,34 @@ func parseSingleCoinBalance(raw map[string]json.RawMessage, kind, coin string, p
 		*field.target = value
 	}
 	return result, nil
+}
+
+func singleCoinMemberID(raw map[string]json.RawMessage, own bool) (string, BalanceResponseField) {
+	for name := range raw {
+		if name != "memberId" && strings.EqualFold(name, "memberId") {
+			return "", BalanceResponseMemberIDType
+		}
+	}
+	encoded, present := raw["memberId"]
+	text := strings.TrimSpace(string(encoded))
+	if !present || text == "null" || text == `""` || text == "0" || text == `"0"` {
+		if own {
+			return "", ""
+		}
+		return "", BalanceResponseMemberIDMissing
+	}
+	var value string
+	if strings.HasPrefix(text, `"`) {
+		if json.Unmarshal(encoded, &value) != nil || !inventoryMemberID(value) {
+			return "", BalanceResponseMemberIDType
+		}
+	} else {
+		// Preserve an integer UID's exact digits. Floats, exponents, signs and
+		// leading zeroes cannot be normalized into a different account identity.
+		value = text
+		if !inventoryMemberID(value) {
+			return "", BalanceResponseMemberIDType
+		}
+	}
+	return value, ""
 }

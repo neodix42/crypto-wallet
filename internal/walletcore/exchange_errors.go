@@ -73,7 +73,7 @@ func exchangeReadFailure(stage string, err error) error {
 	var credit *exchangeDepositCreditError
 	if stage == "BALANCE" && errors.As(err, &balance) && balance != nil {
 		switch balance.Field {
-		case "SHAPE", "ACCOUNT_TYPE", "ACCOUNT_ID", "MEMBER_ID", "COIN", "WALLET", "TRANSFER", "SAFE", "LTV":
+		case "SHAPE", "ACCOUNT_TYPE", "ACCOUNT_ID", "MEMBER_ID", "MEMBER_ID_MISSING", "MEMBER_ID_TYPE", "MEMBER_ID_MISMATCH", "COIN", "WALLET", "TRANSFER", "SAFE", "LTV":
 			code = "BALANCE_" + string(balance.Field)
 		}
 	}

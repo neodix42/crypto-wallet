@@ -177,7 +177,7 @@ func (c *core) exchangeTransferOptionsAt(epoch uint64, body []byte) (exchangeTra
 			return exchangeTransferOptionsPage{}, ctx.Err()
 		}
 		if readErr == nil {
-			readErr = exchangeBalanceIdentityError(balance, from, coin, uid)
+			readErr = exchangeBalanceIdentityError(balance, info, client.Endpoint(), from, coin)
 		}
 		available := ""
 		if readErr == nil {

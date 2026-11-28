@@ -14,6 +14,7 @@ func TestBalanceValidationDiagnosticsKeepOnlyReviewedFieldCategories(t *testing.
 	for _, field := range []bybit.BalanceResponseField{
 		bybit.BalanceResponseShape, bybit.BalanceResponseAccountType, bybit.BalanceResponseAccountID,
 		bybit.BalanceResponseMemberID, bybit.BalanceResponseCoin, bybit.BalanceResponseWallet,
+		bybit.BalanceResponseMemberIDMissing, bybit.BalanceResponseMemberIDType, bybit.BalanceResponseMemberIDMismatch,
 		bybit.BalanceResponseTransfer, bybit.BalanceResponseSafe, bybit.BalanceResponseLTV,
 	} {
 		t.Run(string(field), func(t *testing.T) {
@@ -40,14 +41,14 @@ func TestCoreBalanceValidationRetainsIdentityAndAmountFailureCategories(t *testi
 		field bybit.BalanceResponseField
 		edit  func(*bybit.Balance)
 	}{
-		{bybit.BalanceResponseMemberID, func(b *bybit.Balance) { b.MemberID = "999" }},
+		{bybit.BalanceResponseMemberIDMismatch, func(b *bybit.Balance) { b.MemberID = "999" }},
 		{bybit.BalanceResponseAccountType, func(b *bybit.Balance) { b.AccountType = "UNIFIED" }},
 		{bybit.BalanceResponseCoin, func(b *bybit.Balance) { b.Balance.Coin = "OTHER" }},
 	} {
 		balance := ownTransferBalance("FUND", "USDT")
 		test.edit(&balance)
 		var classified *bybit.BalanceResponseError
-		err := exchangeBalanceIdentityError(balance, "FUND", "USDT", "123")
+		err := exchangeBalanceIdentityError(balance, bybit.APIKeyInformation{UserID: 123}, "https://api.bybit.com", "FUND", "USDT")
 		if !errors.As(err, &classified) || classified.Field != test.field || !errors.Is(err, bybit.ErrInvalidResponse) {
 			t.Fatal("core identity refusal lost its typed cause", test.field, err)
 		}

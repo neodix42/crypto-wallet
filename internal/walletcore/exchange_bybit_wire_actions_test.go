@@ -4,7 +4,9 @@ package walletcore
 // authenticated response parser, core policies, and inherited-pipe journal.
 // There are no real credentials, venue requests, wallet funds or signatures.
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -14,6 +16,7 @@ import (
 
 	"localwallet/internal/chains/ton"
 	"localwallet/internal/exchange/bybit"
+	"localwallet/internal/ipc"
 	"localwallet/internal/model"
 )
 
@@ -21,6 +24,7 @@ type bybitCoreWire struct {
 	t              *testing.T
 	path, action   string
 	accountID      string
+	memberMode     string
 	failure        string
 	balanceQueries []url.Values
 	posts          int
@@ -54,6 +58,28 @@ func (w *bybitCoreWire) RoundTrip(request *http.Request) (*http.Response, error)
 				amounts["transferSafeAmount"] = "1549.606"
 			}
 			result := map[string]any{"accountType": kind, "bizType": 1, "memberId": "123", "balance": amounts}
+			switch w.memberMode {
+			case "omitted":
+				delete(result, "memberId")
+			case "empty":
+				result["memberId"] = ""
+			case "null":
+				result["memberId"] = nil
+			case "number":
+				result["memberId"] = json.Number("123")
+			case "zero-string":
+				result["memberId"] = "0"
+			case "zero-number":
+				result["memberId"] = json.Number("0")
+			case "number-mismatch":
+				result["memberId"] = json.Number("999")
+			case "fraction":
+				result["memberId"] = json.Number("123.0")
+			case "exponent":
+				result["memberId"] = json.Number("123e0")
+			case "bool":
+				result["memberId"] = true
+			}
 			if w.accountID != "omitted" {
 				result["accountId"] = w.accountID
 			}
@@ -162,7 +188,13 @@ func wireBybitCoordinator(t *testing.T, action, accountID string) (*core, *bybit
 	writePublicState(t, path, state)
 	wire := &bybitCoreWire{t: t, path: path, action: action, accountID: accountID}
 	c.newExchange = func(endpoint string, authorize bybit.Authorizer) (exchangeAPI, error) {
-		return bybit.NewWithTransport(endpoint, authorize, wire)
+		return bybit.NewWithTransport(endpoint, func(ctx context.Context, request bybit.AuthRequest) (bybit.Auth, error) {
+			auth, err := authorize(ctx, request)
+			if err == nil && wire.failure == "changed-key" && request.Path == "/v5/asset/transfer/query-account-coin-balance" {
+				auth.APIKey = "differentPublicFixtureKey"
+			}
+			return auth, err
+		}, wire)
 	}
 	return c, wire, path
 }
@@ -301,5 +333,181 @@ func TestBybitHTTPBalanceRechecksFreshIdentityAndCapAfterConfirmation(t *testing
 				}
 			})
 		}
+	}
+}
+
+func TestBybitSignedOwnHTTPBalancesAcceptImplicitUIDForAllFourActions(t *testing.T) {
+	for _, action := range []string{"funding", "return", "spot", "withdraw"} {
+		for _, member := range []string{"omitted", "empty", "null", "zero-string", "zero-number", "number"} {
+			t.Run(action+"/"+member, func(t *testing.T) {
+				c, wire, path := wireBybitCoordinator(t, action, "omitted")
+				wire.memberMode = member
+				method, request := wireBybitAction(action)
+				out, err := c.handle(message(method, request))
+				if err != nil || wire.posts != 1 || independentExchangeOperationCount(t, path) != 1 {
+					t.Fatal("authenticated own-account response without a repeated UID was rejected", out, err, wire.posts)
+				}
+				result := out.(exchangeResult)
+				if result.State != "CONFIRMED" && result.State != "PENDING" {
+					t.Fatal("own-query proof lost the original operation", result)
+				}
+				if action == "withdraw" && (wire.withdrawal.Chain != "TON" || wire.withdrawal.Coin != "USDT" || wire.withdrawal.AccountType != "FUND") {
+					t.Fatal("implicit UID changed the selected owned withdrawal route", wire.withdrawal)
+				}
+			})
+		}
+	}
+}
+
+func TestBybitOwnHTTPProofRefusesMalformedMismatchAndChangedCredential(t *testing.T) {
+	for _, action := range []string{"funding", "return", "spot", "withdraw"} {
+		for _, member := range []string{"number-mismatch", "fraction", "exponent", "bool", "changed-key", "changed-key-explicit"} {
+			t.Run(action+"/"+member, func(t *testing.T) {
+				c, wire, path := wireBybitCoordinator(t, action, "omitted")
+				wire.memberMode = member
+				if member == "changed-key" {
+					wire.memberMode, wire.failure = "omitted", "changed-key"
+				} else if member == "changed-key-explicit" {
+					wire.memberMode, wire.failure = "", "changed-key"
+				}
+				method, request := wireBybitAction(action)
+				_, err := c.handle(message(method, request))
+				if err == nil || wire.posts != 0 || independentExchangeOperationCount(t, path) != 0 {
+					t.Fatal("unmatched own-account proof reached economic preparation", member, err)
+				}
+				category := "TYPE"
+				if member == "number-mismatch" {
+					category = "MISMATCH"
+				} else if strings.HasPrefix(member, "changed-key") {
+					category = "MISSING"
+				}
+				if code := ipc.PublicErrorCode(err); code != "EXCHANGE_READ_BALANCE__BALANCE_MEMBER_ID_"+category {
+					t.Fatal("own-account refusal lost its precise safe category", member, code)
+				}
+			})
+		}
+	}
+}
+
+func TestBybitImplicitUIDProofRequiresFreshMatchingSignedQueryAndCannotBeSerialized(t *testing.T) {
+	c, wire, _ := wireBybitCoordinator(t, "spot", "omitted")
+	wire.memberMode = "omitted"
+	client, _, err := c.exchangeClientAt(c.epoch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	ctx := context.Background()
+	info, err := client.APIKeyInfo(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	balance, err := exchangeBalanceForPurpose(ctx, client, "UNIFIED", "USDT", bybit.BalancePurposeSpot)
+	if err != nil || balance.MemberID != "" || exchangeBalanceIdentityError(balance, info, client.Endpoint(), "UNIFIED", "USDT") != nil {
+		t.Fatal("real own-query proof could not establish the implicit UID", balance, err)
+	}
+	for _, change := range []string{"endpoint", "pool", "coin", "key-info", "key-info-uid", "serialized-balance", "explicit-mismatch"} {
+		t.Run(change, func(t *testing.T) {
+			candidate, key, endpoint, pool, coin := balance, info, client.Endpoint(), "UNIFIED", "USDT"
+			switch change {
+			case "endpoint":
+				endpoint = "https://api.bytick.com"
+			case "pool":
+				pool = "FUND"
+			case "coin":
+				coin = "VVV"
+			case "key-info":
+				raw, _ := json.Marshal(info)
+				key = bybit.APIKeyInformation{}
+				_ = json.Unmarshal(raw, &key)
+			case "key-info-uid":
+				key.UserID = 999
+			case "serialized-balance":
+				raw, _ := json.Marshal(balance)
+				candidate = bybit.Balance{}
+				_ = json.Unmarshal(raw, &candidate)
+			case "explicit-mismatch":
+				candidate.MemberID = "999"
+			}
+			var classified *bybit.BalanceResponseError
+			if err := exchangeBalanceIdentityError(candidate, key, endpoint, pool, coin); !errors.As(err, &classified) || !errors.Is(err, bybit.ErrInvalidResponse) {
+				t.Fatal("implicit UID proof was reused outside its original signed scope", change, err)
+			}
+			if change == "explicit-mismatch" && classified.Field != bybit.BalanceResponseMemberIDMismatch {
+				t.Fatal("explicit foreign UID fell back to the implicit proof", classified)
+			}
+			if change != "explicit-mismatch" && classified.Field != bybit.BalanceResponseMemberIDMissing {
+				t.Fatal("unmatched request provenance was not classified as missing ownership proof", classified)
+			}
+		})
+	}
+	legacy := ownTransferBalance("UNIFIED", "USDT")
+	legacy.MemberID = ""
+	if err := exchangeBalanceIdentityError(legacy, info, client.Endpoint(), "UNIFIED", "USDT"); err == nil {
+		t.Fatal("plain compatibility balance manufactured an implicit own-query proof")
+	}
+	legacy.MemberID = "123"
+	if err := exchangeBalanceIdentityError(legacy, bybit.APIKeyInformation{UserID: 123}, client.Endpoint(), "UNIFIED", "USDT"); err != nil {
+		t.Fatal("explicit exact-UID compatibility balance lost its identity", err)
+	}
+}
+
+func TestBybitPublicActionsCannotRequestForeignUIDBalanceSelectors(t *testing.T) {
+	for _, action := range []string{"funding", "return", "spot", "withdraw"} {
+		for _, selector := range []string{"memberId", "toMemberId"} {
+			c, wire, path := wireBybitCoordinator(t, action, "omitted")
+			wire.memberMode = "omitted"
+			method, request := wireBybitAction(action)
+			request[selector] = "999"
+			if _, err := c.handle(message(method, request)); err == nil || len(wire.balanceQueries) != 0 || wire.posts != 0 || independentExchangeOperationCount(t, path) != 0 {
+				t.Fatal("caller selected a foreign UID while requesting implicit own identity", action, selector, err)
+			}
+		}
+	}
+}
+
+func TestBybitExplicitUIDCannotDowngradeChangedSignedReadToLegacyIdentity(t *testing.T) {
+	c, _, _ := wireBybitCoordinator(t, "spot", "omitted")
+	client, _, err := c.exchangeClientAt(c.epoch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	info, err := client.APIKeyInfo(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	balance, err := exchangeBalanceForPurpose(context.Background(), client, "UNIFIED", "USDT", bybit.BalancePurposeSpot)
+	if err != nil || exchangeBalanceIdentityError(balance, info, client.Endpoint(), "UNIFIED", "USDT") != nil {
+		t.Fatal("explicit signed owner response was not usable", err)
+	}
+	for _, change := range []string{"endpoint", "pool", "coin", "key-info", "key-info-and-member", "serialized-balance", "amount"} {
+		t.Run(change, func(t *testing.T) {
+			candidate, key, endpoint, pool, coin := balance, info, client.Endpoint(), "UNIFIED", "USDT"
+			switch change {
+			case "endpoint":
+				endpoint = "https://api.bytick.com"
+			case "pool":
+				pool = "FUND"
+			case "coin":
+				coin = "VVV"
+			case "key-info":
+				raw, _ := json.Marshal(info)
+				key = bybit.APIKeyInformation{}
+				_ = json.Unmarshal(raw, &key)
+			case "key-info-and-member":
+				key.UserID, candidate.MemberID = 999, "999"
+			case "serialized-balance":
+				raw, _ := json.Marshal(balance)
+				candidate = bybit.Balance{}
+				_ = json.Unmarshal(raw, &candidate)
+			case "amount":
+				candidate.Balance.TransferBalance = "999999"
+			}
+			var classified *bybit.BalanceResponseError
+			if err := exchangeBalanceIdentityError(candidate, key, endpoint, pool, coin); !errors.As(err, &classified) || classified.Field != bybit.BalanceResponseMemberIDMissing {
+				t.Fatal("matching explicit UID bypassed its original signed query snapshot", change, err)
+			}
+		})
 	}
 }

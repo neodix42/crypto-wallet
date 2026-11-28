@@ -81,11 +81,9 @@ func TestSingleCoinBalanceRejectsMalformedCapsUnknownTransferAndMissingIdentity(
 			}
 		}
 	}
-	for _, field := range []string{"memberId", "transferBalance", "TransferSafeAmount"} {
+	for _, field := range []string{"transferBalance", "TransferSafeAmount"} {
 		result := singleCoinResult("FUND")
-		if field == "memberId" {
-			delete(result, field)
-		} else if field == "TransferSafeAmount" {
+		if field == "TransferSafeAmount" {
 			values := result["balance"].(map[string]any)
 			delete(values, "transferSafeAmount")
 			values[field] = "0"

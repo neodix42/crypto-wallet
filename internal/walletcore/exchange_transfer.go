@@ -96,7 +96,7 @@ func exchangeBalancesForPurpose(ctx context.Context, client exchangeAPI, purpose
 			if err != nil {
 				return nil, err
 			}
-			out = append(out, exchangeBalance{AccountType: kind, Coin: coin, Available: available, WalletBalance: balance.Balance.WalletBalance, memberID: balance.MemberID, accountID: balance.AccountID})
+			out = append(out, exchangeBalance{AccountType: kind, Coin: coin, Available: available, WalletBalance: balance.Balance.WalletBalance, parsedBalance: balance})
 		}
 	}
 	return out, nil
@@ -162,12 +162,11 @@ func (c *core) verifyOwnBybitTransferAt(epoch uint64, client exchangeAPI, intent
 		if balance.Coin != request.Coin {
 			continue
 		}
-		if balance.memberID != uid || balance.AccountType != "FUND" && balance.AccountType != "UNIFIED" || seen[balance.AccountType] {
-			field := bybit.BalanceResponseShape
-			if balance.memberID != uid {
-				field = bybit.BalanceResponseMemberID
-			}
-			return exchangeReadFailure("BALANCE", &bybit.BalanceResponseError{Field: field})
+		if err := exchangeBalanceIdentityError(balance.parsedBalance, observation.info, client.Endpoint(), balance.AccountType, request.Coin); err != nil {
+			return exchangeReadFailure("BALANCE", err)
+		}
+		if balance.AccountType != "FUND" && balance.AccountType != "UNIFIED" || seen[balance.AccountType] {
+			return exchangeReadFailure("BALANCE", &bybit.BalanceResponseError{Field: bybit.BalanceResponseShape})
 		}
 		seen[balance.AccountType] = true
 		if balance.AccountType == request.FromAccountType {

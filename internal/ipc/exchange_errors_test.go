@@ -37,7 +37,7 @@ func TestExchangeReadDiagnosticsRejectTextAndKeepCanonicalNumericCodes(t *testin
 }
 
 func TestBalanceFieldDiagnosticsStayWithinTheBalanceReadStage(t *testing.T) {
-	for _, field := range []string{"SHAPE", "ACCOUNT_TYPE", "ACCOUNT_ID", "MEMBER_ID", "COIN", "WALLET", "TRANSFER", "SAFE", "LTV"} {
+	for _, field := range []string{"SHAPE", "ACCOUNT_TYPE", "ACCOUNT_ID", "MEMBER_ID", "MEMBER_ID_MISSING", "MEMBER_ID_TYPE", "MEMBER_ID_MISMATCH", "COIN", "WALLET", "TRANSFER", "SAFE", "LTV"} {
 		cause := "BALANCE_" + field
 		code := PublicErrorCode(NewExchangeReadError("BALANCE", cause))
 		stage, parsed, valid := ExchangeReadErrorParts(code)

@@ -112,8 +112,7 @@ type exchangeBalance struct {
 	Coin          string `json:"coin"`
 	Available     string `json:"available"`
 	WalletBalance string `json:"walletBalance"`
-	memberID      string
-	accountID     string
+	parsedBalance bybit.Balance
 }
 type exchangeQuote struct {
 	Provider           string            `json:"provider"`
@@ -809,7 +808,7 @@ func exchangeBalances(ctx context.Context, client exchangeAPI, coins ...string) 
 			if err != nil {
 				return nil, err
 			}
-			out = append(out, exchangeBalance{AccountType: kind, Coin: coin, Available: safe, WalletBalance: b.Balance.WalletBalance, memberID: b.MemberID, accountID: b.AccountID})
+			out = append(out, exchangeBalance{AccountType: kind, Coin: coin, Available: safe, WalletBalance: b.Balance.WalletBalance, parsedBalance: b})
 		}
 	}
 	return out, nil

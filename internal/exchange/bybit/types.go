@@ -34,6 +34,7 @@ type APIKeyInformation struct {
 		Spot   []string `json:"Spot"`
 		Wallet []string `json:"Wallet"`
 	} `json:"permissions"`
+	readProof apiKeyReadProof
 }
 type Coin struct {
 	Name   string  `json:"name"`
@@ -93,6 +94,7 @@ type Balance struct {
 		TransferSafeAmount    string `json:"transferSafeAmount"`
 		LtvTransferSafeAmount string `json:"ltvTransferSafeAmount"`
 	} `json:"balance"`
+	ownQuery balanceReadProof
 }
 type Instrument struct {
 	Symbol        string `json:"symbol"`
