@@ -129,7 +129,7 @@ test-security:
 	$(GO_TOOLS) python3 scripts/payment-quote-mutations.py
 	$(TOOLS) python3 scripts/surface-check.py
 test-security-ci:
-	$(GO_TOOLS) go test ./internal/vault ./internal/signer ./internal/ipc ./internal/isolation ./internal/strictjson ./internal/amount ./internal/qr ./internal/uiprompt ./internal/journal ./internal/supervisor ./internal/walletcore ./internal/walletsigner ./internal/webui
+	$(GO_TOOLS) go test -timeout=30m ./internal/vault ./internal/signer ./internal/ipc ./internal/isolation ./internal/strictjson ./internal/amount ./internal/qr ./internal/uiprompt ./internal/journal ./internal/supervisor ./internal/walletcore ./internal/walletsigner ./internal/webui
 	$(TOOLS) python3 scripts/mutation.py
 	$(GO_TOOLS) python3 internal/exchange/bybit/test-mutations.py
 	$(GO_TOOLS) python3 scripts/exchange-mutation.py

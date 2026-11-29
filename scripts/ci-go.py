@@ -8,9 +8,10 @@ test-race still exercise their original complete package sets.
 Race-instrumented stress runs after the other race packages have completed. Its
 production-KDF latency budgets measure an isolated workload rather than competing
 with the signer suite for the hosted runner's two CPUs and memory bandwidth.
-Race packages run one at a time, with an explicit cumulative 30-minute package
-deadline for the complete production-KDF signer suite. Individual test, protocol,
-stress and mutation limits remain unchanged; expiration still fails the command.
+Ordinary and race tests use an explicit cumulative 30-minute package deadline
+for the complete production-KDF signer suite. Race packages run one at a time.
+Individual test, protocol, stress and mutation limits remain unchanged;
+expiration still fails the command.
 """
 import argparse
 from pathlib import Path
@@ -45,7 +46,7 @@ def run(action, root=ROOT):
             ['go', 'test', '-race', '-p', '1', '-timeout=30m', '-count=1', STRESS_PACKAGE],
         ]
     else:
-        commands = [{'test': ['go', 'test'], 'vet': ['go', 'vet']}[action] + selected]
+        commands = [{'test': ['go', 'test', '-timeout=30m'], 'vet': ['go', 'vet']}[action] + selected]
     failure = 0
     for command in commands:
         result = subprocess.run(command, cwd=root, check=False).returncode

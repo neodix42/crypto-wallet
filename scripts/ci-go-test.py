@@ -5,6 +5,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -29,12 +30,30 @@ class CurrentGoRouting(unittest.TestCase):
 
     def test_ordinary_tests_and_vet_keep_the_complete_selected_package_set(self):
         listed = self.listing({'localwallet/internal/newchain'})
-        for action, prefix in [('test', ['go', 'test']), ('vet', ['go', 'vet'])]:
+        for action, prefix in [('test', ['go', 'test', '-timeout=30m']), ('vet', ['go', 'vet'])]:
             with self.subTest(action=action), mock.patch.object(ci.subprocess, 'check_output', return_value='\n'.join(listed)), \
                     mock.patch.object(ci.subprocess, 'run', return_value=subprocess.CompletedProcess([], 17)) as execute:
                 self.assertEqual(ci.run(action), 17)
                 execute.assert_called_once_with(prefix + [name for name in listed if name != ci.LEGACY_PACKAGE],
                                                 cwd=ci.ROOT, check=False)
+
+    def test_security_ci_keeps_every_security_package_with_the_full_signer_deadline(self):
+        # Inspect the actual Make target without running a compiler or wallet.
+        # The hosted security route runs the same complete production-KDF
+        # signer package, so it needs the ordinary suite's cumulative deadline.
+        expected = {'./internal/vault', './internal/signer', './internal/ipc',
+                    './internal/isolation', './internal/strictjson', './internal/amount',
+                    './internal/qr', './internal/uiprompt', './internal/journal',
+                    './internal/supervisor', './internal/walletcore',
+                    './internal/walletsigner', './internal/webui'}
+        output = subprocess.check_output(['make', '--dry-run', 'test-security-ci'],
+                                         cwd=ci.ROOT, text=True)
+        commands = [shlex.split(line) for line in output.splitlines()
+                    if line.startswith('./scripts/with-go.sh go test ')]
+        self.assertEqual(len(commands), 1)
+        self.assertEqual(commands[0][:4], ['./scripts/with-go.sh', 'go', 'test', '-timeout=30m'])
+        self.assertEqual(set(commands[0][4:]), expected)
+        self.assertEqual(len(commands[0][4:]), len(expected))
 
     def test_race_runs_all_other_packages_before_the_complete_uncached_stress_package(self):
         listed = self.listing({'localwallet/internal/newchain', ci.STRESS_PACKAGE + '/newhelper'})
