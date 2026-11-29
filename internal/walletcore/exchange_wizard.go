@@ -626,10 +626,12 @@ func (c *core) exchangeDepositCheckModeAt(epoch uint64, ctx context.Context, cli
 	queries := []string{receipt.Identity}
 	if account.Family == "ton" {
 		// A TON signature identifies an external message, not a transaction.
-		// Exchanges can index either verified leg of the same linked payment.
+		// Exchanges can index different verified legs of the same linked
+		// payment. Token deposits commonly identify the source jetton-wallet
+		// execution, so query it first when the adapter has checked it.
 		// Never query/match the external-message identity as a deposit txID.
 		identities, queries = nil, nil
-		for _, tx := range []string{receipt.Block, receipt.SourceTransaction} {
+		for _, tx := range []string{receipt.SourceTokenTransaction, receipt.Block, receipt.SourceTransaction, receipt.NotificationTransaction} {
 			raw, decodeErr := hex.DecodeString(tx)
 			if decodeErr != nil || len(raw) != 32 {
 				continue

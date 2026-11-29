@@ -123,6 +123,7 @@ func (e *Engine) SavedAutomaticSwaps() ([]vault.AutomaticSwapRecord, error) {
 	for _, r := range e.data.Exchange.AutomaticSwaps {
 		copy := *r
 		copy.DepositPlan.Payload = bytes.Clone(r.DepositPlan.Payload)
+		copy.BalanceChecks = append([]vault.AutomaticBalanceCheck(nil), r.BalanceChecks...)
 		copy.Beneficiary = nil // Private input is never a public recovery DTO.
 		e.normalizeUnsignedAutomaticStage(&copy)
 		result = append(result, copy)

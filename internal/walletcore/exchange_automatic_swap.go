@@ -16,6 +16,7 @@ import (
 	"localwallet/internal/journal"
 	"localwallet/internal/model"
 	"localwallet/internal/strictjson"
+	"localwallet/internal/vault"
 )
 
 type automaticSwapStep struct {
@@ -27,32 +28,33 @@ type automaticSwapStep struct {
 }
 
 type automaticSwapView struct {
-	ID                   string              `json:"id"`
-	State                string              `json:"state"`
-	Stage                int                 `json:"stage"`
-	SourceAccountID      string              `json:"sourceAccountId"`
-	SourceAssetID        string              `json:"sourceAssetId"`
-	TargetAccountID      string              `json:"targetAccountId"`
-	TargetAssetID        string              `json:"targetAssetId"`
-	WithdrawalNetwork    string              `json:"withdrawalNetwork"`
-	WithdrawalChain      string              `json:"withdrawalChain"`
-	SourceCoin           string              `json:"sourceCoin"`
-	TargetCoin           string              `json:"targetCoin"`
-	Symbol               string              `json:"symbol"`
-	Side                 string              `json:"side"`
-	Amount               string              `json:"amount"`
-	ReturnAddress        string              `json:"returnAddress"`
-	EstimatedOutput      string              `json:"estimatedOutput"`
-	MinimumOutput        string              `json:"minimumOutput"`
-	DepositFee           string              `json:"depositFee"`
-	TradeFee             string              `json:"tradeFee"`
-	MaximumWithdrawalFee string              `json:"maximumWithdrawalFee"`
-	ExpiresAt            string              `json:"expiresAt"`
-	Steps                []automaticSwapStep `json:"steps"`
-	Progress             int                 `json:"progress"`
-	Code                 string              `json:"code,omitempty"`
-	Message              string              `json:"message"`
-	OriginalDepositID    string              `json:"originalDepositId,omitempty"`
+	BalanceChecks        []vault.AutomaticBalanceCheck `json:"balanceChecks,omitempty"`
+	ID                   string                        `json:"id"`
+	State                string                        `json:"state"`
+	Stage                int                           `json:"stage"`
+	SourceAccountID      string                        `json:"sourceAccountId"`
+	SourceAssetID        string                        `json:"sourceAssetId"`
+	TargetAccountID      string                        `json:"targetAccountId"`
+	TargetAssetID        string                        `json:"targetAssetId"`
+	WithdrawalNetwork    string                        `json:"withdrawalNetwork"`
+	WithdrawalChain      string                        `json:"withdrawalChain"`
+	SourceCoin           string                        `json:"sourceCoin"`
+	TargetCoin           string                        `json:"targetCoin"`
+	Symbol               string                        `json:"symbol"`
+	Side                 string                        `json:"side"`
+	Amount               string                        `json:"amount"`
+	ReturnAddress        string                        `json:"returnAddress"`
+	EstimatedOutput      string                        `json:"estimatedOutput"`
+	MinimumOutput        string                        `json:"minimumOutput"`
+	DepositFee           string                        `json:"depositFee"`
+	TradeFee             string                        `json:"tradeFee"`
+	MaximumWithdrawalFee string                        `json:"maximumWithdrawalFee"`
+	ExpiresAt            string                        `json:"expiresAt"`
+	Steps                []automaticSwapStep           `json:"steps"`
+	Progress             int                           `json:"progress"`
+	Code                 string                        `json:"code,omitempty"`
+	Message              string                        `json:"message"`
+	OriginalDepositID    string                        `json:"originalDepositId,omitempty"`
 }
 
 // This object is session-local. Durable original payment/exchange operations
@@ -186,6 +188,7 @@ func (c *core) exchangeAutomaticSwapAt(message ipc.Message, epoch uint64) (any, 
 
 func cloneAutomaticSwapView(view automaticSwapView) automaticSwapView {
 	view.Steps = append([]automaticSwapStep(nil), view.Steps...)
+	view.BalanceChecks = append([]vault.AutomaticBalanceCheck(nil), view.BalanceChecks...)
 	return view
 }
 

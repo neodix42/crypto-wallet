@@ -53,26 +53,27 @@ type AutomaticSwapPolicy struct {
 // A recovery record is encrypted metadata, never a persistent signing grant.
 // Every new session must obtain fresh exact consent before progressing it.
 type AutomaticSwapRecord struct {
-	ID            string                `json:"id"`
-	Policy        AutomaticSwapPolicy   `json:"policy"`
-	DepositPlan   model.Plan            `json:"depositPlan"`
-	SourceAccount model.Account         `json:"sourceAccount"`
-	TargetAccount model.Account         `json:"targetAccount"`
-	SourceAsset   model.Asset           `json:"sourceAsset"`
-	TargetAsset   model.Asset           `json:"targetAsset"`
-	Endpoint      string                `json:"endpoint"`
-	CredentialID  string                `json:"credentialId"`
-	DepositDigest string                `json:"depositDigest"`
-	StageIDs      [5]string             `json:"stageIds"`
-	StageAmounts  [5]string             `json:"stageAmounts"`
-	NextStage     int                   `json:"nextStage"`
-	PendingStage  int                   `json:"pendingStage"`
-	PendingID     string                `json:"pendingId,omitempty"`
-	PendingAmount string                `json:"pendingAmount,omitempty"`
-	PreparedStage int                   `json:"preparedStage"`
-	PreparedID    string                `json:"preparedId,omitempty"`
-	Budget        string                `json:"budget"`
-	Beneficiary   *bybit.UAEBeneficiary `json:"beneficiary,omitempty"`
+	BalanceChecks []AutomaticBalanceCheck `json:"balanceChecks,omitempty"`
+	ID            string                  `json:"id"`
+	Policy        AutomaticSwapPolicy     `json:"policy"`
+	DepositPlan   model.Plan              `json:"depositPlan"`
+	SourceAccount model.Account           `json:"sourceAccount"`
+	TargetAccount model.Account           `json:"targetAccount"`
+	SourceAsset   model.Asset             `json:"sourceAsset"`
+	TargetAsset   model.Asset             `json:"targetAsset"`
+	Endpoint      string                  `json:"endpoint"`
+	CredentialID  string                  `json:"credentialId"`
+	DepositDigest string                  `json:"depositDigest"`
+	StageIDs      [5]string               `json:"stageIds"`
+	StageAmounts  [5]string               `json:"stageAmounts"`
+	NextStage     int                     `json:"nextStage"`
+	PendingStage  int                     `json:"pendingStage"`
+	PendingID     string                  `json:"pendingId,omitempty"`
+	PendingAmount string                  `json:"pendingAmount,omitempty"`
+	PreparedStage int                     `json:"preparedStage"`
+	PreparedID    string                  `json:"preparedId,omitempty"`
+	Budget        string                  `json:"budget"`
+	Beneficiary   *bybit.UAEBeneficiary   `json:"beneficiary,omitempty"`
 }
 
 func (d *Data) validateAutomaticSwaps() error {
@@ -139,6 +140,20 @@ func (d *Data) validateAutomaticSwaps() error {
 		}
 		if r.Beneficiary != nil && bybit.ValidateUAEBeneficiary(*r.Beneficiary) != nil {
 			return ErrFormat
+		}
+		if len(r.BalanceChecks) > 4 {
+			return ErrFormat
+		}
+		balanceStages := map[int]bool{}
+		for _, check := range r.BalanceChecks {
+			coin := r.SourceAsset.Symbol
+			if check.Stage >= 4 {
+				coin = r.TargetAsset.Symbol
+			}
+			if !ValidAutomaticBalanceCheck(check) || balanceStages[check.Stage] || check.Stage > r.NextStage || check.Coin != coin || check.Stage == 1 && check.OperationID != r.Policy.DepositID {
+				return ErrFormat
+			}
+			balanceStages[check.Stage] = true
 		}
 		for i, id := range r.StageIDs {
 			if i > 0 && id != "" && !exchangeHex(id, 32) || len(r.StageAmounts[i]) > 80 {

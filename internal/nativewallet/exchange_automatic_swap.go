@@ -8,6 +8,7 @@ import (
 	"localwallet/internal/amount"
 	"localwallet/internal/ipc"
 	"localwallet/internal/model"
+	"localwallet/internal/vault"
 	"localwallet/internal/webui"
 )
 
@@ -28,6 +29,7 @@ type bybitAutomaticSwapResult struct {
 	EstimatedOutput, MinimumOutput, DepositFee, TradeFee string
 	MaximumWithdrawalFee, ExpiresAt, Code, Message       string
 	Steps                                                []bybitAutomaticSwapStep
+	BalanceChecks                                        []vault.AutomaticBalanceCheck
 }
 
 type bybitAutomaticSwapUI struct {
@@ -321,6 +323,7 @@ func (a *App) bybitAutomaticSwapPage() []webui.Node {
 		progress.Children = append(progress.Children, item)
 	}
 	nodes = append(nodes, progress)
+	nodes = append(nodes, automaticSwapBalanceCheckNodes(result)...)
 	if result.State != "QUOTED" || r.uncertain {
 		nodes = append(nodes, a.button("autoSwapStatus", "Check status", a.busy))
 	}
@@ -346,6 +349,16 @@ func validAutomaticSwapResult(result bybitAutomaticSwapResult, account, source, 
 		if step.Number != index+1 || step.Label == "" {
 			return false
 		}
+	}
+	if len(result.BalanceChecks) > 4 {
+		return false
+	}
+	seen := map[int]bool{}
+	for _, check := range result.BalanceChecks {
+		if seen[check.Stage] || !vault.ValidAutomaticBalanceCheck(check) {
+			return false
+		}
+		seen[check.Stage] = true
 	}
 	return true
 }

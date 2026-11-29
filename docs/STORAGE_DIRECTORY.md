@@ -29,6 +29,10 @@ survive updates. They contain no reusable signing authority. Opening a saved flo
 is read-only; resuming requires new exact consent. Older deposits without saved
 workflow metadata use [explicit original-payment recovery](BYBIT_AUTOMATIC_RESUME.md).
 
+Optional per-stage balance comparisons retain the immutable pre-operation
+baseline and latest Funding/Unified observations in that same encrypted record.
+They grant no authority and do not change original stage IDs or spend budgets.
+
 Migration uses pinned no-follow directory handles, verifies owner-only wallet
 directories and obtains both profiles' existing single-writer locks. Concurrent
 new-version migrations serialize on the configuration directory. A busy writer,

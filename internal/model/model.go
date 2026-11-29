@@ -85,10 +85,18 @@ type Receipt struct {
 	// identity, distinct from a signed external-message identity or a linked
 	// recipient transaction. It is populated only after checking the exact
 	// signed source execution and outgoing effects; it is not delivery proof.
-	SourceTransaction string            `json:"sourceTransaction,omitempty"`
-	Timestamp         int64             `json:"timestamp,omitempty"`
-	Explorer          string            `json:"explorer,omitempty"`
-	Transfers         []HistoryTransfer `json:"transfers,omitempty"`
+	SourceTransaction string `json:"sourceTransaction,omitempty"`
+	// SourceTokenTransaction is the checked source token-wallet execution of
+	// the same confirmed transfer (TON jettons), distinct from the owner wallet.
+	SourceTokenTransaction string `json:"sourceTokenTransaction,omitempty"`
+	// NotificationTransaction is an optional recipient-owner transaction
+	// receiving the exact notification from that confirmed token transfer,
+	// through successful execution or an explicitly checked credit-only outcome.
+	// Missing notification archival data does not undo token delivery.
+	NotificationTransaction string            `json:"notificationTransaction,omitempty"`
+	Timestamp               int64             `json:"timestamp,omitempty"`
+	Explorer                string            `json:"explorer,omitempty"`
+	Transfers               []HistoryTransfer `json:"transfers,omitempty"`
 }
 
 // HistoryPage is a bounded observation, not a proof of balance or finality.

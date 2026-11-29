@@ -38,6 +38,13 @@ The original deposit is checked and never sent again. Credit checks recognize
 Bybit's Funding-pool success statuses and equivalent TON transaction-hash formats.
 [Resume and deposit-credit checks](docs/BYBIT_AUTOMATIC_RESUME.md).
 
+USDT-on-TON credit matching includes the verified sender token-wallet transaction
+as well as the owner and recipient transaction legs. Automatic Swap also saves
+Funding and Unified balances before and after the deposit, both internal moves
+and withdrawal, and displays their comparisons beneath progress. Existing
+holdings stay outside the original credited/fill budget; matching balance changes
+remain an additional check alongside the original operation's confirmed result.
+
 TON wallet IDs have separate receive addresses and histories. An older wallet may use the original subwallet-0 profile; open it if listed, or recover it under **Settings → Wallet → TON recovery profiles** using the original account index. The app never moves history between these accounts. [History checks and troubleshooting](docs/TON_HISTORY_REFRESH.md).
 
 Wallet balances refresh concurrently across up to four independent RPC authorities, with each result displayed as it arrives. Shared-provider rate limits still apply. TON recovery opens the selected profile and can restore an already stored hidden profile. Saved unresolved operations appear in a dialog after unlock or wallet selection; **Later** leaves their original records unchanged. [Behavior and verification checklist](docs/PARALLEL_REFRESH_AND_RECOVERY.md).

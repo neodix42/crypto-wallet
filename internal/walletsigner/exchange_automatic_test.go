@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"localwallet/internal/chains/evm"
 	"localwallet/internal/journal"
@@ -41,6 +42,9 @@ func TestAutomaticSwapPrivateDispatchKeepsSingleConsentAndRejectsPublicSkipFlags
 	var grant signer.AutomaticSwapGrant
 	if err != nil || json.Unmarshal(raw, &grant) != nil || grant.ID == "" || ui.confirmCalls != confirms+1 {
 		t.Fatal("private automatic workflow did not obtain exact single consent", err)
+	}
+	if _, err = handle(e, request("exchangeAutomaticBalanceCheck", map[string]any{"workflowId": grant.ID, "check": vault.AutomaticBalanceCheck{Stage: 1, OperationID: plan.ID, Coin: "ETH", BeforeFunding: "0", BeforeUnified: "0", State: "BEFORE", ObservedAt: time.Now().Unix()}}), "mainnet"); err != nil {
+		t.Fatal("private pre-send balance persistence failed", err)
 	}
 	for _, body := range []json.RawMessage{
 		json.RawMessage(`{"id":"` + plan.ID + `","workflowId":"` + grant.ID + `","skipPassword":true}`),
@@ -82,7 +86,7 @@ func TestAutomaticSwapPrivateDispatchKeepsSingleConsentAndRejectsPublicSkipFlags
 	if _, err = handle(e, request("signAutomaticDeposit", map[string]string{"workflowId": grant.ID, "id": plan.ID}), "mainnet"); err == nil {
 		t.Fatal("private resume reopened deposit signing")
 	}
-	for _, method := range []string{"exchangeAutomaticSaved", "exchangeAutomaticResume", "exchangeAutomaticRecover"} {
+	for _, method := range []string{"exchangeAutomaticSaved", "exchangeAutomaticResume", "exchangeAutomaticRecover", "exchangeAutomaticBalanceCheck"} {
 		if _, err = handle(e, request(method, map[string]any{"id": grant.ID, "skipConfirmation": true}), "mainnet"); err == nil {
 			t.Fatal("recovery accepted caller-supplied approval authority", method)
 		}

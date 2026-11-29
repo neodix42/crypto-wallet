@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"math/big"
+	"time"
 
 	"github.com/xssnick/tonutils-go/tlb"
 	"github.com/xssnick/tonutils-go/tvm/cell"
@@ -61,6 +62,35 @@ func jettonInternalBody(p model.Plan, x Payload) *cell.Cell {
 	forward := cell.BeginCell().MustStoreUInt(0, 32).MustStoreSlice([]byte(p.Memo), uint(len(p.Memo)*8)).EndCell()
 	return cell.BeginCell().MustStoreUInt(0x178d4519, 32).MustStoreUInt(query, 64).MustStoreBigCoins(amount).MustStoreAddr(own).MustStoreAddr(own).MustStoreCoins(jettonForward).MustStoreBoolBit(true).MustStoreRef(forward).EndCell()
 }
+
+// Called only for an exact message-linked recipient-owner transaction after
+// canonical source/recipient jetton execution has already proven token credit.
+// A non-bouncing one-nano notification can be credited to an uninitialized or
+// unfunded owner without running its VM. That account transaction's hash is an
+// additional index identity, never an independent token-delivery observation.
+func jettonNotificationIdentity(tx *tlb.Transaction) bool {
+	if ok, known := success(tx); known && ok {
+		return true
+	}
+	d, ordinary := tx.Description.(tlb.TransactionDescriptionOrdinary)
+	// NO_GAS/NO_STATE can set aborted even though the preceding non-bouncing
+	// credit phase remains recorded. This branch identifies that transaction;
+	// it does not interpret its skipped VM as successful token execution.
+	if !ordinary || d.Destroyed || d.ActionPhase != nil || d.BouncePhase != nil || d.CreditPhase == nil || d.CreditPhase.Credit.Coins.Nano().Cmp(new(big.Int).SetUint64(jettonForward)) != 0 || d.CreditPhase.Credit.ExtraCurrencies != nil && !d.CreditPhase.Credit.ExtraCurrencies.IsEmpty() || d.CreditPhase.DueFeesCollected != nil && d.CreditPhase.DueFeesCollected.Nano().Sign() != 0 {
+		return false
+	}
+	skipped, known := d.ComputePhase.Phase.(tlb.ComputePhaseSkipped)
+	if !known || skipped.Reason.Type != tlb.ComputeSkipReasonNoState && skipped.Reason.Type != tlb.ComputeSkipReasonNoGas || tx.IO.In == nil || tx.IO.In.MsgType != tlb.MsgTypeInternal {
+		return false
+	}
+	incoming := tx.IO.In.AsInternal()
+	if incoming.Bounce || incoming.Bounced || incoming.StateInit != nil || incoming.Amount.Nano().Cmp(new(big.Int).SetUint64(jettonForward)) != 0 || incoming.ExtraCurrencies != nil && !incoming.ExtraCurrencies.IsEmpty() {
+		return false
+	}
+	out, err := internalOutputs(tx)
+	return err == nil && len(out) == 0
+}
+
 func (a *Adapter) reconcileJetton(ctx context.Context, p model.Plan, s model.Signed, tx *tlb.Transaction) (model.Receipt, error) {
 	x, _ := payload(p)
 	r := model.Receipt{Identity: s.Identity, State: "UNKNOWN", Detail: "USDT requires the exact linked owner, source jetton and recipient jetton executions; incomplete traces do not establish delivery"}
@@ -146,6 +176,20 @@ func (a *Adapter) reconcileJetton(ctx context.Context, p model.Plan, s model.Sig
 			r.State = "CONFIRMED"
 			r.Block = hex.EncodeToString(recipientTx.Hash)
 			r.SourceTransaction = hex.EncodeToString(tx.Hash)
+			r.SourceTokenTransaction = hex.EncodeToString(sourceTx.Hash)
+			// Venues may index the source jetton execution or the recipient
+			// owner's notification transaction instead of either owner/root or
+			// recipient-jetton hash. Keep only locally decoded, exact message-
+			// linked transaction identities. This optional archival observation
+			// cannot turn a verified token delivery back into an unknown result.
+			notificationCtx, cancelNotification := context.WithTimeout(ctx, 10*time.Second)
+			notificationTx, lookupErr := a.linkedMessageTransaction(notificationCtx, p.Account.Network, p.Recipient, m)
+			cancelNotification()
+			if lookupErr == nil && notificationTx != nil {
+				if jettonNotificationIdentity(notificationTx) {
+					r.NotificationTransaction = hex.EncodeToString(notificationTx.Hash)
+				}
+			}
 			r.Detail = "Exact signed V5R1 request and hash-linked successful canonical USDT source/recipient wallet executions plus matching transfer notification verified (trusted archival RPC; no independent consensus proof)"
 			return r, nil
 		}

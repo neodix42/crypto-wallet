@@ -195,6 +195,10 @@ func (c *core) beginAutomaticSwapAt(epoch uint64, flow *automaticSwapFlow) {
 		return
 	}
 	flow.view.Steps[0].State = "running"
+	if err = c.captureAutomaticBalanceBeforeAt(ctx, epoch, client, flow, 1); err != nil {
+		c.automaticSwapFailure(epoch, flow, err)
+		return
+	}
 	flow.view.Message = "Sending the single approved deposit; its original identity will be checked until chain confirmation and exact Bybit credit."
 	result, err := c.paymentAtAutomatic("sendAutomaticDeposit", flow.plan.ID, epoch, flow.workflowID)
 	if err != nil {
@@ -239,6 +243,14 @@ func (c *core) advanceAutomaticSwapAt(epoch uint64, flow *automaticSwapFlow) {
 			return
 		}
 		flow.view.Steps[0].Detail, flow.view.Message = check.Message, check.Message
+		expected := check.TransferBudget
+		if expected == "" {
+			expected = flow.view.Amount
+		}
+		if err = c.observeAutomaticBalanceAfterAt(ctx, epoch, client, flow, 1, expected, check.Ready); err != nil {
+			c.automaticSwapFailure(epoch, flow, err)
+			return
+		}
 		if check.ReadError != "" || check.ChainState == "UNKNOWN" || check.ChainState == "FAILED" || check.ChainState == "REPLACED" || check.ChainState == "REORGED" {
 			code := check.ReadError
 			if code == "" {
@@ -278,6 +290,10 @@ func (c *core) advanceAutomaticSwapAt(epoch uint64, flow *automaticSwapFlow) {
 			return
 		}
 		step.State, flow.view.State = "running", "RUNNING"
+		if err = c.captureAutomaticBalanceBeforeAt(ctx, epoch, client, flow, flow.view.Stage); err != nil {
+			c.automaticSwapFailure(epoch, flow, err)
+			return
+		}
 		switch flow.view.Stage {
 		case 2:
 			result, err = c.automaticTransferAt(ctx, epoch, client, flow, "FUND", flow.source, flow.inputBudget, 2)
@@ -332,6 +348,10 @@ func (c *core) advanceAutomaticSwapAt(epoch uint64, flow *automaticSwapFlow) {
 		flow.outputBudget = value
 	} else if flow.view.Stage >= 4 {
 		value = flow.outputBudget
+	}
+	if err = c.observeAutomaticBalanceAfterAt(ctx, epoch, client, flow, flow.view.Stage, value, true); err != nil {
+		c.automaticSwapFailure(epoch, flow, err)
+		return
 	}
 	c.completeAutomaticStageAt(epoch, flow, value)
 }

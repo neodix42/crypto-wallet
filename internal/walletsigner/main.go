@@ -148,7 +148,7 @@ func handle(e *signer.Engine, m ipc.Message, environment string) (json.RawMessag
 	switch m.Method {
 	case "addressBook", "saveAddress", "removeAddress":
 		return handleAddressBook(e, m.Method, m.Body)
-	case "exchangeStatus", "exchangeConnect", "exchangeSelect", "exchangeDisconnect", "exchangePrepare", "exchangePrepareCurrentFunds", "exchangePrepareVenue", "exchangeAuthorize", "exchangeOperation", "exchangeCancel", "exchangeCancelConfirmed", "exchangeAuth", "exchangeUpdate", "exchangeReject", "exchangeWizardSave", "exchangeWizardCancel", "exchangeWizardDepositConfirmed", "exchangeAutomaticBegin", "exchangeAutomaticPrepare", "exchangeAutomaticAuthorize", "exchangeAutomaticAdvance", "exchangeAutomaticCancel", "exchangeAutomaticSaved", "exchangeAutomaticResume", "exchangeAutomaticRecover":
+	case "exchangeStatus", "exchangeConnect", "exchangeSelect", "exchangeDisconnect", "exchangePrepare", "exchangePrepareCurrentFunds", "exchangePrepareVenue", "exchangeAuthorize", "exchangeOperation", "exchangeCancel", "exchangeCancelConfirmed", "exchangeAuth", "exchangeUpdate", "exchangeReject", "exchangeWizardSave", "exchangeWizardCancel", "exchangeWizardDepositConfirmed", "exchangeAutomaticBegin", "exchangeAutomaticPrepare", "exchangeAutomaticAuthorize", "exchangeAutomaticAdvance", "exchangeAutomaticCancel", "exchangeAutomaticSaved", "exchangeAutomaticResume", "exchangeAutomaticRecover", "exchangeAutomaticBalanceCheck":
 		return handleExchange(e, m.Method, m.Body)
 	case "create", "import":
 		var b struct {

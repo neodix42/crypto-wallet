@@ -6,6 +6,7 @@ import (
 	"localwallet/internal/exchange/bybit"
 	"localwallet/internal/signer"
 	"localwallet/internal/strictjson"
+	"localwallet/internal/vault"
 )
 
 // These methods belong only to the inherited core/signer channel. The public
@@ -14,6 +15,14 @@ func handleExchange(e *signer.Engine, method string, raw json.RawMessage) (json.
 	var out any
 	var err error
 	switch method {
+	case "exchangeAutomaticBalanceCheck":
+		var in struct {
+			WorkflowID strictjson.Text             `json:"workflowId"`
+			Check      vault.AutomaticBalanceCheck `json:"check"`
+		}
+		if err = signer.DecodeBody(raw, &in); err == nil {
+			err = e.RecordAutomaticBalanceCheck(string(in.WorkflowID), in.Check)
+		}
 	case "exchangeAutomaticSaved":
 		if err = signer.DecodeBody(raw, &struct{}{}); err == nil {
 			out, err = e.SavedAutomaticSwaps()

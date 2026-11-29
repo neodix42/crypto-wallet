@@ -46,6 +46,7 @@ func automaticViewFromRecord(record vault.AutomaticSwapRecord) automaticSwapView
 		WithdrawalNetwork: record.TargetAccount.Network, WithdrawalChain: record.Policy.WithdrawalChain, SourceCoin: record.SourceAsset.Symbol, TargetCoin: record.TargetAsset.Symbol,
 		Symbol: record.Policy.Symbol, Side: record.Policy.Side, Amount: value, ReturnAddress: record.TargetAccount.Address, MinimumOutput: minimum, MaximumWithdrawalFee: record.Policy.MaxWithdrawalFee,
 		OriginalDepositID: record.Policy.DepositID, Message: "Saved automatic swap. Check its original operations, then Resume with fresh approval. The original deposit and submitted stages will never be sent again."}
+	view.BalanceChecks = append([]vault.AutomaticBalanceCheck(nil), record.BalanceChecks...)
 	for index, label := range []string{"Deposit to Bybit", "Funding → Unified", "Swap", "Unified → Funding", "Withdraw to selected wallet"} {
 		stepState := "pending"
 		if index < view.Progress {

@@ -9,8 +9,13 @@ Bybit can store a TON transaction hash using a different hex/base64 spelling fro
 the wallet. After filtered lookups, a bounded coin-only history scan compares the
 decoded hashes of the verified source/recipient transaction legs. The fallback
 uses Bybit's default recent 30-day range and at most ten pages of 50 records.
-The external
-message hash is never substituted for a transaction. Documented successful deposit
+The sender's token-wallet transaction is checked first for USDT. The source owner,
+source token wallet and recipient token wallet execute separate transactions;
+discarding the middle transaction can hide a credited deposit. An optional
+recipient-owner transaction is accepted only when its exact incoming notification
+is linked to the already verified token delivery. A one-nano notification credit
+can have a skipped/aborted compute phase without undoing that token delivery.
+The external message hash is never substituted for a transaction. Documented successful deposit
 statuses 3, 10012 and 70012 can establish credit; pending, reversed and review states
 cannot. Duplicate matching records and foreign hashes/destinations/memos fail closed.
 
@@ -27,6 +32,22 @@ existing minimum output, slippage and maximum fee remain binding. Submitted
 requests are reconciled by original ID; they never receive another signature.
 Only a provably unsigned cancelled draft can be replaced after fresh approval.
 Later stage budgets use only the checked original credit or actual net fills.
+
+## Additional custody balance checks
+
+The app records safe available Funding and Unified balances before the deposit,
+Funding → Unified, Unified → Funding and withdrawal, then compares them with
+fresh observations. The original baseline is immutable and the latest comparison
+is retained in the encrypted workflow record, including after restart. Progress
+shows the coin, both accounts' before/after amounts and the original operation ID.
+
+A matching increase during a deposit wait remains **WAITING** until its exact
+original exchange credit is identified. Other activity, holds or provider lag can
+make a comparison inconclusive. These observations never enlarge the approved
+amount, establish completion by themselves or cause another payment to be sent.
+Unavailable balances remain unavailable rather than zero. Identical polling does
+not rewrite the vault. A legacy recovered deposit has no historical baseline;
+the app does not fabricate one from its current balance.
 
 Encrypted records preserve policy, descriptors, original IDs and stage budgets.
 Signing authority remains in memory, expires after 30 minutes and ends on lock,
@@ -61,6 +82,12 @@ consent, changed credentials/destinations, unsigned draft recovery, cancellation
 during Resume, real prompt relay and replay rejection. Deposit tests cover hash
 spellings, documented success/reversal states, unrelated history, duplicate matches
 and bounded pagination. No real credentials or mainnet funds are used.
+
+The 1,000 USDT-on-TON → APT regression covers a pre-existing 1,535.606 USDT Funding
+balance, the observed increase to 2,535.606, exact source-token credit matching,
+stop/restart/resume without redepositing, a 1,000 USDT trade and withdrawal of only
+the actual net APT output. Separate raw-BOC and independent local TVM tests cover
+the canonical USDT trace and notification credit behavior without funded networks.
 
 ```sh
 ./scripts/with-go.sh go test -race ./internal/signer ./internal/walletsigner ./internal/walletcore ./internal/nativewallet ./internal/exchange/bybit -run 'Automatic|DepositCredit|DepositRecord|DepositHistory|CreditStatus'

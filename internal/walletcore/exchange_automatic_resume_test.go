@@ -89,6 +89,7 @@ func saveAutomaticFixtureRecord(t *testing.T, c *core, path string) vault.Automa
 		t.Fatal(err)
 	}
 	record := vault.AutomaticSwapRecord{ID: f.workflowID, Policy: automaticPolicy(f), DepositPlan: f.plan, SourceAccount: f.plan.Account, TargetAccount: target, SourceAsset: f.source, TargetAsset: f.target, Endpoint: f.status.Endpoint, CredentialID: f.status.CredentialID, DepositDigest: journal.Digest(f.plan), NextStage: f.view.Stage, Budget: f.inputBudget}
+	record.BalanceChecks = append([]vault.AutomaticBalanceCheck(nil), f.view.BalanceChecks...)
 	if record.Budget == "" {
 		record.Budget = f.view.Amount
 	}
