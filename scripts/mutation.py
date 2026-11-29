@@ -10,7 +10,7 @@ mutants=[
  ('aead-authentication','internal/vault/envelope.go','return nil, ErrUnlock','return []byte("synthetic authentication bypass"), nil','./internal/vault'),
  ('kdf-floor','internal/vault/envelope.go','p.Memory >= 64*1024','p.Memory >= 1024','./internal/vault'),
  ('chain-id','internal/chains/evm/adapter.go','if x.ChainID != n.ChainID {','if false {','./internal/chains/evm'),
- ('native-confirmation','internal/signer/engine.go','accepted := e.UI.Confirm(approvalTitle, summary)','accepted := e.UI.Confirm(approvalTitle, summary) || true','./internal/signer'),
+ ('native-confirmation','internal/signer/engine.go','accepted = e.UI.Confirm(approvalTitle, summary)','accepted = e.UI.Confirm(approvalTitle, summary) || true','./internal/signer'),
  ('changed-recipient','internal/chains/evm/adapter.go','x.To != p.Recipient || x.Value != p.Amount','false || x.Value != p.Amount','./internal/chains/evm'),
  ('foreign-change','internal/chains/decred/decred.go','if e != nil || change != x.ChangeAddress {','if e != nil || len(change)==0 {','./internal/chains/decred'),
  ('locked-signing','internal/signer/engine.go','func (e *Engine) Sign(id string) (model.Signed, error) {\n\tif !e.canAuthorize() {','func (e *Engine) Sign(id string) (model.Signed, error) {\n\tif false {','./internal/signer'),
