@@ -133,6 +133,9 @@ func (d *Data) Validate() error {
 	if err := validateExchange(d.Exchange, seen); err != nil {
 		return err
 	}
+	if err := d.validateAutomaticSwaps(); err != nil {
+		return err
+	}
 	if err := d.validateAddressBook(); err != nil {
 		return err
 	}

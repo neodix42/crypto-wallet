@@ -20,6 +20,7 @@ type bybitAutomaticSwapStep struct {
 
 type bybitAutomaticSwapResult struct {
 	ID, State, Symbol, Side                              string
+	OriginalDepositID                                    string
 	Stage, Progress                                      int
 	SourceAccountID, SourceAssetID, TargetAssetID        string
 	TargetAccountID, WithdrawalNetwork, WithdrawalChain  string
@@ -40,6 +41,7 @@ type bybitAutomaticSwapUI struct {
 	endpoint                    string
 	markets                     *freeSpotUI
 	withdrawal                  *automaticWithdrawalUI
+	saved                       automaticSwapSavedUI
 }
 
 func (a *App) bybitAutomaticData() *bybitAutomaticSwapUI {
@@ -138,13 +140,20 @@ func (a *App) bybitAutomaticSwapField(key, value string) bool {
 		return true
 	}
 	switch key {
-	case "autoSwapAccount", "autoSwapSourceAsset", "autoSwapMarket", "autoSwapSide", "autoSwapAmount", "autoSwapSlippage", "autoSwapWithdrawalNetwork", "autoSwapDestination":
+	case "autoSwapAccount", "autoSwapSourceAsset", "autoSwapMarket", "autoSwapSide", "autoSwapAmount", "autoSwapSlippage", "autoSwapWithdrawalNetwork", "autoSwapDestination", "autoSwapOriginalDeposit":
 	default:
 		return true
 	}
 	r := a.bybitAutomaticData()
 	if automaticSwapActive(r) {
 		return true // Active original requests cannot be edited or replaced.
+	}
+	if key == "autoSwapOriginalDeposit" {
+		a.selectAutomaticOriginalDeposit(value)
+		return true
+	}
+	if a.fields["autoSwapOriginalDeposit"] != "" && (key == "autoSwapAccount" || key == "autoSwapSourceAsset" || key == "autoSwapAmount") {
+		return true
 	}
 	if key == "autoSwapSide" && value != "Buy" && value != "Sell" {
 		return true
@@ -225,8 +234,9 @@ func (a *App) bybitAutomaticSwapPage() []webui.Node {
 	market := a.combo("autoSwapMarket", "Spot market", a.automaticSwapMarketOptions())
 	side := a.combo("autoSwapSide", "Buy / Sell", []webui.Option{{ID: "Buy", Text: "Buy"}, {ID: "Sell", Text: "Sell"}})
 	wallet.Disabled, from.Disabled, market.Disabled, side.Disabled = locked, locked, locked, locked
+	wallet.Disabled, from.Disabled = locked || a.fields["autoSwapOriginalDeposit"] != "", locked || a.fields["autoSwapOriginalDeposit"] != ""
 	value := a.entry("autoSwapAmount", "Amount to send ("+source.Symbol+")")
-	value.InputMode, value.Disabled = "decimal", locked
+	value.InputMode, value.Disabled = "decimal", locked || a.fields["autoSwapOriginalDeposit"] != ""
 	positive := source.ID != "" && wizardPositive(value.Value, source.Decimals)
 	if value.Value != "" && !positive {
 		value.Error = "Enter a positive amount within the selected asset's decimal precision."
@@ -237,7 +247,9 @@ func (a *App) bybitAutomaticSwapPage() []webui.Node {
 	if !validSlippage {
 		slippage.Error = "Enter a slippage limit from 0.01% to 1%."
 	}
-	nodes := []webui.Node{a.exchangeProviderSelector(), heading("Automatic Swap"), label("Send from the source wallet, swap through Bybit, and withdraw the received asset to the selected owned wallet and network. Review the full flow before Execute."), row(wallet, from), row(market, side), a.button("autoSwapRefreshMarkets", "Refresh spot markets", locked || a.state.Locked || !a.state.RecoveryConfirmed)}
+	nodes := []webui.Node{a.exchangeProviderSelector(), heading("Automatic Swap"), label("Send from the source wallet, swap through Bybit, and withdraw the received asset to the selected owned wallet and network. Review the full flow before Execute.")}
+	nodes = append(nodes, a.automaticSwapSavedNodes(locked)...)
+	nodes = append(nodes, row(wallet, from), row(market, side), a.button("autoSwapRefreshMarkets", "Refresh spot markets", locked || a.state.Locked || !a.state.RecoveryConfirmed))
 	nodes = append(nodes, a.automaticWithdrawalNodes(locked)...)
 	nodes = append(nodes, row(value, slippage))
 	nodes = append(nodes, label("Keep the wallet unlocked while the swap runs. The existing five-minute inactivity lock and closing the app stop future stages; submitted original operations remain recorded."))
@@ -262,7 +274,21 @@ func (a *App) bybitAutomaticSwapPage() []webui.Node {
 	if r.starting {
 		nodes = append(nodes, label("Awaiting approval / starting deposit…"))
 	}
-	nodes = append(nodes, label("Estimated received: "+result.EstimatedOutput+" "+result.TargetCoin), label("Minimum received: "+result.MinimumOutput+" "+result.TargetCoin), label("Deposit network fee: "+result.DepositFee), label("Estimated trading fee: "+result.TradeFee), label("Maximum withdrawal fee: "+result.MaximumWithdrawalFee+" "+result.TargetCoin))
+	if result.EstimatedOutput != "" {
+		nodes = append(nodes, label("Estimated received: "+result.EstimatedOutput+" "+result.TargetCoin))
+	}
+	if result.MinimumOutput != "" {
+		nodes = append(nodes, label("Minimum received: "+result.MinimumOutput+" "+result.TargetCoin))
+	}
+	if result.DepositFee != "" {
+		nodes = append(nodes, label("Deposit network fee: "+result.DepositFee))
+	}
+	if result.TradeFee != "" {
+		nodes = append(nodes, label("Estimated trading fee: "+result.TradeFee))
+	}
+	if result.MaximumWithdrawalFee != "" {
+		nodes = append(nodes, label("Maximum withdrawal fee: "+result.MaximumWithdrawalFee+" "+result.TargetCoin))
+	}
 	if result.State == "QUOTED" {
 		nodes = append(nodes, label("Estimate expires: "+result.ExpiresAt), a.button("autoSwapExecute", "Execute", !connected || locked || !a.automaticSwapQuoteBound(r)))
 		if !a.automaticSwapQuoteBound(r) && !r.starting {
@@ -298,6 +324,9 @@ func (a *App) bybitAutomaticSwapPage() []webui.Node {
 	if result.State != "QUOTED" || r.uncertain {
 		nodes = append(nodes, a.button("autoSwapStatus", "Check status", a.busy))
 	}
+	if automaticSwapResumable(r) {
+		nodes = append(nodes, a.button("autoSwapResume", "Resume automatic swap", a.busy || !connected), label("Resume reviews the original operations and asks for fresh approval for the remaining stages. It does not send another deposit."))
+	}
 	if automaticSwapActive(r) {
 		nodes = append(nodes, a.button("autoSwapCancel", "Stop automatic swap", a.busy), label("Stopping prevents future stages. Submitted original operations remain recorded and may still complete."))
 	}
@@ -329,6 +358,14 @@ func (a *App) bybitAutomaticSwapAction(id string) bool {
 		return true
 	}
 	r := a.bybitAutomaticData()
+	if id == "autoSwapRefreshSaved" {
+		a.startAutomaticSwapSavedRead(true)
+		return true
+	}
+	if strings.HasPrefix(id, "autoSwapOpen/") {
+		a.openSavedAutomaticSwap(strings.TrimPrefix(id, "autoSwapOpen/"))
+		return true
+	}
 	if id == "autoSwapRefreshWithdrawal" {
 		a.startAutomaticWithdrawalRoutes(true)
 		return true
@@ -345,6 +382,9 @@ func (a *App) bybitAutomaticSwapAction(id string) bool {
 			return true
 		}
 		body := map[string]string{"sourceAccountId": account.ID, "sourceAssetId": source.ID, "targetAccountId": destination.AccountID, "targetAssetId": target.ID, "withdrawalChain": destination.Chain, "amount": a.fields["autoSwapAmount"], "slippage": a.fields["autoSwapSlippage"], "symbol": a.fields["autoSwapMarket"], "side": a.fields["autoSwapSide"]}
+		if original := a.fields["autoSwapOriginalDeposit"]; original != "" {
+			body["originalDepositId"] = original
+		}
 		revision := r.revision
 		endpoint := a.exchangeEndpoint()
 		r.result, r.reason = nil, ""
@@ -353,7 +393,7 @@ func (a *App) bybitAutomaticSwapAction(id string) bool {
 			err := a.callAt(g, "exchangeAutomaticSwapQuote", body, &result)
 			requested, _ := amount.Parse(body["amount"], source.Decimals)
 			returned, amountErr := amount.Parse(result.Amount, source.Decimals)
-			if err == nil && (result.State != "QUOTED" || result.Progress != 0 || result.Symbol != body["symbol"] || result.Side != body["side"] || amountErr != nil || returned != requested || !validAutomaticSwapResult(result, account.ID, source.ID, target.ID, destination)) {
+			if err == nil && (result.State != "QUOTED" || result.Progress != 0 || result.OriginalDepositID != body["originalDepositId"] || result.Symbol != body["symbol"] || result.Side != body["side"] || amountErr != nil || returned != requested || !validAutomaticSwapResult(result, account.ID, source.ID, target.ID, destination)) {
 				err = ipc.NewRequestError("PROVIDER_INVALID_RESPONSE")
 			}
 			return func() {
@@ -376,6 +416,12 @@ func (a *App) bybitAutomaticSwapAction(id string) bool {
 		}
 	case "autoSwapStatus":
 		a.automaticSwapCall("exchangeAutomaticSwapStatus", "Read automatic swap status", false)
+	case "autoSwapResume":
+		connection, _, valid := a.freeTrackingStatus()
+		if automaticSwapResumable(r) && valid && connection.Provider == "bybit" && connection.Connected {
+			r.starting = true
+			a.automaticSwapCall("exchangeAutomaticSwapResume", "Resume automatic Bybit swap", true)
+		}
 	case "autoSwapCancel":
 		r.driving = false
 		a.automaticSwapCall("exchangeAutomaticSwapCancel", "Stop automatic Bybit swap", false)
@@ -395,7 +441,7 @@ func (a *App) automaticSwapCall(method, title string, advance bool) {
 	a.workWithFeedback(title, func(g uint64) (func(), error) {
 		err := a.callAt(g, method, map[string]string{"id": prior.ID}, &result)
 		destination := wizardDestination{AccountID: prior.TargetAccountID, AssetID: prior.TargetAssetID, Address: prior.ReturnAddress, Network: prior.WithdrawalNetwork, Chain: prior.WithdrawalChain}
-		if err == nil && (result.ID != prior.ID || result.Symbol != prior.Symbol || result.Side != prior.Side || !validAutomaticSwapResult(result, prior.SourceAccountID, prior.SourceAssetID, prior.TargetAssetID, destination)) {
+		if err == nil && (result.ID != prior.ID || result.OriginalDepositID != prior.OriginalDepositID || result.Symbol != prior.Symbol || result.Side != prior.Side || !validAutomaticSwapResult(result, prior.SourceAccountID, prior.SourceAssetID, prior.TargetAssetID, destination)) {
 			err = ipc.NewRequestError("PROVIDER_INVALID_RESPONSE")
 		}
 		return func() {
@@ -408,7 +454,7 @@ func (a *App) automaticSwapCall(method, title string, advance bool) {
 			} else if result.State != "RUNNING" && result.State != "WAITING" {
 				r.driving = false
 			} else if !r.driving {
-				r.reason = "Automatic progression remains stopped. Checking status does not restart it. Stop automatic swap to end future stage authority; original operations remain recorded."
+				r.reason = "Automatic progression remains stopped. Checking status does not restart it. Stop the automatic swap, then use Resume automatic swap to review and approve the remaining stages."
 			}
 		}, err
 	}, func(err error) {
@@ -436,6 +482,11 @@ func (a *App) automaticSwapCall(method, title string, advance bool) {
 
 func (a *App) nextBybitAutomaticSwap() bool {
 	r := a.autoSwap
+	if a.active == "exchange" && a.bybitAutomaticScreen() && !automaticSwapActive(r) && (r == nil || r.result == nil) {
+		if a.startAutomaticSwapSavedRead(false) {
+			return true
+		}
+	}
 	if r == nil || !r.driving || r.checking || r.generation != a.core.Generation() || a.busy || a.background || a.closed || a.state.Locked || !a.state.RecoveryConfirmed || r.result == nil || time.Since(r.lastTick) < 5*time.Second {
 		return false
 	}

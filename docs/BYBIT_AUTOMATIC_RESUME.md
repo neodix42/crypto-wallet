@@ -1,0 +1,67 @@
+# Resume an Automatic Swap
+
+Automatic Swap distinguishes an original on-chain payment from Bybit's credited
+deposit record. A confirmation email and an exchange balance do not identify the
+exact credited payment. The app matches the checked transaction, coin, network,
+destination and memo, then applies the original amount, fee and review restrictions.
+
+Bybit can store a TON transaction hash using a different hex/base64 spelling from
+the wallet. After filtered lookups, a bounded coin-only history scan compares the
+decoded hashes of the verified source/recipient transaction legs. The fallback
+uses Bybit's default recent 30-day range and at most ten pages of 50 records.
+The external
+message hash is never substituted for a transaction. Documented successful deposit
+statuses 3, 10012 and 70012 can establish credit; pending, reversed and review states
+cannot. Duplicate matching records and foreign hashes/destinations/memos fail closed.
+
+## A swap created with this version
+
+1. Open **Exchange → Bybit → Automatic Swap**.
+2. Select **Open saved swap** for the intended original workflow.
+3. Inspect its original stage IDs and progress, then select **Resume automatic swap**.
+4. Approve the exact remaining route, amounts and limits in the fresh dialog.
+
+Opening saved progress is read-only. Resume rechecks the selected account,
+credentials, owned destination, Bybit network and withdrawal eligibility. The
+existing minimum output, slippage and maximum fee remain binding. Submitted
+requests are reconciled by original ID; they never receive another signature.
+Only a provably unsigned cancelled draft can be replaced after fresh approval.
+Later stage budgets use only the checked original credit or actual net fills.
+
+Encrypted records preserve policy, descriptors, original IDs and stage budgets.
+Signing authority remains in memory, expires after 30 minutes and ends on lock,
+restart or Stop. No action automatically restores it. A new Stop during Resume
+preflight or consent prevents further progression. A failed or ambiguous original
+request remains explicit and cannot be replaced automatically.
+
+## An older swap stopped while waiting for deposit credit
+
+Older versions saved the original payment but kept the automatic route only in
+memory. That route cannot be reconstructed reliably after an update.
+
+1. Open Automatic Swap and refresh saved swaps if needed.
+2. Under **Deposit to use**, select the existing payment by amount, asset,
+   network and original operation ID. Its source and amount remain fixed.
+3. Select the intended Spot market/direction and owned withdrawal wallet/network.
+4. Select **Estimate swap**, then **Execute**, and approve recovery of the existing
+   deposit and the newly selected remaining route.
+
+Recovery does not prepare, sign or submit another deposit. It verifies that the
+original signed payment matches the authenticated Bybit destination/memo and
+checks its original chain result and exact Bybit credit. A deposit already linked
+to a saved workflow must use that workflow's Resume. Legacy recovery is refused
+when later recorded debits make its unconsumed provenance ambiguous. Existing
+Step-by-Step current-funds actions retain their separate approvals.
+
+## Verification
+
+Synthetic provider and encrypted-vault tests cover legacy recovery without another
+payment, restart at each of five stages, pending-request reconciliation, declined
+consent, changed credentials/destinations, unsigned draft recovery, cancellation
+during Resume, real prompt relay and replay rejection. Deposit tests cover hash
+spellings, documented success/reversal states, unrelated history, duplicate matches
+and bounded pagination. No real credentials or mainnet funds are used.
+
+```sh
+./scripts/with-go.sh go test -race ./internal/signer ./internal/walletsigner ./internal/walletcore ./internal/nativewallet ./internal/exchange/bybit -run 'Automatic|DepositCredit|DepositRecord|DepositHistory|CreditStatus'
+```

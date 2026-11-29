@@ -3,6 +3,7 @@ package signer
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"localwallet/internal/amount"
@@ -17,19 +18,7 @@ import (
 // AutomaticSwapPolicy is accepted only on the trusted core/signer pipe after
 // the exact deposit plan has passed ordinary chain preparation. It grants one
 // ordered workflow, never arbitrary no-confirm signing or a reusable POST key.
-type AutomaticSwapPolicy struct {
-	DepositID           string `json:"depositId"`
-	TargetAccountID     string `json:"targetAccountId"`
-	TargetAssetID       string `json:"targetAssetId"`
-	WithdrawalChain     string `json:"withdrawalChain,omitempty"`
-	WithdrawalChainType string `json:"withdrawalChainType,omitempty"`
-	WithdrawalContract  string `json:"withdrawalContract,omitempty"`
-	Symbol              string `json:"symbol"`
-	Side                string `json:"side"`
-	Slippage            string `json:"slippage"`
-	MaxWithdrawalFee    string `json:"maxWithdrawalFee"`
-	MinimumReceive      string `json:"minimumReceive"`
-}
+type AutomaticSwapPolicy = vault.AutomaticSwapPolicy
 
 type AutomaticSwapGrant struct {
 	ID        string `json:"id"`
@@ -37,6 +26,7 @@ type AutomaticSwapGrant struct {
 }
 
 type automaticSwapAuthorization struct {
+	record                                  *vault.AutomaticSwapRecord
 	owner                                   *vault.Data
 	exchange                                *vault.ExchangeData
 	policy                                  AutomaticSwapPolicy
@@ -72,20 +62,61 @@ func (e *Engine) automaticSwapCurrent(cap *automaticSwapAuthorization) bool {
 }
 
 func (e *Engine) BeginAutomaticSwap(policy AutomaticSwapPolicy) (AutomaticSwapGrant, error) {
+	return e.beginAutomaticSwap(policy, false)
+}
+
+func (e *Engine) RecoverAutomaticSwap(policy AutomaticSwapPolicy) (AutomaticSwapGrant, error) {
+	return e.beginAutomaticSwap(policy, true)
+}
+
+func (e *Engine) beginAutomaticSwap(policy AutomaticSwapPolicy, recovery bool) (AutomaticSwapGrant, error) {
 	if e.automaticSwap != nil || !e.canAuthorize() || !exchangeDecimal(policy.MinimumReceive, true) || !exchangeDecimal(policy.MaxWithdrawalFee, false) || policy.DepositID == "" || policy.TargetAccountID == "" || policy.TargetAssetID == "" {
 		return AutomaticSwapGrant{}, ErrDenied
 	}
+	if e.data.Exchange != nil {
+		if len(e.data.Exchange.AutomaticSwaps) >= 100 {
+			return AutomaticSwapGrant{}, ErrDenied
+		}
+		for _, saved := range e.data.Exchange.AutomaticSwaps {
+			if saved.Policy.DepositID == policy.DepositID {
+				return AutomaticSwapGrant{}, ErrDenied
+			}
+		}
+	}
 	deposit := e.bybitDepositPreparations[policy.DepositID]
-	if deposit == nil {
-		return AutomaticSwapGrant{}, ErrDenied
+	var op *journal.Operation
+	var err error
+	if recovery {
+		if e.data.Exchange == nil || e.data.Exchange.Selected() != "bybit" {
+			return AutomaticSwapGrant{}, ErrDenied
+		}
+		credential := e.data.Exchange.Credential("bybit")
+		if credential == nil {
+			return AutomaticSwapGrant{}, ErrDenied
+		}
+		op, err = e.automaticOriginalDeposit(policy.DepositID)
+		if err != nil {
+			return AutomaticSwapGrant{}, err
+		}
+		if wizard := e.data.Exchange.Wizard; wizard != nil && wizard.DepositOperation == policy.DepositID && (wizard.TransferOperation != "" || wizard.SwapOperation != "" || wizard.WithdrawOperation != "") {
+			return AutomaticSwapGrant{}, ErrDenied
+		}
+		if e.legacyAutomaticDepositMayBeSpent(*op, vault.ExchangeCredentialID(credential)) {
+			return AutomaticSwapGrant{}, ErrDenied
+		}
+		deposit = &bybitDepositAuthorization{endpoint: credential.Endpoint, credential: vault.ExchangeCredentialID(credential)}
+	} else {
+		if deposit == nil {
+			return AutomaticSwapGrant{}, ErrDenied
+		}
+		op, err = e.bybitDepositOperation(deposit, "PREPARED", deposit.generation)
+		if err != nil {
+			return AutomaticSwapGrant{}, err
+		}
 	}
 	switch deposit.endpoint {
 	case "https://api.bybit.tr", "https://api.bybit.kz", "https://api.bybit.eu", "https://api.bybit.id":
 		return AutomaticSwapGrant{}, ErrDenied
-	}
-	op, err := e.bybitDepositOperation(deposit, "PREPARED", deposit.generation)
-	if err != nil {
-		return AutomaticSwapGrant{}, err
 	}
 	source, sourceAsset, err := e.exchangeAsset(op.Plan.Account.ID, op.Plan.Asset)
 	target, targetAsset, targetErr := e.exchangeAsset(policy.TargetAccountID, policy.TargetAssetID)
@@ -136,17 +167,40 @@ func (e *Engine) BeginAutomaticSwap(policy AutomaticSwapPolicy) (AutomaticSwapGr
 		summary += fmt.Sprintf("Bybit withdrawal chain: %s (%s)\nWithdrawal token contract: %s\n", policy.WithdrawalChain, policy.WithdrawalChainType, policy.WithdrawalContract)
 	}
 	summary += exchangeBeneficiarySummary(cap.beneficiary)
-	if !e.UI.Confirm("Execute automatic Bybit swap", summary) || !e.canAuthorize() || e.data != owner || owner.Generation != generation || e.data.Exchange != cap.exchange {
+	title := "Execute automatic Bybit swap"
+	if recovery {
+		title = "Resume existing Bybit deposit"
+		summary = "Resume only the existing signed deposit " + op.Plan.ID + ". No new deposit will be signed or sent. Its original transaction must be reconciled and exact credit verified before the remaining stages. These destination and price/fee bounds are being approved now.\n\n" + summary
+		summary = strings.Replace(summary, "1. Send this exact deposit to Bybit Funding.", "1. Reconcile only the existing deposit and its exact Bybit credit.", 1)
+	}
+	if !e.UI.Confirm(title, summary) || !e.canAuthorize() || e.data != owner || owner.Generation != generation || e.data.Exchange != cap.exchange {
 		return AutomaticSwapGrant{}, ErrDenied
 	}
-	checked, err := e.bybitDepositOperation(deposit, "PREPARED", deposit.generation)
+	var checked *journal.Operation
+	if recovery {
+		checked, err = e.automaticOriginalDeposit(policy.DepositID)
+	} else {
+		checked, err = e.bybitDepositOperation(deposit, "PREPARED", deposit.generation)
+	}
 	if err != nil || checked.Digest != originalDigest {
 		return AutomaticSwapGrant{}, ErrDenied
 	}
+	if recovery {
+		cap.pendingStage, cap.pendingID, cap.pendingAmount = 1, policy.DepositID, depositAmount
+	}
+	cap.record = &vault.AutomaticSwapRecord{ID: cap.id, Policy: policy, DepositPlan: op.Plan, SourceAccount: source, TargetAccount: target, SourceAsset: sourceAsset, TargetAsset: targetAsset, Endpoint: cap.endpoint, CredentialID: cap.credential, DepositDigest: cap.depositDigest, Beneficiary: cap.beneficiary}
+	cap.record.StageIDs[0] = policy.DepositID
+	e.data.Exchange.AutomaticSwaps = append(e.data.Exchange.AutomaticSwaps, cap.record)
 	e.automaticSwap = cap
 	if !e.automaticSwapCurrent(cap) {
 		e.automaticSwap = nil
 		return AutomaticSwapGrant{}, ErrDenied
+	}
+	if err = e.persist(); err != nil {
+		return AutomaticSwapGrant{}, err
+	}
+	if !recovery {
+		deposit.generation = e.data.Generation
 	}
 	return AutomaticSwapGrant{ID: cap.id, ExpiresAt: cap.expires}, nil
 }
@@ -270,6 +324,9 @@ func (e *Engine) PrepareAutomaticExchange(workflowID string, stage int, intent E
 		_ = e.CancelExchange(operation.ID)
 		return vault.ExchangeOperation{}, ErrDenied
 	}
+	if err = e.persist(); err != nil {
+		return vault.ExchangeOperation{}, err
+	}
 	return operation, nil
 }
 
@@ -302,9 +359,13 @@ func (e *Engine) AdvanceAutomaticSwap(workflowID string, stage int, id, value st
 			return ErrDenied
 		}
 	}
+	cap.record.StageAmounts[stage-1] = value
 	cap.budget, cap.pendingAmount, cap.pendingID = value, "", ""
 	cap.preparedID, cap.preparedStage = "", 0
 	cap.pendingStage, cap.nextStage = 0, stage+1
+	if err := e.persist(); err != nil {
+		return err
+	}
 	if stage == 5 {
 		e.automaticSwap = nil
 	}

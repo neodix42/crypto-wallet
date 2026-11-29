@@ -21,6 +21,14 @@ import (
 // Public-only child fixtures model the private capability transport. Actual
 // capability matching, consent and signing are covered in signer tests.
 const automaticChildBranches = `
+ elif method=='exchangeAutomaticSaved':output=state.get('automaticRecords',[])
+ elif method=='exchangeAutomaticResume':
+  state['automaticResumes']=state.get('automaticResumes',0)+1
+  output={'id':body['id'],'expiresAt':int(time.time())+1800}
+ elif method=='exchangeAutomaticRecover':
+  state['automaticRecoveries']=state.get('automaticRecoveries',0)+1
+  state['automaticPolicy']=body['policy']
+  output={'id':'cccccccccccccccccccccccccccccccc','expiresAt':int(time.time())+1800}
  elif method=='exchangeAutomaticBegin':
   state['automaticBegins']=state.get('automaticBegins',0)+1
   state['automaticPolicy']=body

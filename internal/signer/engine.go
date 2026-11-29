@@ -168,6 +168,7 @@ func (e *Engine) persist() (result error) {
 	if e.data == nil || e.persistFailed {
 		return ErrDenied
 	}
+	e.checkpointAutomaticSwap()
 	e.data.Generation++
 	plain, err := e.data.Encode()
 	if err != nil {

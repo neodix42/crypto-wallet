@@ -30,6 +30,14 @@ Saved credentials remain encrypted across updates and failed connection checks;
 Settings distinguishes saved credentials from a verified connection.
 [Connection and timestamp handling](docs/EXCHANGE.md#connect-a-bybit-account).
 
+Stopped Automatic Swaps can be opened from **Saved automatic swaps** and resumed
+after fresh approval, including after an update. For an older swap stopped while
+waiting for deposit credit, select its original payment under **Deposit to use**,
+choose the intended market and withdrawal wallet, then Estimate and Execute.
+The original deposit is checked and never sent again. Credit checks recognize
+Bybit's Funding-pool success statuses and equivalent TON transaction-hash formats.
+[Resume and deposit-credit checks](docs/BYBIT_AUTOMATIC_RESUME.md).
+
 TON wallet IDs have separate receive addresses and histories. An older wallet may use the original subwallet-0 profile; open it if listed, or recover it under **Settings → Wallet → TON recovery profiles** using the original account index. The app never moves history between these accounts. [History checks and troubleshooting](docs/TON_HISTORY_REFRESH.md).
 
 Wallet balances refresh concurrently across up to four independent RPC authorities, with each result displayed as it arrives. Shared-provider rate limits still apply. TON recovery opens the selected profile and can restore an already stored hidden profile. Saved unresolved operations appear in a dialog after unlock or wallet selection; **Later** leaves their original records unchanged. [Behavior and verification checklist](docs/PARALLEL_REFRESH_AND_RECOVERY.md).

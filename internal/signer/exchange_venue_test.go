@@ -25,6 +25,10 @@ func TestVenueSpotExactApprovalWorksWithoutOwnedAssetAndPersistsOriginalIdentity
 		t.Run(side, func(t *testing.T) {
 			e, ui, _ := exchangeEngine(t) // Only Ethereum wallets: neither DOGE nor BTC is an owned descriptor.
 			intent := venueSwapIntent(side)
+			// A three-digit UID can appear by chance in the unrelated random
+			// operation ID displayed for approval. Use a distinct long fixture
+			// for this privacy assertion rather than matching random ID digits.
+			intent.Venue.UID = "827364918205736491"
 			op, err := e.PrepareVenueExchange(intent)
 			if err != nil || op.Venue == nil || op.AccountID != "" || op.AssetID != "" || op.Digest != vault.ExchangeDigest(op) {
 				t.Fatal("typed venue preparation", op, err)
@@ -47,7 +51,7 @@ func TestVenueSpotExactApprovalWorksWithoutOwnedAssetAndPersistsOriginalIdentity
 					t.Fatal("approval lost exact authority", field, summary)
 				}
 			}
-			if strings.Contains(summary, "Wallet network:") || strings.Contains(summary, "123") {
+			if strings.Contains(summary, "Wallet network:") || strings.Contains(summary, intent.Venue.UID) {
 				t.Fatal("venue approval invented wallet identity or leaked private UID", summary)
 			}
 			req := exchangeRequest(op)
@@ -81,7 +85,7 @@ func TestVenueSpotExactApprovalWorksWithoutOwnedAssetAndPersistsOriginalIdentity
 				if err != nil {
 					t.Fatal(err)
 				}
-				if bytes.Contains(raw, []byte(`"uid":"123"`)) || bytes.Contains(raw, []byte(exchangeTestSecret)) {
+				if bytes.Contains(raw, []byte(`"uid":"`+intent.Venue.UID+`"`)) || bytes.Contains(raw, []byte(exchangeTestSecret)) {
 					t.Fatal("private venue identity outside encryption")
 				}
 			}

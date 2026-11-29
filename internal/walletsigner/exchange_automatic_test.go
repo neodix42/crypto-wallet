@@ -9,6 +9,7 @@ import (
 	"localwallet/internal/journal"
 	"localwallet/internal/model"
 	"localwallet/internal/signer"
+	"localwallet/internal/vault"
 )
 
 func TestAutomaticSwapPrivateDispatchKeepsSingleConsentAndRejectsPublicSkipFlags(t *testing.T) {
@@ -63,6 +64,27 @@ func TestAutomaticSwapPrivateDispatchKeepsSingleConsentAndRejectsPublicSkipFlags
 	for _, method := range []string{"exchangeAutomaticPrepare", "exchangeAutomaticAuthorize", "exchangeAutomaticAdvance", "exchangeAutomaticCancel"} {
 		if _, err := handle(e, request(method, map[string]any{"workflowId": "wrong", "skipConfirmation": true}), "mainnet"); err == nil {
 			t.Fatal("generic confirmation bypass was accepted", method)
+		}
+	}
+	raw, err = handle(e, request("exchangeAutomaticSaved", struct{}{}), "mainnet")
+	var saved []vault.AutomaticSwapRecord
+	if err != nil || json.Unmarshal(raw, &saved) != nil || len(saved) != 1 || saved[0].ID != grant.ID || saved[0].StageIDs[0] != plan.ID {
+		t.Fatal("private read lost the encrypted workflow checkpoint", err)
+	}
+	if _, err = handle(e, request("exchangeAutomaticCancel", map[string]string{"workflowId": grant.ID}), "mainnet"); err != nil {
+		t.Fatal(err)
+	}
+	confirms = ui.confirmCalls
+	raw, err = handle(e, request("exchangeAutomaticResume", map[string]string{"id": grant.ID}), "mainnet")
+	if err != nil || json.Unmarshal(raw, &grant) != nil || ui.confirmCalls != confirms+1 {
+		t.Fatal("private resume omitted fresh exact consent", err)
+	}
+	if _, err = handle(e, request("signAutomaticDeposit", map[string]string{"workflowId": grant.ID, "id": plan.ID}), "mainnet"); err == nil {
+		t.Fatal("private resume reopened deposit signing")
+	}
+	for _, method := range []string{"exchangeAutomaticSaved", "exchangeAutomaticResume", "exchangeAutomaticRecover"} {
+		if _, err = handle(e, request(method, map[string]any{"id": grant.ID, "skipConfirmation": true}), "mainnet"); err == nil {
+			t.Fatal("recovery accepted caller-supplied approval authority", method)
 		}
 	}
 }

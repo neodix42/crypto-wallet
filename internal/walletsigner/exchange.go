@@ -14,6 +14,24 @@ func handleExchange(e *signer.Engine, method string, raw json.RawMessage) (json.
 	var out any
 	var err error
 	switch method {
+	case "exchangeAutomaticSaved":
+		if err = signer.DecodeBody(raw, &struct{}{}); err == nil {
+			out, err = e.SavedAutomaticSwaps()
+		}
+	case "exchangeAutomaticResume":
+		var in struct {
+			ID strictjson.Text `json:"id"`
+		}
+		if err = signer.DecodeBody(raw, &in); err == nil {
+			out, err = e.ResumeAutomaticSwap(string(in.ID))
+		}
+	case "exchangeAutomaticRecover":
+		var in struct {
+			Policy signer.AutomaticSwapPolicy `json:"policy"`
+		}
+		if err = signer.DecodeBody(raw, &in); err == nil {
+			out, err = e.RecoverAutomaticSwap(in.Policy)
+		}
 	case "exchangeAutomaticBegin":
 		var in signer.AutomaticSwapPolicy
 		if err = signer.DecodeBody(raw, &in); err == nil {

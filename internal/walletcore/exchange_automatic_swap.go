@@ -13,6 +13,7 @@ import (
 	"localwallet/internal/amount"
 	"localwallet/internal/exchange/bybit"
 	"localwallet/internal/ipc"
+	"localwallet/internal/journal"
 	"localwallet/internal/model"
 	"localwallet/internal/strictjson"
 )
@@ -51,6 +52,7 @@ type automaticSwapView struct {
 	Progress             int                 `json:"progress"`
 	Code                 string              `json:"code,omitempty"`
 	Message              string              `json:"message"`
+	OriginalDepositID    string              `json:"originalDepositId,omitempty"`
 }
 
 // This object is session-local. Durable original payment/exchange operations
@@ -59,6 +61,7 @@ type automaticSwapFlow struct {
 	mu                                            sync.Mutex
 	active                                        atomic.Bool
 	cancelled                                     atomic.Bool
+	cancelSequence                                atomic.Uint64
 	view                                          automaticSwapView
 	epoch                                         uint64
 	status                                        exchangePrivateStatus
@@ -71,21 +74,29 @@ type automaticSwapFlow struct {
 	workflowID                                    string
 	grantExpiry                                   time.Time
 	inputBudget, outputBudget                     string
+	recoverDeposit                                bool
 }
 
 type automaticSwapQuoteRequest struct {
-	SourceAccountID strictjson.Text `json:"sourceAccountId"`
-	SourceAssetID   strictjson.Text `json:"sourceAssetId"`
-	TargetAccountID strictjson.Text `json:"targetAccountId,omitempty"`
-	TargetAssetID   strictjson.Text `json:"targetAssetId"`
-	WithdrawalChain strictjson.Text `json:"withdrawalChain,omitempty"`
-	Amount          strictjson.Text `json:"amount"`
-	Slippage        strictjson.Text `json:"slippage"`
-	Symbol          strictjson.Text `json:"symbol,omitempty"`
-	Side            strictjson.Text `json:"side,omitempty"`
+	SourceAccountID   strictjson.Text `json:"sourceAccountId"`
+	SourceAssetID     strictjson.Text `json:"sourceAssetId"`
+	TargetAccountID   strictjson.Text `json:"targetAccountId,omitempty"`
+	TargetAssetID     strictjson.Text `json:"targetAssetId"`
+	WithdrawalChain   strictjson.Text `json:"withdrawalChain,omitempty"`
+	Amount            strictjson.Text `json:"amount"`
+	Slippage          strictjson.Text `json:"slippage"`
+	Symbol            strictjson.Text `json:"symbol,omitempty"`
+	Side              strictjson.Text `json:"side,omitempty"`
+	OriginalDepositID strictjson.Text `json:"originalDepositId,omitempty"`
 }
 
 func (c *core) exchangeAutomaticSwapAt(message ipc.Message, epoch uint64) (any, error) {
+	if message.Method == "exchangeAutomaticSwapList" {
+		if strictjson.Decode(message.Body, &struct{}{}) != nil {
+			return nil, ipc.NewRequestError("INVALID_ARGUMENT")
+		}
+		return c.listAutomaticSwapsAt(epoch)
+	}
 	if message.Method == "exchangeAutomaticSwapQuote" {
 		var request automaticSwapQuoteRequest
 		if strictjson.Decode(message.Body, &request) != nil || !exactExchangeModeField(message.Body, "symbol") || !exactExchangeModeField(message.Body, "side") || !exactExchangeModeField(message.Body, "targetAccountId") || !exactExchangeModeField(message.Body, "withdrawalChain") {
@@ -118,17 +129,30 @@ func (c *core) exchangeAutomaticSwapAt(message ipc.Message, epoch uint64) (any, 
 	flow := c.automaticSwap
 	valid := c.active && c.epoch == epoch && flow != nil && flow.epoch == epoch && flow.view.ID == string(request.ID)
 	c.mu.Unlock()
+	if !valid && (message.Method == "exchangeAutomaticSwapStatus" || message.Method == "exchangeAutomaticSwapResume") {
+		var err error
+		flow, err = c.restoreAutomaticSwapAt(epoch, string(request.ID))
+		if err != nil {
+			return nil, err
+		}
+		valid = true
+	}
 	if !valid {
 		return nil, ipc.NewRequestError("EXCHANGE_STATE_INVALID")
 	}
+	cancelSequence := flow.cancelSequence.Load()
 	if message.Method == "exchangeAutomaticSwapCancel" {
 		// Set before waiting for an in-flight read: no later stage may begin.
+		flow.cancelSequence.Add(1)
 		flow.cancelled.Store(true)
 	}
 	flow.mu.Lock()
 	defer flow.mu.Unlock()
 	if message.Method == "exchangeAutomaticSwapStatus" {
 		return cloneAutomaticSwapView(flow.view), nil
+	}
+	if message.Method == "exchangeAutomaticSwapResume" {
+		return c.resumeAutomaticSwapAt(epoch, flow, cancelSequence)
 	}
 	if flow.cancelled.Load() {
 		c.stopAutomaticSwapAt(epoch, flow, "CANCELLED", "", "Automatic swap stopped. Original submitted operations remain in history; none will be resent.")
@@ -144,7 +168,11 @@ func (c *core) exchangeAutomaticSwapAt(message ipc.Message, epoch uint64) (any, 
 			c.stopAutomaticSwapAt(epoch, flow, "STOPPED", "EXCHANGE_STATE_INVALID", "The quote expired. Create a fresh quote before executing.")
 			return cloneAutomaticSwapView(flow.view), nil
 		}
-		c.beginAutomaticSwapAt(epoch, flow)
+		if flow.recoverDeposit {
+			c.recoverAutomaticSwapAt(epoch, flow)
+		} else {
+			c.beginAutomaticSwapAt(epoch, flow)
+		}
 		return cloneAutomaticSwapView(flow.view), nil
 	}
 	if message.Method != "exchangeAutomaticSwapTick" {
@@ -209,6 +237,19 @@ func (c *core) quoteAutomaticSwapAt(epoch uint64, request automaticSwapQuoteRequ
 	if err != nil || input == "0" {
 		return automaticSwapView{}, ipc.NewRequestError("INVALID_ARGUMENT")
 	}
+	var original *journal.Operation
+	if request.OriginalDepositID != "" {
+		var op journal.Operation
+		if err := c.childCallAt(epoch, "operation", struct {
+			ID string `json:"id"`
+		}{string(request.OriginalDepositID)}, &op); err != nil {
+			return automaticSwapView{}, err
+		}
+		if op.Plan.ID != string(request.OriginalDepositID) || op.Plan.Account.ID != accountID || op.Plan.Asset != sourceID || op.Plan.Amount != input || op.Signed == nil || op.Digest != journal.Digest(op.Plan) || op.State != "CONFIRMED" && op.State != "SUBMITTED" && op.State != "UNKNOWN" {
+			return automaticSwapView{}, ipc.NewRequestError("EXCHANGE_STATE_INVALID")
+		}
+		original = &op
+	}
 	side, quoteCoin, tradeAsset := "Sell", target.Symbol, source.ID
 	selectedSymbol := string(request.Symbol)
 	if request.Symbol != "" || request.Side != "" {
@@ -255,6 +296,9 @@ func (c *core) quoteAutomaticSwapAt(epoch uint64, request automaticSwapQuoteRequ
 		return automaticSwapView{}, err
 	}
 	info := deposit.info
+	if original != nil && (original.Plan.Recipient != deposit.deposit.Address || original.Plan.Memo != deposit.deposit.Tag) {
+		return automaticSwapView{}, ipc.NewRequestError("EXCHANGE_STATE_INVALID")
+	}
 	if !info.IsMaster || info.UTA != 1 || !exchangePermission(info, "AccountTransfer") || !exchangePermission(info, "SpotTrade") || !exchangePermission(info, "Withdraw") {
 		return automaticSwapView{}, ipc.NewRequestError("EXCHANGE_WIZARD_PERMISSIONS")
 	}
@@ -309,11 +353,16 @@ func (c *core) quoteAutomaticSwapAt(epoch uint64, request automaticSwapQuoteRequ
 	if err != nil {
 		return automaticSwapView{}, err
 	}
-	plan, err := adapter.Prepare(ctx, account, model.Transfer{AccountID: accountID, Asset: sourceID, Recipient: deposit.deposit.Address, Amount: input, Memo: deposit.deposit.Tag})
+	var plan model.Plan
+	if original != nil {
+		plan = original.Plan
+	} else {
+		plan, err = adapter.Prepare(ctx, account, model.Transfer{AccountID: accountID, Asset: sourceID, Recipient: deposit.deposit.Address, Amount: input, Memo: deposit.deposit.Tag})
+	}
 	if err != nil {
 		return automaticSwapView{}, exchangeReadFailure("WALLET_FEE", err)
 	}
-	if plan.Account.ID != accountID || plan.Asset != sourceID || plan.Amount != input || plan.Recipient != deposit.deposit.Address || plan.Memo != deposit.deposit.Tag || adapter.ValidatePlan(plan) != nil {
+	if plan.Account.ID != accountID || plan.Asset != sourceID || plan.Amount != input || plan.Recipient != deposit.deposit.Address || plan.Memo != deposit.deposit.Tag || original == nil && adapter.ValidatePlan(plan) != nil {
 		return automaticSwapView{}, ipc.NewRequestError("CHAIN_DATA_INVALID")
 	}
 	if plan.ID == "" {
@@ -323,10 +372,10 @@ func (c *core) quoteAutomaticSwapAt(epoch uint64, request automaticSwapQuoteRequ
 		}
 	}
 	quoteExpiry := time.Now().Add(time.Minute)
-	if plan.Expires == 0 {
+	if original == nil && plan.Expires == 0 {
 		plan.Expires = quoteExpiry.Unix()
 	}
-	if expiry := time.Unix(plan.Expires, 0); expiry.Before(quoteExpiry) {
+	if expiry := time.Unix(plan.Expires, 0); original == nil && expiry.Before(quoteExpiry) {
 		quoteExpiry = expiry
 	}
 	if !quoteExpiry.After(time.Now()) {
@@ -351,6 +400,11 @@ func (c *core) quoteAutomaticSwapAt(epoch uint64, request automaticSwapQuoteRequ
 	flow := &automaticSwapFlow{epoch: epoch, status: status, plan: plan, source: source, target: target, side: side, quoteCoin: quoteCoin, slippage: string(request.Slippage), minimumTradeOutput: minimum, withdrawChain: chain, withdrawPrecision: uint8(precision), quoteExpiry: quoteExpiry}
 	flow.view = automaticSwapView{ID: id, State: "QUOTED", Stage: 1, SourceAccountID: accountID, SourceAssetID: sourceID, TargetAccountID: targetAccountID, TargetAssetID: targetID, WithdrawalNetwork: targetAccount.Network, WithdrawalChain: chain.Chain, SourceCoin: source.Symbol, TargetCoin: target.Symbol, Amount: value, ReturnAddress: targetAccount.Address, EstimatedOutput: estimatedOutput, MinimumOutput: minimumOutput, DepositFee: feeText, TradeFee: tradeFee + " " + target.Symbol, MaximumWithdrawalFee: withdrawFee, ExpiresAt: quoteExpiry.UTC().Format(time.RFC3339), Message: "Review this complete workflow and selected withdrawal wallet/network before Execute. Quote creates no payment or reservation. Locking or restarting stops automation; original operations remain in history."}
 	flow.view.Symbol, flow.view.Side = selectedSymbol, side
+	if original != nil {
+		flow.recoverDeposit = true
+		flow.view.OriginalDepositID = plan.ID
+		flow.view.Message = "Resume from the selected original deposit after fresh approval. The deposit will only be checked; it will not be signed or sent again."
+	}
 	for index, label := range []string{"Deposit to Bybit", "Funding → Unified", "Swap", "Unified → Funding", "Withdraw to selected wallet"} {
 		flow.view.Steps = append(flow.view.Steps, automaticSwapStep{Number: index + 1, Label: label, State: "pending"})
 	}

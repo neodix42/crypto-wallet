@@ -79,14 +79,20 @@ func (c *core) automaticWithdrawalAt(ctx context.Context, epoch uint64, client e
 	}
 	debit := flow.outputBudget
 	if debit == "" {
-		received, receivedErr := exchangeAtomic(flow.view.EstimatedOutput)
-		fee, feeErr := exchangeAtomic(flow.view.MaximumWithdrawalFee)
-		if receivedErr != nil || feeErr != nil {
-			return quote, chain, ipc.NewRequestError("EXCHANGE_STATE_INVALID")
-		}
-		debit, err = exchangeDecimal(new(big.Int).Add(received, fee))
-		if err != nil {
-			return quote, chain, err
+		if flow.view.EstimatedOutput == "" {
+			// Restored records retain the approved lower bound, not a stale
+			// indicative price. Validate the route against that saved bound.
+			debit = flow.minimumTradeOutput
+		} else {
+			received, receivedErr := exchangeAtomic(flow.view.EstimatedOutput)
+			fee, feeErr := exchangeAtomic(flow.view.MaximumWithdrawalFee)
+			if receivedErr != nil || feeErr != nil {
+				return quote, chain, ipc.NewRequestError("EXCHANGE_STATE_INVALID")
+			}
+			debit, err = exchangeDecimal(new(big.Int).Add(received, fee))
+			if err != nil {
+				return quote, chain, err
+			}
 		}
 	}
 	if !exchangeAtLeast(debit, chain.WithdrawMin) || chain.WithdrawMax != "-1" && !exchangeAtLeast(chain.WithdrawMax, debit) {

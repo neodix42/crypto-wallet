@@ -293,7 +293,7 @@ func ValidateAuthRequest(r AuthRequest) error {
 		// No remark, beneficiary or address input is sent to the provider.
 		valid = keys([]string{"chain", "addressType", "limit"}, "cursor") && identifier(q.Get("chain"), 40) && q.Get("addressType") == "0" && q.Get("limit") == "50"
 	case "/v5/asset/deposit/query-record":
-		valid = keys([]string{"coin", "txID", "limit"}, "cursor") && coinName(q.Get("coin")) && transactionID(q.Get("txID")) && q.Get("limit") == "50"
+		valid = keys([]string{"coin", "limit"}, "txID", "cursor") && coinName(q.Get("coin")) && (q.Get("txID") == "" || transactionID(q.Get("txID"))) && q.Get("limit") == "50"
 	}
 	if !valid {
 		return ErrInvalidRequest

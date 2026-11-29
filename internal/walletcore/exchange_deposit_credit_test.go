@@ -5,6 +5,8 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"strconv"
+	"strings"
 	"testing"
 
 	"localwallet/internal/exchange"
@@ -181,5 +183,91 @@ func TestExchangeWizardExactCreditDoesNotDependOnUnsupportedAlternateEncoding(t 
 	out, err := c.handle(message("exchangeDepositCheck", map[string]string{"wizardId": w.ID}))
 	if err != nil || !out.(exchangeDepositCheck).Ready || calls != 1 {
 		t.Fatal("redundant alternate query hid a complete exact match", err)
+	}
+}
+
+func TestExchangeWizardTONCreditFindsExactTransactionAfterEmptyProviderFilters(t *testing.T) {
+	for _, encoding := range []string{"uppercase-hex", "url-base64", "raw-url-base64", "raw-base64", "foreign-transaction", "wrong-memo", "duplicate"} {
+		t.Run(encoding, func(t *testing.T) {
+			c, api, adapter, w := tonCreditCoordinator(t)
+			raw, _ := hex.DecodeString(adapter.receipt.Block)
+			identity := strings.ToUpper(adapter.receipt.Block)
+			switch encoding {
+			case "url-base64":
+				identity = base64.URLEncoding.EncodeToString(raw)
+			case "raw-url-base64":
+				identity = base64.RawURLEncoding.EncodeToString(raw)
+			case "raw-base64":
+				identity = base64.RawStdEncoding.EncodeToString(raw)
+			case "foreign-transaction":
+				identity = strings.Repeat("cd", 32)
+			}
+			queries, scans := 0, 0
+			api.depositPage = func(tx, cursor string) (bybit.DepositPage, error) {
+				queries++
+				if tx != "" {
+					return bybit.DepositPage{Rows: []bybit.DepositRecord{}}, nil
+				}
+				scans++
+				if cursor == "" {
+					return bybit.DepositPage{Rows: []bybit.DepositRecord{{ID: "unrelated", Coin: "GRAM", Chain: "TON", TxID: strings.Repeat("ab", 32), Amount: "6", Status: 3, ToAddress: api.deposit.Address, DepositType: "0"}}, NextPageCursor: "next"}, nil
+				}
+				if cursor != "next" {
+					t.Fatal("scan invented a pagination token")
+				}
+				r := bybit.DepositRecord{ID: "exact-original", Coin: "GRAM", Chain: "TON", Amount: "6", TxID: identity, Status: 3, ToAddress: api.deposit.Address, DepositType: "0"}
+				if encoding == "wrong-memo" {
+					r.Tag = "another-payment"
+				}
+				rows := []bybit.DepositRecord{r}
+				if encoding == "duplicate" {
+					r.ID = "second-original"
+					rows = append(rows, r)
+				}
+				return bybit.DepositPage{Rows: rows}, nil
+			}
+			out, err := c.handle(message("exchangeDepositCheck", map[string]string{"wizardId": w.ID}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			check := out.(exchangeDepositCheck)
+			want := encoding != "foreign-transaction" && encoding != "wrong-memo" && encoding != "duplicate"
+			if check.Ready != want || queries != 6 || scans != 2 || api.posts != 0 || adapter.submits != 1 || want && check.TransferBudget != "6" {
+				t.Fatalf("coin scan lost exact original attribution or sent funds: %+v, queries=%d scans=%d", check, queries, scans)
+			}
+		})
+	}
+}
+
+func TestExchangeWizardDepositCreditUsesDocumentedFinalStates(t *testing.T) {
+	for _, status := range []int{0, 1, 2, 3, 4, 7, 10011, 10012, 70011, 70012, 70013} {
+		c, api, adapter, w := tonCreditCoordinator(t)
+		api.depositPage = func(tx, cursor string) (bybit.DepositPage, error) {
+			return bybit.DepositPage{Rows: []bybit.DepositRecord{{ID: "original", Coin: "GRAM", Chain: "TON", Amount: "6", TxID: adapter.receipt.Block, Status: status, ToAddress: api.deposit.Address, DepositType: "0"}}}, nil
+		}
+		out, err := c.handle(message("exchangeDepositCheck", map[string]string{"wizardId": w.ID}))
+		if err != nil || out.(exchangeDepositCheck).Ready != bybit.DepositCredited(status) || api.posts != 0 || adapter.submits != 1 {
+			t.Fatal("pending/reversed credit advanced, or final credited state rejected", status, err)
+		}
+	}
+}
+
+func TestExchangeWizardTONRecentCreditScanRemainsBounded(t *testing.T) {
+	c, api, adapter, w := tonCreditCoordinator(t)
+	scans := 0
+	api.depositPage = func(tx, cursor string) (bybit.DepositPage, error) {
+		if tx != "" {
+			return bybit.DepositPage{Rows: []bybit.DepositRecord{}}, nil
+		}
+		scans++
+		return bybit.DepositPage{Rows: []bybit.DepositRecord{}, NextPageCursor: strconv.Itoa(scans)}, nil
+	}
+	out, err := c.handle(message("exchangeDepositCheck", map[string]string{"wizardId": w.ID}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := out.(exchangeDepositCheck)
+	if check.Ready || !strings.Contains(check.ReadError, "PAGINATION") || scans != 10 || api.posts != 0 || adapter.submits != 1 {
+		t.Fatal("incomplete recent scan claimed credit or escaped its bound", check, scans)
 	}
 }

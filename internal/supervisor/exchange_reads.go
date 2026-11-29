@@ -6,7 +6,7 @@ import (
 )
 
 func exchangeReadMethod(method string) bool {
-	return method == "exchangeInventory" || method == "exchangeDepositPreview" || method == "exchangeFundingBalances" || method == "exchangeWithdrawOptions" || method == "exchangeTransferOptions" || method == "exchangeSpotCatalogue" || method == "exchangeSpotQuote" || method == "exchangeRecentSwaps"
+	return method == "exchangeAutomaticSwapList" || method == "exchangeInventory" || method == "exchangeDepositPreview" || method == "exchangeFundingBalances" || method == "exchangeWithdrawOptions" || method == "exchangeTransferOptions" || method == "exchangeSpotCatalogue" || method == "exchangeSpotQuote" || method == "exchangeRecentSwaps"
 }
 
 // CallExchangeReadAt can stop only a selected venue observation. It grants no

@@ -648,6 +648,12 @@ func (c *core) exchangeDepositCheckModeAt(epoch uint64, ctx context.Context, cli
 			return readFailure("DEPOSIT_CREDIT", &exchangeDepositCreditError{Field: "TRANSACTION"})
 		}
 		check.TransactionID = identities[0]
+		// Bybit's optional txID filter compares its stored representation.
+		// A TON index may use URL-safe/raw base64 or uppercase hex, so an
+		// empty filtered result must not prevent binary identity comparison.
+		// The final bounded coin-only scan still matches only the verified
+		// source/recipient transaction hashes, never the message hash/balance.
+		queries = append(queries, "")
 	}
 	var matched *bybit.DepositRecord
 	for _, query := range queries {
@@ -661,7 +667,10 @@ func (c *core) exchangeDepositCheckModeAt(epoch uint64, ctx context.Context, cli
 			for _, record := range result.Rows {
 				sameTx := record.TxID == query
 				if account.Family == "ton" {
-					sameTx = exchangeSameTONHash(record.TxID, query)
+					sameTx = false
+					for _, identity := range identities {
+						sameTx = sameTx || exchangeSameTONHash(record.TxID, identity)
+					}
 				}
 				if !sameTx {
 					continue
@@ -717,7 +726,7 @@ func (c *core) exchangeDepositCheckModeAt(epoch uint64, ctx context.Context, cli
 	if budgetErr != nil {
 		return readFailure("DEPOSIT_CREDIT", &exchangeDepositCreditError{Field: "FEE"})
 	}
-	if matched.Status != 3 || matched.DepositType != "0" || matched.TravelRuleStatus != 0 {
+	if !bybit.DepositCredited(matched.Status) || matched.DepositType != "0" || matched.TravelRuleStatus != 0 {
 		check.Message = "Bybit reports this deposit pending, restricted or under review. Complete any required checks with Bybit; no transfer is authorized."
 		return check, nil
 	}

@@ -168,13 +168,13 @@ func parseDepositRecord(row json.RawMessage, coin, txID string) (DepositRecord, 
 		// URL component or signing payload.
 		{"ID", boundedText(d.ID, 128, false)},
 		{"COIN", d.Coin == coin},
-		{"TRANSACTION", SameDepositTransactionHash(d.TxID, txID)},
+		{"TRANSACTION", transactionID(d.TxID) && (txID == "" || SameDepositTransactionHash(d.TxID, txID))},
 		{"CHAIN", identifier(d.Chain, 40)},
 		{"AMOUNT", decimal(d.Amount, true)},
 		{"ADDRESS", boundedText(d.ToAddress, 256, false)},
 		{"SOURCE", boundedText(d.FromAddress, 256, true)},
 		{"MEMO", boundedText(d.Tag, 120, true)},
-		{"STATUS", d.Status >= 0 && d.Status <= 100},
+		{"STATUS", d.Status >= 0 && d.Status <= 100 || d.Status == 10011 || d.Status == 10012 || d.Status == 70011 || d.Status == 70012 || d.Status == 70013},
 		{"FEE", d.DepositFee == "" || decimal(d.DepositFee, false)},
 		{"TIME", boundedText(d.SuccessAt, 32, true)},
 		{"CONFIRMATIONS", boundedText(d.Confirmations, 64, true)},
@@ -187,3 +187,7 @@ func parseDepositRecord(row json.RawMessage, coin, txID string) (DepositRecord, 
 	}
 	return d, nil
 }
+
+// DepositCredited accepts only documented final credited outcomes. A rollback
+// being processed, a reversed credit or manual review cannot advance a workflow.
+func DepositCredited(status int) bool { return status == 3 || status == 10012 || status == 70012 }

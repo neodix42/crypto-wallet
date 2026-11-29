@@ -14,6 +14,7 @@ import (
 // root. API credentials and remote-operation history are not derived from the
 // recovery phrase and are never included in public wallet snapshots.
 type ExchangeData struct {
+	AutomaticSwaps      []*AutomaticSwapRecord `json:"automaticSwaps,omitempty"`
 	Credentials         *ExchangeCredentials   `json:"credentials,omitempty"`
 	SelectedProvider    string                 `json:"selectedProvider,omitempty"`
 	ProviderCredentials []*ExchangeCredentials `json:"providerCredentials,omitempty"`
@@ -116,6 +117,7 @@ func (d *ExchangeData) Destroy() {
 	d.Operations = nil
 	d.Wizard = nil
 	d.WizardCredentialID = ""
+	d.AutomaticSwaps = nil
 }
 
 // ExchangeDigest authenticates the immutable approval intent. Status and the

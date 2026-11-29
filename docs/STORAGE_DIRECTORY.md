@@ -23,6 +23,12 @@ Settings shows that credentials are saved and can be checked again without
 re-entry. The installer replaces managed application files separately from this
 profile directory.
 
+Automatic Swap recovery records are also encrypted with the vault: approved
+policy, source/destination descriptors, original stage IDs and verified budgets
+survive updates. They contain no reusable signing authority. Opening a saved flow
+is read-only; resuming requires new exact consent. Older deposits without saved
+workflow metadata use [explicit original-payment recovery](BYBIT_AUTOMATIC_RESUME.md).
+
 Migration uses pinned no-follow directory handles, verifies owner-only wallet
 directories and obtains both profiles' existing single-writer locks. Concurrent
 new-version migrations serialize on the configuration directory. A busy writer,

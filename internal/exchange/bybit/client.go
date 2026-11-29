@@ -613,7 +613,10 @@ func (c *Client) WithdrawalRecords(ctx context.Context, coin, id, cursor string)
 func (c *Client) DepositRecords(ctx context.Context, coin, txID, cursor string) (DepositPage, error) {
 	var raw map[string]json.RawMessage
 	r := DepositPage{Rows: []DepositRecord{}}
-	q := url.Values{"coin": {coin}, "txID": {txID}, "limit": {"50"}}
+	q := url.Values{"coin": {coin}, "limit": {"50"}}
+	if txID != "" {
+		q.Set("txID", txID)
+	}
 	if e := c.get(ctx, "/v5/asset/deposit/query-record", cursorQuery(q, cursor), true, &raw); e != nil {
 		return r, depositRecordResponseError(e)
 	}

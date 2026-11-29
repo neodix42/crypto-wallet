@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"strconv"
 	"strings"
 	"testing"
@@ -223,5 +224,37 @@ func TestDepositRecordDiagnosticsClassifyMalformedEnvelopeAndRetainNumericProvid
 	}
 	if strings.Contains((&DepositRecordError{Field: depositResponseCanary}).Error(), depositResponseCanary) {
 		t.Fatal("a diagnostic category was treated as printable provider text")
+	}
+}
+
+func TestRecentDepositScanOmitsTransactionFilterAndPreservesExactRowIdentity(t *testing.T) {
+	row := depositRecordDiagnosticFixture(t)
+	other := depositRecordDiagnosticFixture(t)
+	other["id"], other["txID"] = "unrelated-deposit", strings.Repeat("cd", 32)
+	body, _ := json.Marshal(map[string]any{"rows": []any{other, row}, "nextPageCursor": ""})
+	client := testClient(t, `{}`)
+	client.http.Transport = roundTripFunc(func(request *http.Request) (*http.Response, error) {
+		if request.Method != "GET" || request.URL.Path != "/v5/asset/deposit/query-record" || request.URL.RawQuery != "coin=GRAM&cursor=next-page&limit=50" || request.Header.Get("X-BAPI-SIGN") == "" {
+			t.Fatal("recent deposit read did not retain bounded authenticated coin scope")
+		}
+		return resultResponse(string(body)), nil
+	})
+	page, err := client.DepositRecords(context.Background(), "GRAM", "", "next-page")
+	if err != nil || len(page.Rows) != 2 || page.Rows[0].TxID != other["txID"] || page.Rows[1].TxID != row["txID"] {
+		t.Fatal("coin scan changed transaction identities", err)
+	}
+}
+
+func TestDepositRollbackAndFundingStatusesPreserveDocumentedFinality(t *testing.T) {
+	for _, status := range []int{0, 1, 2, 3, 4, 7, 10011, 10012, 70011, 70012, 70013} {
+		row := depositRecordDiagnosticFixture(t)
+		row["status"] = status
+		page, err := depositRecordDiagnosticRead(t, map[string]any{"rows": []any{row}}, "")
+		if err != nil || len(page.Rows) != 1 || page.Rows[0].Status != status {
+			t.Fatal("documented deposit state rejected or changed", status, err)
+		}
+		if DepositCredited(status) != (status == 3 || status == 10012 || status == 70012) {
+			t.Fatal("pending or reversed deposit became final credit", status)
+		}
 	}
 }

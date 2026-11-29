@@ -1,5 +1,14 @@
 # Security requirements and threat model
 
+Owner Automatic Swap resume amendment (2026-11-29): encrypted workflow records
+may survive stop, lock, restart and update, but authority never does. An explicit
+Resume obtains fresh exact consent for the saved route and remaining bounds,
+reconciles original signed stage IDs, and never signs another deposit or replays
+a submitted POST. Older stopped-at-deposit flows require explicit original-payment
+selection and newly approved destination/limits; ambiguous previously consumed
+legacy deposits are refused. This supersedes the previous lack of a resume path,
+preserving every original journal, identity, budget and inactivity-lock check.
+
 Owner withdrawal-destination amendment (2026-11-29): Automatic Swap may return the received asset to a separately selected owned wallet/network in the same account group. Approval binds the distinct source deposit and target account, address, network, asset contract and exact Bybit withdrawal chain. No new address is accepted from renderer text. Route eligibility and fee/amount bounds are rechecked before the deposit and before withdrawal; unavailable/unknown destinations cannot authorize execution. This supersedes the earlier same-source-address restriction only.
 
 Owner Automatic Swap amendment (2026-11-29): the user's single Execute approval may authorize one bounded Bybit workflow across five ordered stages. It is carried only by a private, expiring, current-session signer capability bound to the original immutable deposit, exact source/target/network/address and credential, spend/slippage/output/fee limits and one original operation per stage. This exception does not expose generic no-confirmation signing or authorize retries. Read-only estimates create no reservations. Exact original confirmations and deposit credit govern advancement; fees and actual fill proceeds determine later quantities. Error, ambiguity, stop, expiry, lock or restart halts further writes and preserves existing records. The normal inactivity lock is unchanged. Automated tests use synthetic providers and disposable fixtures, never user secrets or mainnet funds.
