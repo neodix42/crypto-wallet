@@ -1,5 +1,16 @@
 # Implementation and release evidence
 
+## Bybit internal-transfer status cursors — 2026-11-29
+
+Funding↔Unified status reads now accept the documented nonempty pagination
+cursor without weakening exact transfer validation. HTTP-through-coordinator
+regressions cover APT/USDT in both directions and original-ID recovery without
+resubmission. PASS: full affected exchange/core/native/IPC suites, focused races,
+vet, five Bybit client mutation checks and portable build. Logs and scope are in
+[the acknowledgement checklist](BYBIT_ACKNOWLEDGEMENTS_HISTORY.md).
+Live authenticated account verification is NOT_RUN; no user secrets or funds
+were used. Earlier release/GUI evidence below is historical.
+
 ## Bybit acknowledgements and compact transaction tables — 2026-11-04
 
 Acknowledged Bybit requests remain pending through unverifiable asynchronous

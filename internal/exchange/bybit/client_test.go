@@ -107,7 +107,7 @@ func methodFixtures() []methodFixture {
 			return e
 		}},
 		{"transfer", `{"transferId":"` + fixtureUUID + `","status":"PENDING"}`, func(c *Client) error { _, e := c.Transfer(ctx, fixtureTransfer()); return e }},
-		{"transferstatus", `{"list":[{"transferId":"` + fixtureUUID + `","coin":"ETH","amount":"0.1","fromAccountType":"FUND","toAccountType":"UNIFIED","status":"SUCCESS","timestamp":"1700000000000"}],"nextPageCursor":""}`, func(c *Client) error {
+		{"transferstatus", `{"list":[{"transferId":"` + fixtureUUID + `","coin":"ETH","amount":"0.1","fromAccountType":"FUND","toAccountType":"UNIFIED","status":"SUCCESS","timestamp":"1700000000000"}],"nextPageCursor":"eyJtaW5JRCI6MTM1ODQ2OCwibWF4SUQiOjEzNTg0Njh9"}`, func(c *Client) error {
 			v, e := c.TransferStatus(ctx, fixtureUUID)
 			if e == nil && v == nil {
 				return errors.New("missing transfer")
@@ -302,7 +302,7 @@ func TestMissingMalformedAndForeignTypedResults(t *testing.T) {
 		"order":          {strings.Replace(methodFixtures()[8].result, `"marketUnit":"baseCoin"`, `"marketUnit":"quoteCoin"`, 1), strings.Replace(methodFixtures()[8].result, `"nextPageCursor":""`, `"nextPageCursor":"unexpected"`, 1)},
 		"executions":     {strings.Replace(methodFixtures()[9].result, `"execFee":"0.02895"`, `"execFee":"-1"`, 1)},
 		"transfer":       {`{"transferId":"` + fixtureUUID + `","status":"made-up"}`},
-		"transferstatus": {strings.Replace(methodFixtures()[11].result, `"amount":"0.1"`, `"amount":"0"`, 1), strings.Replace(methodFixtures()[11].result, `"nextPageCursor":""`, `"nextPageCursor":"unexpected"`, 1)},
+		"transferstatus": {strings.Replace(methodFixtures()[11].result, `"amount":"0.1"`, `"amount":"0"`, 1), strings.Replace(methodFixtures()[11].result, `"nextPageCursor":"eyJtaW5JRCI6MTM1ODQ2OCwibWF4SUQiOjEzNTg0Njh9"`, `"nextPageCursor":"invalid\ncursor"`, 1)},
 		"withdraw":       {`{"id":"invalid\nID"}`},
 		"withdrawstatus": {strings.Replace(methodFixtures()[13].result, `"coin":"ETH"`, `"coin":"TON"`, 1)},
 		"depositstatus":  {strings.Replace(methodFixtures()[14].result, `"txID":"abcdef1234"`, `"txID":"foreign"`, 1)},

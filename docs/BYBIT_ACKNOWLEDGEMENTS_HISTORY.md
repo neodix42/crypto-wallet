@@ -31,10 +31,26 @@ open their reason dialog, including a rejection after initial acknowledgement.
 See Bybit's primary contracts for [asynchronous order creation](https://bybit-exchange.github.io/docs/v5/order/create-order),
 [order records](https://bybit-exchange.github.io/docs/v5/order/realtime),
 [executions](https://bybit-exchange.github.io/docs/v5/order/execution) and
-[internal transfer records](https://bybit-exchange.github.io/docs/v5/asset/transfer/query-inter-transfer).
+[internal transfer records](https://bybit-exchange.github.io/docs/v5/asset/transfer/inter-transfer-list).
 No authenticated response from the reported account was inspected, so this
 diagnoses the proven acknowledgement-loss bug without claiming its private
 follow-up response shape or cause.
+
+The transfer-status follow-up correction (2026-11-29) fixes another demonstrated
+parser defect: the reader required an empty `nextPageCursor`, although Bybit's
+documented response includes a nonempty cursor alongside a successful record.
+The reader now accepts bounded, control-free cursor metadata while requiring
+at most one record with the exact queried UUID. The coordinator still checks
+the original coin, amount and direction before confirming completion. Invalid
+cursors, duplicate/foreign records and mismatched payloads remain unresolved.
+No pagination request or transfer resubmission is needed to verify that exact
+record. Empty lists still provide no completion proof.
+
+Synthetic HTTP-through-coordinator tests cover APT and USDT in both directions,
+and pending-record recovery with the original identity and one POST only.
+Client tests cover every documented status, missing records, cursor bounds and
+malformed/ambiguous responses. These reproduce the invalid-response error before
+the fix; the reported account's private responses were not inspected.
 
 Recent withdrawals show one canonical lowercase status word. The adjacent Info
 icon exposes the complete safe reason, code, raw status, source, original IDs
@@ -56,6 +72,7 @@ approval addresses and receive-address copying are unchanged.
 
 | State | Scope |
 |---|---|
+| PASS | 2026-11-29 cursor correction: full exchange-provider, coordinator, native-wallet and IPC suites; affected transfer/acknowledgement races; vet; all five existing Bybit client mutants killed; portable build including TypeScript. `reports/bybit-transfer-cursor-tests.log`, `reports/bybit-transfer-cursor-race.log`, `reports/bybit-transfer-cursor-vet.log`, `reports/bybit-transfer-cursor-mutations.log`, `reports/bybit-transfer-cursor-build.log`. This local fixture evidence does not establish live account acceptance. |
 | PASS | Coordinator matrix for Funding→Unified, Unified→Funding, spot and withdrawal: missing/transient/malformed/foreign follow-up, durable PENDING/ID, later exact proof with one POST only, legacy recovery and truly lost acknowledgement. Reported 5 USDT Buy units and gross/net fee arithmetic are checked; inconsistent converted quantities are refused. |
 | PASS | Complete Bybit client/coordinator/IPC tests, focused races and vet. Current documented fee-detail and exact transfer schemas are checked without relaxing production parsing. `reports/bybit-ack-core-all-final.log`, `reports/bybit-ack-race.log`, `reports/bybit-ack-vet.log`. |
 | PASS | All 185 frontend tests and TypeScript checks: compact peers across networks, exact comment text/escaping, icon-only safe Explorer routing and one-word withdrawal status/accessible Info. `reports/transaction-table-frontend-literal-final.log`, `reports/transaction-table-typecheck-literal-final.log`. |

@@ -29,6 +29,9 @@ type bybitCoreWire struct {
 	balanceQueries []url.Values
 	posts          int
 	transfer       bybit.TransferRequest
+	transferCursor string
+	transferFields map[string]string
+	transferReads  []url.Values
 	order          bybit.SpotOrder
 	withdrawal     bybit.WithdrawalRequest
 }
@@ -132,7 +135,12 @@ func (w *bybitCoreWire) RoundTrip(request *http.Request) (*http.Response, error)
 			chain := map[string]string{"chain": "TON", "chainType": "TON", "contractAddress": ton.USDTMaster, "chainDeposit": "1", "chainWithdraw": "1", "confirmation": "1", "safeConfirmNumber": "1", "depositMin": "0", "withdrawMin": "1", "withdrawMax": "100000", "withdrawFee": "0.1", "withdrawPercentageFee": "0", "minAccuracy": "6"}
 			return w.response(request, map[string]any{"rows": []any{map[string]any{"coin": "USDT", "name": "Tether", "chains": []any{chain}}}})
 		case "/v5/asset/transfer/query-inter-transfer-list":
-			return w.response(request, map[string]any{"list": []any{map[string]string{"transferId": w.transfer.TransferID, "coin": w.transfer.Coin, "amount": w.transfer.Amount, "fromAccountType": w.transfer.FromAccountType, "toAccountType": w.transfer.ToAccountType, "status": "SUCCESS"}}, "nextPageCursor": ""})
+			w.transferReads = append(w.transferReads, query)
+			row := map[string]string{"transferId": w.transfer.TransferID, "coin": w.transfer.Coin, "amount": w.transfer.Amount, "fromAccountType": w.transfer.FromAccountType, "toAccountType": w.transfer.ToAccountType, "status": "SUCCESS"}
+			for field, value := range w.transferFields {
+				row[field] = value
+			}
+			return w.response(request, map[string]any{"list": []any{row}, "nextPageCursor": w.transferCursor})
 		case "/v5/order/realtime":
 			return w.response(request, map[string]any{"category": "spot", "list": []any{map[string]string{"orderId": "public-order", "orderLinkId": w.order.OrderLinkID, "symbol": w.order.Symbol, "side": w.order.Side, "orderType": "Market", "marketUnit": w.order.MarketUnit, "isLeverage": "0", "qty": w.order.Qty, "orderStatus": "New", "cumExecQty": "0", "cumExecValue": "0", "avgPrice": "0"}}, "nextPageCursor": ""})
 		case "/v5/asset/withdraw/query-record":
@@ -262,6 +270,83 @@ func TestBybitDocumentedHTTPBalancesReachCoreForBothMovesVVVSpotAndTONUSDTWithdr
 				}
 				if action == "withdraw" && (wire.withdrawal.Coin != "USDT" || wire.withdrawal.Chain != "TON" || wire.withdrawal.Address != "UQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAJKZ" || wire.withdrawal.Amount != "10" || wire.withdrawal.AccountType != "FUND") {
 					t.Fatal("withdrawal changed its owned network/destination or source", wire.withdrawal)
+				}
+			})
+		}
+	}
+}
+
+func TestBybitHTTPTransferWithCursorConfirmsBothDirectionsAndSelectedCoins(t *testing.T) {
+	for _, from := range []string{"FUND", "UNIFIED"} {
+		for _, coin := range []string{"APT", "USDT"} {
+			t.Run(from+"/"+coin, func(t *testing.T) {
+				c, wire, path := wireBybitCoordinator(t, "funding", "omitted")
+				wire.transferCursor = "eyJtaW5JRCI6MTIzLCJtYXhJRCI6MTIzfQ=="
+				out, err := c.handle(message("exchangeVenueTransfer", map[string]string{"coin": coin, "amount": "10", "fromAccountType": from}))
+				if err != nil {
+					t.Fatal(err)
+				}
+				result := out.(exchangeResult)
+				if result.State != "CONFIRMED" || result.Code != "" || result.RemoteID != wire.transfer.TransferID || wire.posts != 1 || independentExchangeOperationCount(t, path) != 1 {
+					t.Fatal("exact successful transfer with pagination metadata was not confirmed", result, wire.posts)
+				}
+				operation := readPublicState(t, path)["exchangeOps"].([]any)[0].(map[string]any)
+				var payload bybit.TransferRequest
+				if err := json.Unmarshal([]byte(operation["payload"].(string)), &payload); err != nil {
+					t.Fatal(err)
+				}
+				to := map[string]string{"FUND": "UNIFIED", "UNIFIED": "FUND"}[from]
+				if operation["id"] != result.ID || operation["state"] != "CONFIRMED" || operation["externalId"] != result.RemoteID || payload != wire.transfer || payload.Coin != coin || payload.Amount != "10" || payload.FromAccountType != from || payload.ToAccountType != to {
+					t.Fatal("transfer status changed the original durable identity or payload", operation, payload)
+				}
+				if len(wire.transferReads) != 1 || wire.transferReads[0].Get("transferId") != payload.TransferID || wire.transferReads[0].Get("limit") != "50" {
+					t.Fatal("status lookup did not use the exact original transfer ID", wire.transferReads)
+				}
+			})
+		}
+	}
+}
+
+func TestBybitHTTPTransferCursorPreservesPendingUntilExactReadOnlyRecovery(t *testing.T) {
+	for _, from := range []string{"FUND", "UNIFIED"} {
+		for _, failure := range []string{"cursor", "transferId", "coin", "amount", "direction"} {
+			t.Run(from+"/"+failure, func(t *testing.T) {
+				c, wire, path := wireBybitCoordinator(t, "funding", "omitted")
+				wire.transferCursor = "opaque-cursor"
+				switch failure {
+				case "cursor":
+					wire.transferCursor = "invalid\ncursor"
+				case "direction":
+					wire.transferFields = map[string]string{"fromAccountType": map[string]string{"FUND": "UNIFIED", "UNIFIED": "FUND"}[from], "toAccountType": from}
+				default:
+					wire.transferFields = map[string]string{failure: map[string]string{"transferId": "00000000-0000-0000-0000-000000000099", "coin": "USDT", "amount": "11"}[failure]}
+				}
+				out, err := c.handle(message("exchangeVenueTransfer", map[string]string{"coin": "APT", "amount": "10", "fromAccountType": from}))
+				if err != nil {
+					t.Fatal(err)
+				}
+				first := out.(exchangeResult)
+				before := readPublicState(t, path)["exchangeOps"].([]any)[0].(map[string]any)
+				if first.State != "PENDING" || first.Code != "EXCHANGE_READ_TRANSFER_STATUS__PROVIDER_INVALID_RESPONSE" || first.RemoteID != wire.transfer.TransferID || before["state"] != "PENDING" || before["externalId"] != first.RemoteID || wire.posts != 1 {
+					t.Fatal("invalid follow-up certified completion or erased the acknowledgement", first, before)
+				}
+				wire.transferCursor, wire.transferFields = "opaque-cursor", nil
+				out, err = c.handle(message("exchangeReconcile", map[string]string{"id": first.ID, "provider": "bybit"}))
+				if err != nil {
+					t.Fatal(err)
+				}
+				final := out.(exchangeResult)
+				after := readPublicState(t, path)["exchangeOps"].([]any)[0].(map[string]any)
+				if final.State != "CONFIRMED" || final.Code != "" || final.ID != first.ID || final.RemoteID != first.RemoteID || after["state"] != "CONFIRMED" || after["externalId"] != first.RemoteID || before["payload"] != after["payload"] || before["digest"] != after["digest"] || wire.posts != 1 || independentExchangeOperationCount(t, path) != 1 {
+					t.Fatal("read-only recovery replaced or resubmitted the original transfer", first, final, after, wire.posts)
+				}
+				if len(wire.transferReads) != 2 {
+					t.Fatal("unexpected transfer status reads", wire.transferReads)
+				}
+				for _, query := range wire.transferReads {
+					if query.Get("transferId") != wire.transfer.TransferID || query.Get("limit") != "50" {
+						t.Fatal("read-only recovery changed the original request identity", query)
+					}
 				}
 			})
 		}

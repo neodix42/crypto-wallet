@@ -526,7 +526,9 @@ func (c *Client) TransferStatus(ctx context.Context, id string) (*TransferRecord
 	if e := c.get(ctx, "/v5/asset/transfer/query-inter-transfer-list", url.Values{"transferId": {id}, "limit": {"50"}}, true, &r); e != nil {
 		return nil, e
 	}
-	if r.List == nil || len(r.List) > 1 || r.NextPageCursor != "" {
+	// Bybit can return a cursor alongside the single UUID-filtered record.
+	// Validate that metadata without treating its presence as a foreign result.
+	if r.List == nil || len(r.List) > 1 || !validCursor(r.NextPageCursor) {
 		return nil, ErrInvalidResponse
 	}
 	if len(r.List) == 0 {
