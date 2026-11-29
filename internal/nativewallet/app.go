@@ -384,7 +384,9 @@ func (a *App) tick() {
 		return
 	}
 	if a.bybitAutomaticScreen() && a.active == "exchange" {
-		a.nextBybitAutomaticMarket()
+		if !a.nextBybitAutomaticMarket() {
+			a.nextBybitAutomaticWithdrawal()
+		}
 		return
 	}
 	if a.nextFreeExchangeCheck() {

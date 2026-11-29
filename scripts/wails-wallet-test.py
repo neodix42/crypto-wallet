@@ -3394,11 +3394,12 @@ def exchange_automatic_swap_campaign():
         exchange_public_field("Buy / Sell")
         choose_public_option("Buy / Sell",index)
         if desktop.secret_window():raise PrivateWindowVisible("Selecting Automatic Swap direction requested authority")
-    scroll_to_public_words("Return to original wallet address")
+    exchange_public_field("Withdrawal network")
+    exchange_public_field("Withdrawal wallet")
     rows,_,geometry=public_rows(with_geometry=True)
     x,y,w,h=geometry
-    addresses=[box for box in public_label_boxes("Return to original wallet address",rows) if x+12<box[0]<box[2]<x+w-12 and y+77<box[1]<box[3]<y+h-31]
-    if len(addresses)!=1:raise RuntimeError("Automatic Swap did not display the original owned return-address field")
+    destination_controls={label:[box for box in public_label_boxes(label,rows) if x+12<box[0]<box[2]<x+w-12 and y+77<box[1]<box[3]<y+h-31] for label in ("Withdrawal network","Withdrawal wallet")}
+    if not all(destination_controls.values()):raise RuntimeError("Automatic Swap did not display withdrawal network and wallet controls")
     for invalid in ("NaN","0.0000000000000000001"):
         point=exchange_public_field("Amount to send")
         desktop.click(point[0],point[1]+40);desktop.key("a",ctrl=True);desktop.type(invalid);desktop.park_pointer()
@@ -3425,8 +3426,8 @@ def exchange_automatic_swap_campaign():
     wait(manual_swap_visible)
     rows,_,bounds=public_rows(with_geometry=True)
     for step in (1,2,3,4,5):exchange_step_target(step,rows,bounds)
-    report["automaticSwapDisconnectedUI"]={"sourceNetworkAndAssetSelectors":True,"searchableSpotMarket":True,"emptyUnverifiedCatalogueExplicit":True,"localMarketSearch":"BTC","directionChoices":["Buy","Sell"],"originalReturnAddressField":list(addresses[0]),"amountPrecisionRejected":True,"disconnectedEstimateInert":True,"estimateOrProviderBalanceFabricated":False,"manualFiveStepsRestored":True,"liveExecution":"NOT_RUN"}
-    passed("Automatic Swap searches Spot markets and selects Buy/Sell, preserves the owned return address, rejects invalid precision, keeps disconnected Estimate inert and restores five manual steps")
+    report["automaticSwapDisconnectedUI"]={"sourceNetworkAndAssetSelectors":True,"searchableSpotMarket":True,"emptyUnverifiedCatalogueExplicit":True,"localMarketSearch":"BTC","directionChoices":["Buy","Sell"],"withdrawalNetworkAndWalletControls":{label:[list(box) for box in boxes] for label,boxes in destination_controls.items()},"destinationOrEligibilityFabricated":False,"amountPrecisionRejected":True,"disconnectedEstimateInert":True,"estimateOrProviderBalanceFabricated":False,"manualFiveStepsRestored":True,"liveExecution":"NOT_RUN"}
+    passed("Automatic Swap searches Spot markets and selects Buy/Sell, offers withdrawal network/wallet controls, rejects invalid precision, keeps disconnected Estimate inert and restores five manual steps")
 
 def exchange_automatic_swap_focused_campaign():
     stage("Verify default five-step navigation and lazy Deposit inventory")

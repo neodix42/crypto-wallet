@@ -1,5 +1,37 @@
 # Implementation and release evidence
 
+## Automatic Swap withdrawal destination — 2026-11-29
+
+Automatic Swap now selects **Withdrawal network** and **Withdrawal wallet**
+independently of the deposit wallet. It reuses Step 5's authenticated route
+discovery within the same owned account group and checks the exact address's
+Bybit eligibility before enabling Estimate. The selected target network,
+address, asset and Bybit chain remain bound through the quote, approval and
+five-stage execution. Fresh eligibility checks before deposit and withdrawal
+stop changed or unavailable routes. Empty or unavailable pre-swap target
+Funding does not block route selection or expand the actual proceeds budget.
+An active swap keeps its immutable destination visible after observation expiry.
+This replaces the earlier same-source-address restriction.
+
+PASS: complete core and native suites; automatic-flow signer/private-dispatch
+tests; focused core, native and signer race checks; vet; 312 frontend tests;
+TypeScript; 43 GUI-harness tests; build-input checks and the portable build.
+Synthetic regressions execute TON-USDT → APT and reverse Sell across distinct
+owned networks, plus independent real signer/encrypted-journal flows. They
+exercise wrong/hidden/foreign wallets, changed contracts/chains/addresses,
+Bybit restrictions, stale callbacks, fee bounds and one-use stage authority.
+Evidence: `reports/bybit-auto-destination-{core,native,signer,signer-race,vet,frontend,typecheck,harness,build}.log`.
+PASS: actual focused offline Wails campaign, including visible withdrawal
+network/wallet controls, precision validation, inert disconnected Estimate,
+recent swaps, lazy inventory and all five manual navigation targets. The final
+executable SHA256 is
+`1551f69ef62acbcc4fea3192d8833d84144db6d5a57a1c1bddc722de35b67d05`,
+with stable source fingerprint
+`b1c86bdd3f520b5292a72e657f1bd59d94dd067ee543c9b4e327ff8a4f0809f9`.
+Evidence: `reports/bybit-auto-destination-gui.json`.
+Live authenticated acceptance and funded swaps remain NOT_RUN; no real user
+credentials or funds were used.
+
 ## Searchable Automatic Swap market and direction — 2026-11-29
 
 Automatic Swap now uses the complete searchable Bybit Spot market catalogue

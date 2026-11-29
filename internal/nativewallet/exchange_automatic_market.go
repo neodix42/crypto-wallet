@@ -39,53 +39,66 @@ func (a *App) automaticSwapMarket() (freeSpotMarket, bool) {
 	return freeSpotMarket{}, false
 }
 
-func (a *App) automaticSwapRoute() (model.Account, model.Asset, model.Asset, string) {
+func (a *App) automaticSwapMarketIdentity() (model.Account, model.Asset, string, string) {
 	account, ok := a.account(a.fields["autoSwapAccount"])
 	if !ok || account.Hidden || account.Address == "" {
-		return account, model.Asset{}, model.Asset{}, "Select a supported source wallet and asset."
+		return account, model.Asset{}, "", "Select a supported source wallet and asset."
 	}
-	var source, target model.Asset
+	var source model.Asset
 	for _, asset := range a.network(account.Network).Assets {
 		if asset.ID == a.fields["autoSwapSourceAsset"] && exchangeAssetAllowed(account, asset) {
 			source = asset
 		}
 	}
 	if source.ID == "" {
-		return account, source, target, "Select a supported asset to send."
+		return account, source, "", "Select a supported asset to send."
 	}
 	market, selected := a.automaticSwapMarket()
 	if !selected {
-		return account, source, target, "Select a Spot market and Buy or Sell."
+		return account, source, "", "Select a Spot market and Buy or Sell."
 	}
 	if !market.Tradable {
-		return account, source, target, "The selected Spot market is currently unavailable."
+		return account, source, "", "The selected Spot market is currently unavailable."
 	}
 	if market.QuoteCoin != "USDT" && market.QuoteCoin != "USDC" {
-		return account, source, target, "Automatic Swap requires a market quoted in USDT or USDC. This market remains available in the Step-by-Step Spot market selector."
+		return account, source, "", "Automatic Swap requires a market quoted in USDT or USDC. This market remains available in the Step-by-Step Spot market selector."
 	}
 	spend, receive := market.BaseCoin, market.QuoteCoin
 	side := a.fields["autoSwapSide"]
 	if side == "Buy" {
 		spend, receive = receive, spend
 	} else if side != "Sell" {
-		return account, source, target, "Choose Buy or Sell."
+		return account, source, "", "Choose Buy or Sell."
 	}
 	if exchange.LedgerAsset(source).Symbol != spend {
-		return account, source, target, side + " " + market.BaseCoin + " spends " + spend + ". Select " + spend + " as the asset to send, or change direction."
+		return account, source, "", side + " " + market.BaseCoin + " spends " + spend + ". Select " + spend + " as the asset to send, or change direction."
 	}
-	for _, asset := range a.network(account.Network).Assets {
-		if !exchangeAssetAllowed(account, asset) || exchange.LedgerAsset(asset).Symbol != receive || asset.ID == source.ID {
-			continue
+	return account, source, receive, ""
+}
+
+func (a *App) automaticSwapRoute() (model.Account, model.Asset, model.Asset, string) {
+	account, source, _, reason := a.automaticSwapMarketIdentity()
+	if reason != "" {
+		return account, source, model.Asset{}, reason
+	}
+	r, current := a.automaticSwapWithdrawalState()
+	if !current || r.page == nil {
+		return account, source, model.Asset{}, "Load the received asset's Bybit withdrawal networks, then select a withdrawal network and owned wallet."
+	}
+	destination, selected := a.automaticSwapDestination()
+	if !selected {
+		return account, source, model.Asset{}, "Select an eligible withdrawal network and owned wallet for the received asset."
+	}
+	targetAccount, _ := a.account(destination.AccountID)
+	for _, target := range a.network(targetAccount.Network).Assets {
+		if target.ID == destination.AssetID {
+			if !a.automaticWithdrawalEligible(destination) {
+				return account, source, target, "The selected withdrawal address and network must be listed and verified by Bybit without a withdrawal lock before Estimate."
+			}
+			return account, source, target, ""
 		}
-		if target.ID != "" && target.ID != asset.ID {
-			return account, source, model.Asset{}, "The receive asset has ambiguous wallet identities on this network."
-		}
-		target = asset
 	}
-	if target.ID == "" {
-		return account, source, target, "This market receives " + receive + ", which has no supported return route to the original wallet address on this network."
-	}
-	return account, source, target, ""
+	return account, source, model.Asset{}, "The selected withdrawal asset is no longer registered in its owned wallet."
 }
 
 func (a *App) automaticSwapMarketOptions() []webui.Option {

@@ -31,7 +31,10 @@ type automaticSwapView struct {
 	Stage                int                 `json:"stage"`
 	SourceAccountID      string              `json:"sourceAccountId"`
 	SourceAssetID        string              `json:"sourceAssetId"`
+	TargetAccountID      string              `json:"targetAccountId"`
 	TargetAssetID        string              `json:"targetAssetId"`
+	WithdrawalNetwork    string              `json:"withdrawalNetwork"`
+	WithdrawalChain      string              `json:"withdrawalChain"`
 	SourceCoin           string              `json:"sourceCoin"`
 	TargetCoin           string              `json:"targetCoin"`
 	Symbol               string              `json:"symbol"`
@@ -73,7 +76,9 @@ type automaticSwapFlow struct {
 type automaticSwapQuoteRequest struct {
 	SourceAccountID strictjson.Text `json:"sourceAccountId"`
 	SourceAssetID   strictjson.Text `json:"sourceAssetId"`
+	TargetAccountID strictjson.Text `json:"targetAccountId,omitempty"`
 	TargetAssetID   strictjson.Text `json:"targetAssetId"`
+	WithdrawalChain strictjson.Text `json:"withdrawalChain,omitempty"`
 	Amount          strictjson.Text `json:"amount"`
 	Slippage        strictjson.Text `json:"slippage"`
 	Symbol          strictjson.Text `json:"symbol,omitempty"`
@@ -83,7 +88,7 @@ type automaticSwapQuoteRequest struct {
 func (c *core) exchangeAutomaticSwapAt(message ipc.Message, epoch uint64) (any, error) {
 	if message.Method == "exchangeAutomaticSwapQuote" {
 		var request automaticSwapQuoteRequest
-		if strictjson.Decode(message.Body, &request) != nil || !exactExchangeModeField(message.Body, "symbol") || !exactExchangeModeField(message.Body, "side") {
+		if strictjson.Decode(message.Body, &request) != nil || !exactExchangeModeField(message.Body, "symbol") || !exactExchangeModeField(message.Body, "side") || !exactExchangeModeField(message.Body, "targetAccountId") || !exactExchangeModeField(message.Body, "withdrawalChain") {
 			return nil, ipc.NewRequestError("INVALID_ARGUMENT")
 		}
 		var fields map[string]json.RawMessage
@@ -93,6 +98,12 @@ func (c *core) exchangeAutomaticSwapAt(message ipc.Message, epoch uint64) (any, 
 		_, symbolPresent := fields["symbol"]
 		_, sidePresent := fields["side"]
 		if symbolPresent != sidePresent || symbolPresent && (request.Symbol == "" || request.Side == "") {
+			return nil, ipc.NewRequestError("INVALID_ARGUMENT")
+		}
+		if _, present := fields["targetAccountId"]; present && request.TargetAccountID == "" {
+			return nil, ipc.NewRequestError("INVALID_ARGUMENT")
+		}
+		if _, present := fields["withdrawalChain"]; present && request.WithdrawalChain == "" {
 			return nil, ipc.NewRequestError("INVALID_ARGUMENT")
 		}
 		return c.quoteAutomaticSwapAt(epoch, request)
@@ -186,8 +197,12 @@ func (c *core) quoteAutomaticSwapAt(epoch uint64, request automaticSwapQuoteRequ
 	if err != nil {
 		return automaticSwapView{}, err
 	}
-	targetAccount, target, _, err := c.exchangeWithdrawalAsset(accountID, targetID)
-	if err != nil || account.ID != targetAccount.ID || account.Address != targetAccount.Address || account.Network != targetAccount.Network || source.ID == target.ID || source.Symbol == target.Symbol {
+	targetAccountID := string(request.TargetAccountID)
+	if targetAccountID == "" {
+		targetAccountID = accountID
+	}
+	targetAccount, target, _, err := c.exchangeWithdrawalAsset(targetAccountID, targetID)
+	if err != nil || account.Hidden || targetAccount.Hidden || account.GroupIndex() != targetAccount.GroupIndex() || source.Symbol == target.Symbol {
 		return automaticSwapView{}, ipc.NewRequestError("INVALID_ARGUMENT")
 	}
 	input, err := amount.Parse(value, source.Decimals)
@@ -246,21 +261,25 @@ func (c *core) quoteAutomaticSwapAt(epoch uint64, request automaticSwapQuoteRequ
 	if !exchangeAtLeast(value, deposit.chain.DepositMin) {
 		return automaticSwapView{}, ipc.NewRequestError("EXCHANGE_DEPOSIT_BELOW_MINIMUM")
 	}
-	withdrawQuote, chain, _, err := c.exchangeWithdrawalQuoteAt(epoch, client, accountID, targetID)
+	withdrawQuote, chain, _, err := c.exchangeWithdrawalQuoteAt(epoch, client, targetAccountID, targetID)
 	if err != nil {
 		return automaticSwapView{}, err
 	}
-	if !withdrawQuote.Route.Supported || !withdrawQuote.Route.WithdrawEnabled {
+	if !withdrawQuote.Route.Supported || !withdrawQuote.Route.WithdrawEnabled || request.WithdrawalChain != "" && string(request.WithdrawalChain) != chain.Chain {
 		return automaticSwapView{}, ipc.NewRequestError("EXCHANGE_WITHDRAW_UNAVAILABLE")
 	}
-	address, err := c.exchangeWithdrawalAddressStatusAt(epoch, ctx, client, accountID, targetID)
+	address, err := c.exchangeWithdrawalAddressStatusAt(epoch, ctx, client, targetAccountID, targetID)
 	if err != nil {
 		return automaticSwapView{}, err
 	}
-	if address.State != "listed" || address.Verified == nil || !*address.Verified || address.ReadError != "" || address.Address != account.Address {
+	if address.State != "listed" || address.Verified == nil || !*address.Verified || address.ReadError != "" || address.Address != targetAccount.Address || address.Chain != chain.Chain {
 		return automaticSwapView{}, ipc.NewRequestError("EXCHANGE_WITHDRAW_UNAVAILABLE")
 	}
-	quote, _, _, err := c.exchangeQuoteModeAt(epoch, client, accountID, tradeAsset, side, true, quoteCoin)
+	tradeAccountID := accountID
+	if side == "Buy" {
+		tradeAccountID = targetAccountID
+	}
+	quote, _, _, err := c.exchangeQuoteModeAt(epoch, client, tradeAccountID, tradeAsset, side, true, quoteCoin)
 	if err != nil {
 		return automaticSwapView{}, err
 	}
@@ -330,9 +349,9 @@ func (c *core) quoteAutomaticSwapAt(epoch uint64, request automaticSwapQuoteRequ
 		return automaticSwapView{}, err
 	}
 	flow := &automaticSwapFlow{epoch: epoch, status: status, plan: plan, source: source, target: target, side: side, quoteCoin: quoteCoin, slippage: string(request.Slippage), minimumTradeOutput: minimum, withdrawChain: chain, withdrawPrecision: uint8(precision), quoteExpiry: quoteExpiry}
-	flow.view = automaticSwapView{ID: id, State: "QUOTED", Stage: 1, SourceAccountID: accountID, SourceAssetID: sourceID, TargetAssetID: targetID, SourceCoin: source.Symbol, TargetCoin: target.Symbol, Amount: value, ReturnAddress: account.Address, EstimatedOutput: estimatedOutput, MinimumOutput: minimumOutput, DepositFee: feeText, TradeFee: tradeFee + " " + target.Symbol, MaximumWithdrawalFee: withdrawFee, ExpiresAt: quoteExpiry.UTC().Format(time.RFC3339), Message: "Review this complete workflow before Execute. Quote creates no payment or reservation. Locking or restarting stops automation; original operations remain in history."}
+	flow.view = automaticSwapView{ID: id, State: "QUOTED", Stage: 1, SourceAccountID: accountID, SourceAssetID: sourceID, TargetAccountID: targetAccountID, TargetAssetID: targetID, WithdrawalNetwork: targetAccount.Network, WithdrawalChain: chain.Chain, SourceCoin: source.Symbol, TargetCoin: target.Symbol, Amount: value, ReturnAddress: targetAccount.Address, EstimatedOutput: estimatedOutput, MinimumOutput: minimumOutput, DepositFee: feeText, TradeFee: tradeFee + " " + target.Symbol, MaximumWithdrawalFee: withdrawFee, ExpiresAt: quoteExpiry.UTC().Format(time.RFC3339), Message: "Review this complete workflow and selected withdrawal wallet/network before Execute. Quote creates no payment or reservation. Locking or restarting stops automation; original operations remain in history."}
 	flow.view.Symbol, flow.view.Side = selectedSymbol, side
-	for index, label := range []string{"Deposit to Bybit", "Funding → Unified", "Swap", "Unified → Funding", "Withdraw to source address"} {
+	for index, label := range []string{"Deposit to Bybit", "Funding → Unified", "Swap", "Unified → Funding", "Withdraw to selected wallet"} {
 		flow.view.Steps = append(flow.view.Steps, automaticSwapStep{Number: index + 1, Label: label, State: "pending"})
 	}
 	if err := c.exchangeInventoryScopeAt(ctx, epoch, status); err != nil {

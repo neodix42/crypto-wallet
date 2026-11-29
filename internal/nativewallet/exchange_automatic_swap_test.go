@@ -27,7 +27,8 @@ func automaticSwapNativeFixture(t *testing.T) (*App, *testFrontend, *testBackend
 	a.autoSwap.endpoint = a.exchangeEndpoint()
 	a.fields["autoSwapMarket"], a.fields["autoSwapSide"] = "ETHUSDT", "Sell"
 	a.autoSwap.markets = &freeSpotUI{connection: a.autoSwap.connection, endpoint: a.exchangeEndpoint(), catalogueAt: time.Now(), markets: []freeSpotMarket{{Symbol: "ETHUSDT", BaseCoin: "ETH", QuoteCoin: "USDT", Status: "Trading", Tradable: true}}}
-	result := bybitAutomaticSwapResult{ID: "synthetic-automatic-flow", State: "QUOTED", Symbol: "ETHUSDT", Side: "Sell", Stage: 1, SourceAccountID: account.ID, SourceAssetID: a.fields["autoSwapSourceAsset"], TargetAssetID: a.fields["autoSwapTargetAsset"], SourceCoin: "ETH", TargetCoin: "USDT", Amount: "0.1", ReturnAddress: account.Address, EstimatedOutput: "98.5", MinimumOutput: "97", DepositFee: "0.0001 ETH", TradeFee: "0.1 USDT", MaximumWithdrawalFee: "1", ExpiresAt: time.Now().Add(time.Minute).UTC().Format(time.RFC3339)}
+	seedAutomaticDestination(t, a, account, "USDT", "ETH")
+	result := bybitAutomaticSwapResult{ID: "synthetic-automatic-flow", State: "QUOTED", Symbol: "ETHUSDT", Side: "Sell", Stage: 1, SourceAccountID: account.ID, SourceAssetID: a.fields["autoSwapSourceAsset"], TargetAccountID: account.ID, TargetAssetID: a.fields["autoSwapTargetAsset"], WithdrawalNetwork: account.Network, WithdrawalChain: "ETH", SourceCoin: "ETH", TargetCoin: "USDT", Amount: "0.1", ReturnAddress: account.Address, EstimatedOutput: "98.5", MinimumOutput: "97", DepositFee: "0.0001 ETH", TradeFee: "0.1 USDT", MaximumWithdrawalFee: "1", ExpiresAt: time.Now().Add(time.Minute).UTC().Format(time.RFC3339)}
 	for index, title := range []string{"Deposit to Funding", "Move Funding to Unified", "Swap on Spot", "Move Unified to Funding", "Withdraw to original wallet"} {
 		result.Steps = append(result.Steps, bybitAutomaticSwapStep{Number: index + 1, Label: title, State: "pending"})
 	}
@@ -79,7 +80,7 @@ func TestBybitAutomaticQuoteBindsSelectionAndEditingInvalidatesExecute(t *testin
 	backend.handler = func(_ uint64, method string, body, out any) error {
 		calls++
 		request := body.(map[string]string)
-		if method != "exchangeAutomaticSwapQuote" || len(request) != 7 || request["sourceAccountId"] != account.ID || request["sourceAssetId"] != quote.SourceAssetID || request["targetAssetId"] != quote.TargetAssetID || request["amount"] != "0.1" || request["slippage"] != "0.50" || request["symbol"] != "ETHUSDT" || request["side"] != "Sell" {
+		if method != "exchangeAutomaticSwapQuote" || len(request) != 9 || request["sourceAccountId"] != account.ID || request["sourceAssetId"] != quote.SourceAssetID || request["targetAccountId"] != account.ID || request["targetAssetId"] != quote.TargetAssetID || request["withdrawalChain"] != "ETH" || request["amount"] != "0.1" || request["slippage"] != "0.50" || request["symbol"] != "ETHUSDT" || request["side"] != "Sell" {
 			t.Error("quote changed the exact source, target or spending draft", method, request)
 		}
 		return answer(out, quote)
@@ -236,7 +237,7 @@ func TestBybitAutomaticQuoteAndContinuationCannotReviveEndedSession(t *testing.T
 }
 
 func TestBybitAutomaticQuoteRefusesForeignIdentityAndStaleDraft(t *testing.T) {
-	for _, failure := range []string{"return-address", "asset", "amount", "state", "progress", "symbol", "side", "draft"} {
+	for _, failure := range []string{"return-address", "target-account", "withdrawal-network", "withdrawal-chain", "asset", "amount", "state", "progress", "symbol", "side", "draft"} {
 		t.Run(failure, func(t *testing.T) {
 			a, ui, backend, _, result := automaticSwapNativeFixture(t)
 			ready, release := make(chan struct{}), make(chan struct{})
@@ -246,6 +247,12 @@ func TestBybitAutomaticQuoteRefusesForeignIdentityAndStaleDraft(t *testing.T) {
 				switch failure {
 				case "return-address":
 					result.ReturnAddress = "another-wallet"
+				case "target-account":
+					result.TargetAccountID = "another-wallet"
+				case "withdrawal-network":
+					result.WithdrawalNetwork = "ton-mainnet"
+				case "withdrawal-chain":
+					result.WithdrawalChain = "TON"
 				case "asset":
 					result.TargetAssetID = "foreign-asset"
 				case "amount":

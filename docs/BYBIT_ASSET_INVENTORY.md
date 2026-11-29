@@ -27,19 +27,28 @@ the same complete live Spot market catalogue as manual Swap, with an independent
 Buy/Sell choice. Buy binds quote-asset spending to base-asset receipts; Sell binds
 base-asset spending to quote-asset receipts. The selected deposit asset must match
 the spending currency. Automatic execution still quotes a single supported live
-base/USDT or base/USDC market between assets on the same owned account/network,
+base/USDT or base/USDC market between assets in the same owned account group,
 including both directions of USDC/USDT. Unsupported routes remain visible in the
 search results with an explanation before an estimate can execute. Market and
 direction changes invalidate the quote; active workflow selections cannot change.
-The selected symbol and side pass through the quote, approval and original order. The target must
-return to the exact source address. Route, master-key permissions, account mode,
-region and verified address-book eligibility are checked before preparation.
+The selected symbol and side pass through the quote, approval and original order.
+**Withdrawal network** and **Withdrawal wallet** select the received asset's
+destination independently of the deposit network, using Step 5's exact owned
+route choices. For example, USDT deposited from TON can buy APT withdrawn to an
+owned Aptos wallet. Selection reads Bybit's actual route and exact address-book
+eligibility; unavailable, unverified or newly locked addresses cannot enable an
+estimate. The selected address is shown only after a matching wallet is chosen.
+Route identity, withdrawal availability, precision, fees, limits, master-key
+permissions, account mode, region and verified address-book eligibility are
+checked again before preparation and withdrawal. Existing received-asset Funding
+holdings are not required before the swap and never expand its budget.
 The estimate includes network/trading/withdrawal fees and a minimum received
 amount; it creates no durable operation or reservation.
 
 Execute prepares one exact deposit and requests one workflow confirmation.
 The private signer capability expires after thirty minutes and binds the
-deposit digest, credential/session, source/target, slippage, output and fee
+deposit digest, credential/session, distinct source/target addresses and networks,
+the selected Bybit withdrawal chain and asset contract, slippage, output and fee
 bounds, and five ordered original operations. Required UAE beneficiary fields
 are collected before that approval and reused only inside private workflow
 preparation. Each stage keeps its existing signing, fresh availability and
@@ -86,6 +95,7 @@ through this same provider history.
 | Direct own-account transfers, UID checks and result/error dialogs | Signer/core `exchange_transfer_test.go`, native `exchange_transfer_feedback_test.go` |
 | Optional full network inventory, automatic ledger-only reads and connection reset | Native `exchange_inventory_lazy_test.go`; core inventory metadata-call and strict flag fixtures |
 | Five ordered automatic stages, one consent, actual net proceeds, replay/stop/credential guards | Signer/walletsigner/core/native `exchange_automatic*_test.go`; frontend `exchange_automatic.test.tsx` |
+| Independent owned withdrawal network/wallet, live eligibility, immutable source/target and cross-network execution | Native/core/signer `exchange_automatic_destination_test.go`; disconnected Wails Automatic Swap campaign |
 | Ten recent executions, partial fills, exact units, bounded pages and credential scope | Bybit `spot_history_test.go`; core `exchange_spot_history_test.go`; native/frontend recent-swap fixtures |
 | All screens retain reachable top/bottom at small sizes and large fonts | Frontend `workspace_scroll.test.tsx` and subtab navigation fixtures; standalone WebKitGTK geometry probe |
 | Main account remains visible after scrolling Exchange | Frontend navigation roundtrips; strict three-trip Wails Exchange campaign without corrective scrolling |

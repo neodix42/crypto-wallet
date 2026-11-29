@@ -2,6 +2,7 @@ package walletcore
 
 import (
 	"context"
+	"math/big"
 	"time"
 
 	"localwallet/internal/exchange"
@@ -48,6 +49,60 @@ func (c *core) automaticSwapFailure(epoch uint64, flow *automaticSwapFlow, err e
 	c.stopAutomaticSwapAt(epoch, flow, "STOPPED", code, "Automatic swap stopped: "+code+". Original submitted operations remain in history; no request will be sent again.")
 }
 
+// The withdrawal selection is a frozen owned wallet/asset/network route. Its
+// eligibility is checked before any deposit and again before the withdrawal;
+// an existing Funding balance never establishes eligibility or its budget.
+func (c *core) automaticWithdrawalAt(ctx context.Context, epoch uint64, client exchangeAPI, flow *automaticSwapFlow) (exchangeQuote, bybit.Chain, error) {
+	var quote exchangeQuote
+	var chain bybit.Chain
+	source, err := c.account(flow.view.SourceAccountID)
+	if err != nil || source.Hidden || source.Address != flow.plan.Account.Address || source.Network != flow.plan.Account.Network || source.GroupIndex() != flow.plan.Account.GroupIndex() {
+		return quote, chain, ipc.NewRequestError("EXCHANGE_STATE_INVALID")
+	}
+	target, asset, _, err := c.exchangeWithdrawalAsset(flow.view.TargetAccountID, flow.target.ID)
+	if err != nil || target.Hidden || target.GroupIndex() != source.GroupIndex() || target.Address != flow.view.ReturnAddress || target.Network != flow.view.WithdrawalNetwork || asset.Symbol != flow.target.Symbol || asset.Contract != flow.target.Contract || asset.Decimals != flow.target.Decimals {
+		return quote, chain, ipc.NewRequestError("EXCHANGE_STATE_INVALID")
+	}
+	quote, chain, _, err = c.exchangeWithdrawalQuoteAt(epoch, client, target.ID, asset.ID)
+	if err != nil {
+		return quote, chain, err
+	}
+	if !quote.Route.Supported || !quote.Route.WithdrawEnabled || chain.Chain != flow.view.WithdrawalChain || chain.Chain != flow.withdrawChain.Chain || chain.ChainType != flow.withdrawChain.ChainType || chain.ContractAddress != flow.withdrawChain.ContractAddress || chain.MinAccuracy != flow.withdrawChain.MinAccuracy {
+		return quote, chain, ipc.NewRequestError("EXCHANGE_WITHDRAW_UNAVAILABLE")
+	}
+	address, err := c.exchangeWithdrawalAddressStatusAt(epoch, ctx, client, target.ID, asset.ID)
+	if err != nil {
+		return quote, chain, err
+	}
+	if address.ReadError != "" || address.State != "listed" || address.Verified == nil || !*address.Verified || address.Address != flow.view.ReturnAddress || address.Chain != flow.view.WithdrawalChain {
+		return quote, chain, ipc.NewRequestError("EXCHANGE_WITHDRAW_UNAVAILABLE")
+	}
+	debit := flow.outputBudget
+	if debit == "" {
+		received, receivedErr := exchangeAtomic(flow.view.EstimatedOutput)
+		fee, feeErr := exchangeAtomic(flow.view.MaximumWithdrawalFee)
+		if receivedErr != nil || feeErr != nil {
+			return quote, chain, ipc.NewRequestError("EXCHANGE_STATE_INVALID")
+		}
+		debit, err = exchangeDecimal(new(big.Int).Add(received, fee))
+		if err != nil {
+			return quote, chain, err
+		}
+	}
+	if !exchangeAtLeast(debit, chain.WithdrawMin) || chain.WithdrawMax != "-1" && !exchangeAtLeast(chain.WithdrawMax, debit) {
+		return quote, chain, ipc.NewRequestError("EXCHANGE_WITHDRAW_UNAVAILABLE")
+	}
+	fee, err := exchangeWithdrawalFee(debit, chain.WithdrawFee, chain.WithdrawPercentageFee, flow.withdrawPrecision)
+	if err != nil || !exchangeAtLeast(flow.view.MaximumWithdrawalFee, fee) {
+		return quote, chain, ipc.NewRequestError("EXCHANGE_STATE_INVALID")
+	}
+	net, err := automaticSwapSubtract(debit, fee)
+	if err != nil || !exchangeAtLeast(net, flow.view.MinimumOutput) {
+		return quote, chain, ipc.NewRequestError("EXCHANGE_STATE_INVALID")
+	}
+	return quote, chain, nil
+}
+
 func (c *core) beginAutomaticSwapAt(epoch uint64, flow *automaticSwapFlow) {
 	client, _, err := c.exchangeClientAt(epoch)
 	if err != nil {
@@ -72,8 +127,8 @@ func (c *core) beginAutomaticSwapAt(epoch uint64, flow *automaticSwapFlow) {
 		c.automaticSwapFailure(epoch, flow, err)
 		return
 	}
-	address, err := c.exchangeWithdrawalAddressStatusAt(epoch, ctx, client, flow.view.SourceAccountID, flow.view.TargetAssetID)
-	if err != nil || address.State != "listed" || address.Verified == nil || !*address.Verified || address.ReadError != "" || address.Address != flow.view.ReturnAddress || target.deposit.Address != flow.plan.Recipient || target.deposit.Tag != flow.plan.Memo {
+	_, _, err = c.automaticWithdrawalAt(ctx, epoch, client, flow)
+	if err != nil || target.deposit.Address != flow.plan.Recipient || target.deposit.Tag != flow.plan.Memo {
 		c.automaticSwapFailure(epoch, flow, ipc.NewRequestError("EXCHANGE_WITHDRAW_UNAVAILABLE"))
 		return
 	}
@@ -108,15 +163,18 @@ func (c *core) beginAutomaticSwapAt(epoch uint64, flow *automaticSwapFlow) {
 		base = flow.target.Symbol
 	}
 	policy := struct {
-		DepositID        string `json:"depositId"`
-		TargetAccountID  string `json:"targetAccountId"`
-		TargetAssetID    string `json:"targetAssetId"`
-		Symbol           string `json:"symbol"`
-		Side             string `json:"side"`
-		Slippage         string `json:"slippage"`
-		MaxWithdrawalFee string `json:"maxWithdrawalFee"`
-		MinimumReceive   string `json:"minimumReceive"`
-	}{flow.plan.ID, flow.view.SourceAccountID, flow.target.ID, base + flow.quoteCoin, flow.side, flow.slippage, flow.view.MaximumWithdrawalFee, flow.minimumTradeOutput}
+		DepositID           string `json:"depositId"`
+		TargetAccountID     string `json:"targetAccountId"`
+		TargetAssetID       string `json:"targetAssetId"`
+		WithdrawalChain     string `json:"withdrawalChain"`
+		WithdrawalChainType string `json:"withdrawalChainType"`
+		WithdrawalContract  string `json:"withdrawalContract"`
+		Symbol              string `json:"symbol"`
+		Side                string `json:"side"`
+		Slippage            string `json:"slippage"`
+		MaxWithdrawalFee    string `json:"maxWithdrawalFee"`
+		MinimumReceive      string `json:"minimumReceive"`
+	}{flow.plan.ID, flow.view.TargetAccountID, flow.target.ID, flow.withdrawChain.Chain, flow.withdrawChain.ChainType, flow.withdrawChain.ContractAddress, base + flow.quoteCoin, flow.side, flow.slippage, flow.view.MaximumWithdrawalFee, flow.minimumTradeOutput}
 	if err = c.childCallAt(epoch, "exchangeAutomaticBegin", policy, &grant); err != nil {
 		c.automaticSwapFailure(epoch, flow, err)
 		return
@@ -222,28 +280,9 @@ func (c *core) advanceAutomaticSwapAt(epoch uint64, flow *automaticSwapFlow) {
 		case 4:
 			result, err = c.automaticTransferAt(ctx, epoch, client, flow, "UNIFIED", flow.target, flow.outputBudget, 4)
 		case 5:
-			var quote exchangeQuote
-			var chain bybit.Chain
-			quote, chain, _, err = c.exchangeWithdrawalQuoteAt(epoch, client, flow.view.SourceAccountID, flow.target.ID)
-			if err == nil && (!quote.Route.WithdrawEnabled || chain.Chain != flow.withdrawChain.Chain || chain.ContractAddress != flow.withdrawChain.ContractAddress || chain.MinAccuracy != flow.withdrawChain.MinAccuracy) {
-				err = ipc.NewRequestError("EXCHANGE_WITHDRAW_UNAVAILABLE")
-			}
+			_, _, err = c.automaticWithdrawalAt(ctx, epoch, client, flow)
 			if err == nil {
-				var fee string
-				fee, err = exchangeWithdrawalFee(flow.outputBudget, chain.WithdrawFee, chain.WithdrawPercentageFee, flow.withdrawPrecision)
-				if err == nil && !exchangeAtLeast(flow.view.MaximumWithdrawalFee, fee) {
-					err = ipc.NewRequestError("EXCHANGE_STATE_INVALID")
-				}
-				if err == nil {
-					var finalOutput string
-					finalOutput, err = automaticSwapSubtract(flow.outputBudget, fee)
-					if err == nil && !exchangeAtLeast(finalOutput, flow.view.MinimumOutput) {
-						err = ipc.NewRequestError("EXCHANGE_STATE_INVALID")
-					}
-				}
-			}
-			if err == nil {
-				result, err = c.exchangeWithdrawWithPolicyModeAt(epoch, client, flow.view.SourceAccountID, flow.target.ID, flow.outputBudget, "", true, true, flow.workflowID)
+				result, err = c.exchangeWithdrawWithPolicyModeAt(epoch, client, flow.view.TargetAccountID, flow.target.ID, flow.outputBudget, "", true, true, flow.workflowID)
 			}
 		default:
 			err = ipc.NewRequestError("EXCHANGE_STATE_INVALID")
@@ -310,7 +349,7 @@ func (c *core) completeAutomaticStageAt(epoch uint64, flow *automaticSwapFlow, v
 	flow.view.Steps[stage-1].State = "completed"
 	flow.view.Progress = stage
 	if stage == 5 {
-		flow.view.State, flow.view.Message = "COMPLETED", "Bybit confirms the original withdrawal to the exact source address. Exchange completion is separate from the wallet's independent chain confirmation."
+		flow.view.State, flow.view.Message = "COMPLETED", "Bybit confirms the original withdrawal to the selected wallet address and network. Exchange completion is separate from the wallet's independent chain confirmation."
 		flow.active.Store(false)
 	} else {
 		flow.view.Stage++
@@ -336,19 +375,25 @@ func (c *core) automaticTransferAt(ctx context.Context, epoch uint64, client exc
 		to = "FUND"
 	}
 	request := bybit.TransferRequest{Coin: asset.Symbol, Amount: value, FromAccountType: from, ToAccountType: to}
-	return c.executeExchangeCurrentFundsAt(epoch, client, exchangeIntent{automaticID: flow.workflowID, automaticStage: stage, Kind: "transfer", AccountID: flow.view.SourceAccountID, AssetID: asset.ID, Transfer: &request, Fee: "0", FeeCoin: asset.Symbol, transferObservation: ownTransferObservation(epoch, client, info, balances)})
+	accountID := flow.view.SourceAccountID
+	if stage == 4 {
+		accountID = flow.view.TargetAccountID
+	}
+	return c.executeExchangeCurrentFundsAt(epoch, client, exchangeIntent{automaticID: flow.workflowID, automaticStage: stage, Kind: "transfer", AccountID: accountID, AssetID: asset.ID, Transfer: &request, Fee: "0", FeeCoin: asset.Symbol, transferObservation: ownTransferObservation(epoch, client, info, balances)})
 }
 
 func (c *core) automaticTradeAt(epoch uint64, client exchangeAPI, flow *automaticSwapFlow) (exchangeResult, error) {
 	assetID := flow.source.ID
+	accountID := flow.view.SourceAccountID
 	if flow.side == "Buy" {
 		assetID = flow.target.ID
+		accountID = flow.view.TargetAccountID
 	}
-	quote, _, info, err := c.exchangeQuoteModeAt(epoch, client, flow.view.SourceAccountID, assetID, flow.side, true, flow.quoteCoin)
+	quote, _, info, err := c.exchangeQuoteModeAt(epoch, client, accountID, assetID, flow.side, true, flow.quoteCoin)
 	if err != nil {
 		return exchangeResult{}, err
 	}
-	if quote.Symbol == "" || quote.TradingUnavailable != "" || info.UTA != 1 || !exchangePermission(info, "SpotTrade") || validateExchangeOrder(quote, flow.inputBudget, flow.slippage) != nil || !exchangeAtLeast(exchangeAvailable(quote.Balances, "UNIFIED", flow.source.Symbol), flow.inputBudget) {
+	if quote.Symbol != flow.view.Symbol || quote.Side != flow.view.Side || quote.TradingUnavailable != "" || info.UTA != 1 || !exchangePermission(info, "SpotTrade") || validateExchangeOrder(quote, flow.inputBudget, flow.slippage) != nil || !exchangeAtLeast(exchangeAvailable(quote.Balances, "UNIFIED", flow.source.Symbol), flow.inputBudget) {
 		return exchangeResult{}, ipc.NewRequestError("EXCHANGE_STATE_INVALID")
 	}
 	_, minimum, _, err := automaticSwapEstimate(quote, flow.inputBudget, flow.slippage, flow.withdrawPrecision)
@@ -364,7 +409,7 @@ func (c *core) automaticTradeAt(epoch uint64, client exchangeAPI, flow *automati
 		unit = "quoteCoin"
 	}
 	order := bybit.SpotOrder{Category: "spot", Symbol: quote.Symbol, Side: flow.side, OrderType: "Market", Qty: flow.inputBudget, MarketUnit: unit, IsLeverage: 0, SlippageToleranceType: "Percent", SlippageTolerance: flow.slippage}
-	return c.executeExchangeCurrentFundsAt(epoch, client, exchangeIntent{automaticID: flow.workflowID, automaticStage: 3, Kind: "swap", AccountID: flow.view.SourceAccountID, AssetID: assetID, Order: &order, LastPrice: quote.LastPrice, Fee: fee, FeeCoin: coin})
+	return c.executeExchangeCurrentFundsAt(epoch, client, exchangeIntent{automaticID: flow.workflowID, automaticStage: 3, Kind: "swap", AccountID: accountID, AssetID: assetID, Order: &order, LastPrice: quote.LastPrice, Fee: fee, FeeCoin: coin})
 }
 
 func automaticSwapNetResult(result exchangeResult, side, target string, precision uint8) (string, error) {

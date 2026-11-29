@@ -65,6 +65,8 @@ func TestBybitAutomaticMarketDirectionDeterminesExactSpendAndReceive(t *testing.
 	}
 	a.bybitAutomaticSwapAction("autoSwapQuote")
 	a.event(webui.Event{ID: "field/autoSwapSourceAsset", Value: quote.TargetAssetID})
+	account, _ := a.account(quote.SourceAccountID)
+	seedAutomaticDestination(t, a, account, "ETH", "ETH")
 	_, source, target, valid = a.automaticSwapSource()
 	if !valid || source.Symbol != "USDT" || target.Symbol != "ETH" {
 		t.Fatal("Buy did not derive quote spending and base receiving", source, target)
@@ -79,7 +81,7 @@ func TestBybitAutomaticMarketDirectionDeterminesExactSpendAndReceive(t *testing.
 	// Catalogue visibility is not proof of a same-address withdrawal route.
 	a.automaticSwapMarkets().markets = append(a.automaticSwapMarkets().markets, freeSpotMarket{Symbol: "APTUSDT", BaseCoin: "APT", QuoteCoin: "USDT", Tradable: true})
 	a.event(webui.Event{ID: "field/autoSwapMarket", Value: "APTUSDT"})
-	if estimate, _ := findNode(a.exchangePage(), "autoSwapQuote"); !estimate.Disabled || !strings.Contains(viewText(a.exchangePage()), "no supported return route") {
+	if estimate, _ := findNode(a.exchangePage(), "autoSwapQuote"); !estimate.Disabled || !strings.Contains(viewText(a.exchangePage()), "withdrawal network") {
 		t.Fatal("unowned target gained an automatic route", viewText(a.exchangePage()))
 	}
 	a.automaticSwapMarkets().markets = append(a.automaticSwapMarkets().markets, freeSpotMarket{Symbol: "USDTETH", BaseCoin: "USDT", QuoteCoin: "ETH", Tradable: true})

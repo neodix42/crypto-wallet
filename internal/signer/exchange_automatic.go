@@ -1,10 +1,12 @@
 package signer
 
 import (
+	"encoding/json"
 	"fmt"
 	"time"
 
 	"localwallet/internal/amount"
+	"localwallet/internal/exchange"
 	"localwallet/internal/exchange/bybit"
 	"localwallet/internal/journal"
 	"localwallet/internal/model"
@@ -16,14 +18,17 @@ import (
 // the exact deposit plan has passed ordinary chain preparation. It grants one
 // ordered workflow, never arbitrary no-confirm signing or a reusable POST key.
 type AutomaticSwapPolicy struct {
-	DepositID        string `json:"depositId"`
-	TargetAccountID  string `json:"targetAccountId"`
-	TargetAssetID    string `json:"targetAssetId"`
-	Symbol           string `json:"symbol"`
-	Side             string `json:"side"`
-	Slippage         string `json:"slippage"`
-	MaxWithdrawalFee string `json:"maxWithdrawalFee"`
-	MinimumReceive   string `json:"minimumReceive"`
+	DepositID           string `json:"depositId"`
+	TargetAccountID     string `json:"targetAccountId"`
+	TargetAssetID       string `json:"targetAssetId"`
+	WithdrawalChain     string `json:"withdrawalChain,omitempty"`
+	WithdrawalChainType string `json:"withdrawalChainType,omitempty"`
+	WithdrawalContract  string `json:"withdrawalContract,omitempty"`
+	Symbol              string `json:"symbol"`
+	Side                string `json:"side"`
+	Slippage            string `json:"slippage"`
+	MaxWithdrawalFee    string `json:"maxWithdrawalFee"`
+	MinimumReceive      string `json:"minimumReceive"`
 }
 
 type AutomaticSwapGrant struct {
@@ -38,7 +43,11 @@ type automaticSwapAuthorization struct {
 	id, endpoint, credential, depositDigest string
 	sourceAccount, sourceAsset              string
 	sourceCoin, targetCoin, uid             string
-	address, network, targetContract        string
+	sourceAddress, sourceNetwork            string
+	targetAddress, targetNetwork            string
+	sourceDescriptor, targetDescriptor      string
+	sourceDefinition, targetDefinition      model.Asset
+	group                                   uint32
 	beneficiary                             *bybit.UAEBeneficiary
 	budget, pendingAmount, pendingID        string
 	preparedID                              string
@@ -57,7 +66,9 @@ func (e *Engine) automaticSwapCurrent(cap *automaticSwapAuthorization) bool {
 	}
 	source, asset, err := e.exchangeAsset(cap.sourceAccount, cap.sourceAsset)
 	target, targetAsset, targetErr := e.exchangeAsset(cap.policy.TargetAccountID, cap.policy.TargetAssetID)
-	return err == nil && targetErr == nil && source.Address == cap.address && target.Address == cap.address && source.Network == cap.network && target.Network == cap.network && asset.Symbol == cap.sourceCoin && targetAsset.Symbol == cap.targetCoin && targetAsset.Contract == cap.targetContract
+	sourceDescriptor, sourceErr := json.Marshal(source)
+	targetDescriptor, descriptorErr := json.Marshal(target)
+	return err == nil && targetErr == nil && sourceErr == nil && descriptorErr == nil && !source.Hidden && !target.Hidden && source.GroupIndex() == cap.group && target.GroupIndex() == cap.group && source.Address == cap.sourceAddress && target.Address == cap.targetAddress && source.Network == cap.sourceNetwork && target.Network == cap.targetNetwork && string(sourceDescriptor) == cap.sourceDescriptor && string(targetDescriptor) == cap.targetDescriptor && asset == cap.sourceDefinition && targetAsset == cap.targetDefinition
 }
 
 func (e *Engine) BeginAutomaticSwap(policy AutomaticSwapPolicy) (AutomaticSwapGrant, error) {
@@ -79,7 +90,22 @@ func (e *Engine) BeginAutomaticSwap(policy AutomaticSwapPolicy) (AutomaticSwapGr
 	source, sourceAsset, err := e.exchangeAsset(op.Plan.Account.ID, op.Plan.Asset)
 	target, targetAsset, targetErr := e.exchangeAsset(policy.TargetAccountID, policy.TargetAssetID)
 	base, quote, pair := bybit.SpotPair(policy.Symbol)
-	if err != nil || targetErr != nil || source.ID != target.ID || source.Address != target.Address || source.Network != target.Network || sourceAsset.ID == targetAsset.ID || !pair || policy.Side != "Buy" && policy.Side != "Sell" || policy.Side == "Buy" && (sourceAsset.Symbol != quote || targetAsset.Symbol != base) || policy.Side == "Sell" && (sourceAsset.Symbol != base || targetAsset.Symbol != quote) {
+	if err != nil || targetErr != nil || source.Hidden || target.Hidden || source.GroupIndex() != target.GroupIndex() || sourceAsset.ID == targetAsset.ID || !pair || policy.Side != "Buy" && policy.Side != "Sell" || policy.Side == "Buy" && (sourceAsset.Symbol != quote || targetAsset.Symbol != base) || policy.Side == "Sell" && (sourceAsset.Symbol != base || targetAsset.Symbol != quote) {
+		return AutomaticSwapGrant{}, ErrDenied
+	}
+	// The selected withdrawal route comes from authenticated venue metadata.
+	// Older same-wallet callers supplied no route fields; new destinations must
+	// bind the complete chain/token identity before approving a deposit.
+	legacyRoute := policy.WithdrawalChain == "" && policy.WithdrawalChainType == "" && policy.WithdrawalContract == ""
+	if legacyRoute {
+		if source.ID != target.ID {
+			return AutomaticSwapGrant{}, ErrDenied
+		}
+	} else if policy.WithdrawalChain == "" || policy.WithdrawalChainType == "" || exchange.ValidateProviderRoute("bybit", target, targetAsset, policy.WithdrawalChain, policy.WithdrawalChainType, policy.WithdrawalContract) != nil {
+		return AutomaticSwapGrant{}, ErrDenied
+	}
+	targetAdapter, targetAdapterErr := e.adapter(target.Network)
+	if targetAdapterErr != nil || targetAdapter.ValidateAddress(target.Network, target.Address) != nil {
 		return AutomaticSwapGrant{}, ErrDenied
 	}
 	slippage, slippageErr := amount.Parse(policy.Slippage, 2)
@@ -90,7 +116,12 @@ func (e *Engine) BeginAutomaticSwap(policy AutomaticSwapPolicy) (AutomaticSwapGr
 	if err != nil || !exchangeDecimal(depositAmount, true) {
 		return AutomaticSwapGrant{}, ErrDenied
 	}
-	cap := &automaticSwapAuthorization{owner: e.data, exchange: e.data.Exchange, policy: policy, id: ID(), endpoint: deposit.endpoint, credential: deposit.credential, depositDigest: op.Digest, sourceAccount: source.ID, sourceAsset: sourceAsset.ID, sourceCoin: sourceAsset.Symbol, targetCoin: targetAsset.Symbol, budget: depositAmount, nextStage: 1, expires: time.Now().Add(30 * time.Minute).Unix(), address: source.Address, network: source.Network, targetContract: targetAsset.Contract}
+	sourceDescriptor, sourceErr := json.Marshal(source)
+	targetDescriptor, descriptorErr := json.Marshal(target)
+	if sourceErr != nil || descriptorErr != nil {
+		return AutomaticSwapGrant{}, ErrDenied
+	}
+	cap := &automaticSwapAuthorization{owner: e.data, exchange: e.data.Exchange, policy: policy, id: ID(), endpoint: deposit.endpoint, credential: deposit.credential, depositDigest: op.Digest, sourceAccount: source.ID, sourceAsset: sourceAsset.ID, sourceCoin: sourceAsset.Symbol, targetCoin: targetAsset.Symbol, budget: depositAmount, nextStage: 1, expires: time.Now().Add(30 * time.Minute).Unix(), sourceAddress: source.Address, sourceNetwork: source.Network, targetAddress: target.Address, targetNetwork: target.Network, sourceDescriptor: string(sourceDescriptor), targetDescriptor: string(targetDescriptor), sourceDefinition: sourceAsset, targetDefinition: targetAsset, group: source.GroupIndex()}
 	owner, generation, originalDigest := e.data, e.data.Generation, op.Digest
 	if cap.endpoint == "https://api.bybit.ae" {
 		cap.beneficiary, err = e.exchangeUAEBeneficiaryFields()
@@ -100,6 +131,10 @@ func (e *Engine) BeginAutomaticSwap(policy AutomaticSwapPolicy) (AutomaticSwapGr
 	}
 	summary := fmt.Sprintf("Service: Bybit\nEndpoint: %s\nSource wallet/network: %s / %s\nSource address: %s\nDeposit asset: %s\nExact deposit: %s %s (%s atomic units)\nBybit deposit destination: %s\nRequired memo: %q\nMaximum network fee/reserve: %s %s atomic units\nNonce/sequence: %s\nDeposit expiry: %d\nExact chain effects:\n%s\n\nExecute these five steps once, in order:\n1. Send this exact deposit to Bybit Funding.\n2. Move only its verified credited amount from FUND to UNIFIED.\n3. %s %s on unleveraged Spot, spending no more than the amount just moved; maximum slippage %s%%.\n4. Move only the verified received amount, after trading fees, from UNIFIED to FUND.\n5. Withdraw only those funds to %s on %s; target asset %s.\nMinimum net trade output before withdrawal fee: %s %s\nMaximum withdrawal fee: %s %s\n\nMarket prices, credit time and received amounts can change. Partial fills use only the checked actual output. A missing, ambiguous or refused result stops this workflow without resending. This consent expires in 30 minutes and ends on lock/restart. Closing a progress view does not undo already submitted operations. Only this workflow is authorized.", cap.endpoint, source.ID, source.Network, source.Address, sourceAsset.ID, depositAmount, sourceAsset.Symbol, op.Plan.Amount, op.Plan.Recipient, op.Plan.Memo, op.Plan.MaxFee, op.Plan.FeeAsset, op.Plan.Nonce, op.Plan.Expires, nativeEffects(op.Plan), policy.Side, policy.Symbol, policy.Slippage, target.Address, target.Network, targetAsset.ID, policy.MinimumReceive, targetAsset.Symbol, policy.MaxWithdrawalFee, targetAsset.Symbol)
 	summary += e.tokenApproval(op.Plan)
+	summary += fmt.Sprintf("\nSelected withdrawal wallet: %s\nWithdrawal network: %s\nWithdrawal address: %s\n", target.ID, target.Network, target.Address)
+	if policy.WithdrawalChain != "" {
+		summary += fmt.Sprintf("Bybit withdrawal chain: %s (%s)\nWithdrawal token contract: %s\n", policy.WithdrawalChain, policy.WithdrawalChainType, policy.WithdrawalContract)
+	}
 	summary += exchangeBeneficiarySummary(cap.beneficiary)
 	if !e.UI.Confirm("Execute automatic Bybit swap", summary) || !e.canAuthorize() || e.data != owner || owner.Generation != generation || e.data.Exchange != cap.exchange {
 		return AutomaticSwapGrant{}, ErrDenied
@@ -164,7 +199,10 @@ func (e *Engine) automaticExchangeMatches(cap *automaticSwapAuthorization, opera
 		return operation.Kind == "swap" && strictjson.Decode([]byte(operation.Payload), &order) == nil && order.Symbol == cap.policy.Symbol && order.Side == cap.policy.Side && order.SlippageTolerance == cap.policy.Slippage && order.IsLeverage == 0 && exchangeWithinBudget(order.Qty, cap.budget)
 	case 5:
 		var withdrawal bybit.WithdrawalRequest
-		if operation.Kind != "withdraw" || strictjson.Decode([]byte(operation.Payload), &withdrawal) != nil || withdrawal.Address != cap.address || withdrawal.Coin != cap.targetCoin || withdrawal.AccountType != "FUND" || withdrawal.FeeType != 1 || withdrawal.ForceChain != 1 || !exchangeWithinBudget(withdrawal.Amount, cap.budget) || !automaticFeeWithin(operation.Fee, cap.policy.MaxWithdrawalFee) {
+		if operation.Kind != "withdraw" || strictjson.Decode([]byte(operation.Payload), &withdrawal) != nil || withdrawal.Address != cap.targetAddress || withdrawal.Coin != cap.targetCoin || withdrawal.AccountType != "FUND" || withdrawal.FeeType != 1 || withdrawal.ForceChain != 1 || !exchangeWithinBudget(withdrawal.Amount, cap.budget) || !automaticFeeWithin(operation.Fee, cap.policy.MaxWithdrawalFee) {
+			return false
+		}
+		if cap.policy.WithdrawalChain != "" && (withdrawal.Chain != cap.policy.WithdrawalChain || operation.ChainType != cap.policy.WithdrawalChainType || operation.ContractAddress != cap.policy.WithdrawalContract) {
 			return false
 		}
 		account, asset, err := e.exchangeAsset(cap.policy.TargetAccountID, cap.policy.TargetAssetID)

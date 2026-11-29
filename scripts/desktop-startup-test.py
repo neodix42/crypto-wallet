@@ -3359,7 +3359,7 @@ class WailsExchangeStepNavigation(unittest.TestCase):
         desktop.secret_window=mock.Mock(side_effect=lambda:private_during_search and state['typed']=='BTC')
         def visible():
             if state['screen']=='manual':return 'Bybit Exchange Swap on Spot'
-            text='Source wallet / network Asset to send Spot market Buy / Sell'
+            text='Source wallet / network Asset to send Spot market Buy / Sell Withdrawal network Withdrawal wallet'
             if state['typed']=='BTC':text+=' No markets match your search'
             if state['typed'] in ('NaN','0.0000000000000000001'):text+=" Enter a positive amount within the selected asset's decimal precision"
             return text
@@ -3369,7 +3369,7 @@ class WailsExchangeStepNavigation(unittest.TestCase):
         self.scope.update(stage=mock.Mock(),click=mock.Mock(side_effect=click),scroll_public=mock.Mock(),desktop=desktop,
                           exchange_public_field=mock.Mock(return_value=(200,500)),text=visible,wait=lambda predicate:self.assertTrue(predicate()),
                           choose_public_option=choices,scroll_to_public_words=mock.Mock(),public_rows=mock.Mock(return_value=([],object(),self.bounds)),
-                          public_label_boxes=lambda label,_: {'Return to original wallet address':[(140,650,420,672)],'Estimate swap':[(140,820,280,842)]}.get(label,[]),
+                          public_label_boxes=lambda label,_: {'Withdrawal network':[(140,650,320,672)],'Withdrawal wallet':[(520,650,700,672)],'Estimate swap':[(140,820,280,842)]}.get(label,[]),
                           automatic_swap_unexpected_result=mock.Mock(return_value=False),exchange_step_target=mock.Mock(return_value=(200,300)),
                           time=SimpleNamespace(sleep=mock.Mock()),PrivateWindowVisible=RuntimeError,report={},passed=mock.Mock())
         return state,desktop,choices
@@ -3381,6 +3381,8 @@ class WailsExchangeStepNavigation(unittest.TestCase):
         desktop.type.assert_has_calls([mock.call('BTC'),mock.call('NaN'),mock.call('0.0000000000000000001'),mock.call('0.1')])
         evidence=self.scope['report']['automaticSwapDisconnectedUI']
         self.assertTrue(evidence['searchableSpotMarket']);self.assertTrue(evidence['emptyUnverifiedCatalogueExplicit'])
+        self.assertEqual(set(evidence['withdrawalNetworkAndWalletControls']),{'Withdrawal network','Withdrawal wallet'})
+        self.assertFalse(evidence['destinationOrEligibilityFabricated'])
         self.assertEqual(evidence['directionChoices'],['Buy','Sell']);self.assertEqual(evidence['localMarketSearch'],'BTC')
         self.assertTrue(evidence['disconnectedEstimateInert']);self.assertTrue(evidence['amountPrecisionRejected'])
         self.assertEqual(self.scope['exchange_step_target'].call_count,5)
