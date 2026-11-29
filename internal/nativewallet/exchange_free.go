@@ -38,6 +38,7 @@ type exchangeFreeUI struct {
 	balanceVersion                          uint64
 	balanceSerial, readRevision             uint64
 	withdrawals                             *freeWithdrawalUI
+	recentSwaps                             *freeRecentSwapsUI
 	automatic                               *freeExchangeAutomatic
 	inventory                               *freeExchangeInventory
 	readCancels                             map[string]context.CancelFunc
@@ -553,6 +554,9 @@ func (a *App) freeExchangePage(step int, disabled bool) []webui.Node {
 	if step == 5 {
 		nodes = append(nodes, a.freeWithdrawalHistoryNodes(disabled)...)
 	}
+	if step == 3 {
+		nodes = append(nodes, a.freeRecentSwapNodes(disabled)...)
+	}
 	return nodes
 }
 
@@ -716,6 +720,9 @@ func (a *App) freeWork(title string, writing bool, fn func(uint64) (freeExchange
 			u.withdrawals.version++
 			u.withdrawals.checkedAt = time.Time{}
 		}
+		if u.recentSwaps != nil {
+			u.recentSwaps.checkedAt = time.Time{}
+		}
 	}
 	var update freeExchangeUpdate
 	var saved struct {
@@ -877,6 +884,10 @@ func (a *App) freeExchangeAction(id string) bool {
 	if a.freeSpotAction(id) {
 		return true
 	}
+	if id == "freeRefreshSwaps" {
+		a.nextFreeRecentSwaps(true)
+		return true
+	}
 	if a.freeCoinWithdrawalAction(id) {
 		return true
 	}
@@ -891,6 +902,10 @@ func (a *App) freeExchangeAction(id string) bool {
 		if a.wizard != nil && a.wizard.viewStep == 5 {
 			a.startFreeCoinWithdrawalRead(true)
 		}
+		return true
+	}
+	if id == "freeLoadInventory" {
+		a.readFreeInventoryWithNetworks("", "refresh", true, true)
 		return true
 	}
 	if id == "freeRefreshWithdrawals" {

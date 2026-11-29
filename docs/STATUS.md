@@ -1,5 +1,53 @@
 # Implementation and release evidence
 
+## Bybit Automatic Swap, execution history and scroll containment — 2026-11-29
+
+Bybit has Step-by-Step and Automatic Swap. The latter previews one supported
+same-address market route, obtains one bounded workflow approval and advances
+five stages only after exact original confirmation/credit. Actual credited and
+net executed amounts bound later requests. Errors, uncertainty, Stop, expiry or
+lock halt further writes without replacement. Declining approval cancels only
+the exact unsigned deposit reservation. Credential changes are checked again
+before preparation, approval and signing. Recent swaps show ten executed spot
+orders; the full network inventory waits for Load. Shared screen/subtab layout
+keeps oversized content reachable through vertical scrolling.
+[Behavior and regression mapping](BYBIT_ASSET_INVENTORY.md).
+
+PASS: all ten affected Go packages, focused races across six packages, vet,
+310 frontend tests, TypeScript, five existing Bybit client mutation checks,
+build-input verification and the portable build. Signer fixtures perform real
+Go signing/encrypted journaling for global/UAE five-stage flows with one consent;
+core tests cover replay, cancellation, partial/net fills, credentials, bounds and
+the resulting history row. `reports/bybit-automatic-verification.json` maps the
+package evidence. The initial aggregate normal/race runs overlapped a frontend
+rebuild and referenced removed generated asset filenames; final native/core
+checks passed after the bundle was complete. Those initial overall exits are
+retained as failures, not reported as whole-command passes.
+
+PASS: thirty actual WebKitGTK geometry cases across five page types, three font
+sizes and two window sizes. The earlier stylesheet reproduces six unreachable
+welcome-page beginnings. `reports/workspace-scroll-webkit.json` and
+`reports/workspace-scroll-before.json`; reproduce with
+`/usr/bin/python3 scripts/workspace-scroll-test.py`.
+
+PASS: three actual offline GUI checks of the final executable, SHA256
+`729cc132d9c945b9f849253753858404d158fc44a5f940d46687ab412557c14f`,
+with stable source fingerprint
+`d7c2de2734627fe2196519912096ede54c94d1ff46e90158a55738bea6225cc8`.
+The focused mode verifies five manual targets, default-hidden catalogue and
+explicit Load, disconnected recent swaps, Automatic Swap fields/precision/inert
+Estimate and return navigation. `reports/bybit-automatic-accepted-gui.json`;
+reproduce with `scripts/with-toolchain.sh python3 scripts/wails-wallet-test.py
+--automatic-swap-only --report-name bybit-automatic-check`.
+
+Earlier GUI attempts retain their failures: punctuation/disabled-text OCR,
+an offscreen quote-observation wait, and prose mistaken for an Execute control.
+Harness fixes keep the original deadlines and assertions; 41 targeted harness
+tests pass. The broader legacy Exchange GUI matrix/three wallet roundtrips was
+not rerun to completion on the final harness and is not claimed as PASS.
+Authenticated funded Bybit acceptance, installed OS/Wayland matrix and
+independent review remain NOT_RUN; no user secrets or mainnet funds were used.
+
 ## Bybit internal-transfer status cursors — 2026-11-29
 
 Funding↔Unified status reads now accept the documented nonempty pagination

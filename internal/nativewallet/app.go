@@ -77,6 +77,7 @@ type App struct {
 	environment                           string
 	state                                 snapshot
 	wizard                                *exchangeWizardUI
+	autoSwap                              *bybitAutomaticSwapUI
 	networks                              []model.Network
 	marketPrices                          marketdata.Snapshot
 	marketPricesLoading                   bool
@@ -337,6 +338,7 @@ func (a *App) lock() {
 	a.balanceQueue = nil
 	a.exchange = nil
 	a.wizard = nil
+	a.autoSwap = nil
 	a.clearAddressBook()
 	a.quote = nil
 	a.chain = model.HistoryPage{}
@@ -349,7 +351,7 @@ func (a *App) lock() {
 	a.active = "group/0"
 	for key := range a.fields {
 		lower := strings.ToLower(key)
-		if strings.Contains(lower, "recipient") || strings.Contains(lower, "amount") || strings.Contains(lower, "memo") || strings.HasPrefix(key, "wizard") || strings.HasPrefix(key, "free") || key == "exchangeMode" || strings.HasPrefix(key, "stakingAmount/") {
+		if strings.Contains(lower, "recipient") || strings.Contains(lower, "amount") || strings.Contains(lower, "memo") || strings.HasPrefix(key, "wizard") || strings.HasPrefix(key, "free") || strings.HasPrefix(key, "autoSwap") || key == "bybitScreen" || key == "exchangeMode" || strings.HasPrefix(key, "stakingAmount/") {
 			delete(a.fields, key)
 		}
 	}
@@ -378,6 +380,12 @@ func (a *App) tick() {
 	if a.busy || a.background || len(a.errorQueue) > 0 {
 		return
 	}
+	if a.nextBybitAutomaticSwap() {
+		return
+	}
+	if a.bybitAutomaticScreen() && a.active == "exchange" {
+		return
+	}
 	if a.nextFreeExchangeCheck() {
 		return
 	}
@@ -388,6 +396,9 @@ func (a *App) tick() {
 		return
 	}
 	if a.nextFreeSpotRead() {
+		return
+	}
+	if a.nextFreeRecentSwaps(false) {
 		return
 	}
 	if a.nextFreeBalanceRefresh() {
@@ -1126,6 +1137,9 @@ func (a *App) event(e webui.Event) {
 			a.selectExchangeProvider(e.Value)
 			return
 		}
+		if a.bybitAutomaticSwapField(key, e.Value) {
+			return
+		}
 		if key == "appearanceTheme" || key == "appearanceFontSize" {
 			a.changeAppearance(key, e.Value)
 			return
@@ -1207,10 +1221,13 @@ func (a *App) event(e webui.Event) {
 		}
 		return
 	}
-	if a.freeNavigateStep(e.ID) {
+	if a.bybitScreenAction(e.ID) || a.freeNavigateStep(e.ID) {
 		return
 	}
 	if a.busy {
+		return
+	}
+	if a.bybitAutomaticSwapAction(e.ID) {
 		return
 	}
 	if a.wizardAction(e.ID) {
@@ -2072,7 +2089,11 @@ func (a *App) settingsPage() []webui.Node {
 }
 func (a *App) exchangePage() []webui.Node {
 	if a.selectedExchangeProvider().ID == "bybit" {
-		return a.exchangeWizardPage()
+		navigation := a.bybitScreenNodes()
+		if a.bybitAutomaticScreen() {
+			return append(navigation, a.bybitAutomaticSwapPage()...)
+		}
+		return append(navigation, a.exchangeWizardPage()...)
 	}
 	return a.legacyExchangePage()
 }

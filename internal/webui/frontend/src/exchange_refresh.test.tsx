@@ -17,7 +17,7 @@ function group(kind: 'row' | 'column', id: string, children: Node[]): Node {
 
 const amountFields = ['freeDepositAmount', 'freeMoveAmount', 'freeTradeAmount', 'freeReturnAmount', 'freeWithdrawAmount'];
 
-function exchangeView(step = 1): View {
+function exchangeView(step = 1, networksLoaded = false): View {
   const state = view();
   const account = node('combo', 'field/freeAccount', 'Network / source account', 'bitcoin-mainnet:0');
   account.Options = [{ ID: 'ethereum-mainnet:0', Text: 'Ethereum · Account 0' }, { ID: 'bitcoin-mainnet:0', Text: 'Bitcoin · Account 0' }];
@@ -54,7 +54,8 @@ function exchangeView(step = 1): View {
         group('row', 'freeBalance/ETH', [node('label', '', 'ETH'), node('label', 'fundETH', '1.5'), node('label', 'unifiedETH', '2.5')]),
         group('row', 'freeBalance/USDT', [node('label', '', 'USDT'), node('label', 'fundUSDT', '2'), node('label', '', '3')]),
       ]),
-      ...([1, 5].includes(step) ? [group('column', 'freeExchangeInventoryTable', [
+      ...([1, 5].includes(step) ? [node('button', 'freeLoadInventory', networksLoaded ? 'Refresh Bybit assets and networks' : 'Load Bybit assets and networks')] : []),
+      ...(networksLoaded && [1, 5].includes(step) ? [group('column', 'freeExchangeInventoryTable', [
         group('row', '', ['Asset', 'Funding balance', 'Unified balance', 'Network', 'Deposit', 'Withdrawal'].map(text => node('label', '', text))),
         group('row', 'freeInventory/BTC/0', [node('label', '', 'BTC'), node('label', '', '0.75'), node('label', '', '0.25'), node('label', '', 'Bitcoin Mainnet'), node('label', '', 'Available'), node('label', '', 'Available')]),
       ])] : []),
@@ -129,6 +130,40 @@ afterEach(async () => {
 });
 
 describe('Exchange read-only refresh continuity', () => {
+  it.each([1, 5])('waits for an explicit catalogue Load and its response on step %i', async step => {
+    await mount(exchangeView(step));
+    const main = host.querySelector('main')!;
+    expect(main.querySelector('table[aria-label="Bybit assets and networks"]')).toBeNull();
+    await act(async () => main.querySelector<HTMLButtonElement>('[data-action="freeLoadInventory"]')!.click());
+    expect(sent.at(-1)).toEqual({ ID: 'freeLoadInventory', Value: '' });
+    expect(main.querySelector('table[aria-label="Bybit assets and networks"]')).toBeNull();
+    await act(async () => push(exchangeView(step, true)));
+    expect(main.querySelectorAll('table[aria-label="Bybit assets and networks"] tbody tr')).toHaveLength(1);
+    expect(main.querySelector('[data-action="freeLoadInventory"]')!.textContent).toBe('Refresh Bybit assets and networks');
+  });
+
+  it.each([
+    ['exchange', 'exchangeSteps', '1', '3'],
+    ['exchange', 'bybitScreens', 'Step-by-Step', 'Automatic Swap'],
+    ['settings', 'settingsSections', 'Wallet', 'Appearance'],
+    ['wallet/near', 'walletSections/near', 'Wallet', 'Staking'],
+  ])('opens a changed subtab at the top of %s while preserving scroll during background updates', async (pageID, selectionID, first, second) => {
+    let state = exchangeView();
+    state.Active = pageID; state.Pages![0].ID = pageID;
+    state.Pages![0].Nodes![1] = { ...node('row', selectionID, 'Sections', first), Children: [node('button', 'first', first), node('button', 'second', second)] };
+    await mount(state);
+    const main = host.querySelector('main')!;
+    main.scrollTop = 700; main.scrollLeft = 23;
+    state = await update(state, next => { next.Pages![0].Nodes!.push(group('column', 'fresh-observation', [node('label', '', 'New background result')])); });
+    expect([main.scrollTop, main.scrollLeft]).toEqual([700, 23]);
+    state = await update(state, next => { find(next, selectionID).Value = second; });
+    expect(host.querySelector('main')).toBe(main);
+    expect([main.scrollTop, main.scrollLeft]).toEqual([0, 0]);
+    main.scrollTop = 275;
+    await update(state, next => { next.Pages![0].Nodes!.pop(); });
+    expect(main.scrollTop).toBe(275);
+  });
+
   it.each(['root/0', 'group/0'])('restores all main-wallet content through full PublicApp Exchange transitions from %s', async initial => {
     let state = walletNavigationView(initial);
     await mount(state);
@@ -158,7 +193,8 @@ describe('Exchange read-only refresh continuity', () => {
     await click(host.querySelector('.utility-navigation [aria-label="Exchange"]'));
     expect(sent.at(-1)).toEqual({ ID: 'tab', Value: 'exchange' });
     await show('exchange');
-    expect(host.querySelector('main table[aria-label="Bybit assets and networks"]')).not.toBeNull();
+    expect(host.querySelector('main table[aria-label="Bybit assets and networks"]')).toBeNull();
+    expect(host.querySelector('[data-action="freeLoadInventory"]')).not.toBeNull();
     expect(host.querySelector('.account-tabs')).toBeNull();
     const workspace = host.querySelector('main')!;
     workspace.scrollTop = 1400; workspace.scrollLeft = 83;
@@ -194,7 +230,8 @@ describe('Exchange read-only refresh continuity', () => {
     const table = host.querySelector(`table[aria-label="${title}"]`)!;
     for (const instruction of ['Select an asset with a positive Funding balance.', 'Select an asset in the balances table.', 'Select an asset with a positive Unified balance.']) expect(host.textContent).not.toContain(instruction);
     const inventoryScroll = host.querySelector<HTMLElement>('.exchange-compact-balances')!;
-    expect(!!host.querySelector('table[aria-label="Bybit assets and networks"]')).toBe([1, 5].includes(step));
+    expect(host.querySelector('table[aria-label="Bybit assets and networks"]')).toBeNull();
+    expect(!!host.querySelector('[data-action="freeLoadInventory"]')).toBe([1, 5].includes(step));
     expect([...table.querySelectorAll('thead th')].map(cell => cell.textContent)).toEqual(step === 3 ? ['Asset', 'Unified balance'] : step === 5 ? ['Asset', 'Funding balance'] : ['Asset', 'Funding balance', 'Unified balance']);
     expect([...table.querySelectorAll('tbody th[scope="row"]')].map(cell => cell.textContent)).toEqual(['BTC', 'ETH', 'USDT']);
     expect(table.querySelector('tbody tr:nth-child(1) td')!.textContent).toBe(step === 3 ? '0.25' : '0.75');

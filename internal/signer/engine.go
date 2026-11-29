@@ -55,6 +55,9 @@ type Engine struct {
 	exchangeAuthorizations   map[string]string
 	bybitDepositPreparations map[string]*bybitDepositAuthorization
 	bybitDepositSigning      *bybitDepositAuthorization
+	automaticSwap            *automaticSwapAuthorization
+	automaticDepositSigning  *automaticSwapAuthorization
+	automaticPreparing       *automaticSwapAuthorization
 }
 type Snapshot struct {
 	Locked             bool                      `json:"locked"`
@@ -135,6 +138,8 @@ func (e *Engine) Snapshot() Snapshot {
 func (e *Engine) Lock() {
 	e.exchangeAuthorizations = nil
 	e.bybitDepositPreparations, e.bybitDepositSigning = nil, nil
+	e.automaticSwap, e.automaticDepositSigning = nil, nil
+	e.automaticPreparing = nil
 	if e.data != nil {
 		e.data.Destroy()
 		e.data = nil
@@ -845,7 +850,15 @@ func (e *Engine) Sign(id string) (model.Signed, error) {
 			approvalTitle = "Authorize exact Bybit deposit — Go signer"
 			summary = "Deposit to Bybit Funding\nBybit endpoint: " + deposit.endpoint + "\n" + summary
 		}
-		accepted := e.UI.Confirm(approvalTitle, summary)
+		accepted := false
+		if e.automaticDepositSigning != nil {
+			if deposit == nil || !e.automaticDepositApproved(e.automaticDepositSigning, p) {
+				return model.Signed{}, ErrDenied
+			}
+			accepted = true
+		} else {
+			accepted = e.UI.Confirm(approvalTitle, summary)
+		}
 		if deposit != nil {
 			current, err := e.bybitDepositOperation(deposit, "AWAITING_CONFIRMATION", depositGeneration)
 			if err != nil {

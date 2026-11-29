@@ -12,6 +12,13 @@ func (e *Engine) exchangeUAEBeneficiary() (*bybit.UAEBeneficiary, error) {
 	if !e.UI.Confirm("Bybit UAE withdrawal information", "Bybit UAE requires beneficiary identity and address information for this withdrawal. The next two masked wallet dialogs collect eight required fields for your own noncustodial wallet. Your data remains encrypted in the local operation journal and is sent only to https://api.bybit.ae after the final exact withdrawal approval and app-password check. It is not shared with the portfolio, analytics, blockchain recipient or another service. Cancelling sends no withdrawal. Enter your own accurate information; the wallet cannot bypass Bybit's checks.") || !e.canAuthorize() {
 		return nil, ErrDenied
 	}
+	return e.exchangeUAEBeneficiaryFields()
+}
+
+func (e *Engine) exchangeUAEBeneficiaryFields() (*bybit.UAEBeneficiary, error) {
+	if !e.canAuthorize() || e.data.Exchange == nil || e.data.Exchange.Credential("bybit") == nil || e.data.Exchange.Credential("bybit").Endpoint != "https://api.bybit.ae" {
+		return nil, ErrDenied
+	}
 	first, err := e.UI.Input("Bybit UAE beneficiary — 1 of 2", "Country — ISO 3166 alpha-3, for example ARE", "State or emirate", "City", "Building address")
 	if err != nil {
 		return nil, err

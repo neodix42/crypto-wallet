@@ -250,9 +250,10 @@ func (c *core) enumerateExchangeInventory(ctx context.Context, epoch uint64, cli
 
 func (c *core) exchangeInventoryAt(epoch uint64, body []byte) (exchangeInventoryPage, error) {
 	var request struct {
-		Cursor strictjson.Text `json:"cursor,omitempty"`
+		Cursor     strictjson.Text    `json:"cursor,omitempty"`
+		LedgerOnly exchangeActionFlag `json:"ledgerOnly,omitempty"`
 	}
-	if !exactExchangeModeField(body, "cursor") || strictjson.Decode(body, &request) != nil || len(request.Cursor) > 64 {
+	if !exactExchangeModeField(body, "cursor") || !exactExchangeModeField(body, "ledgerOnly") || strictjson.Decode(body, &request) != nil || len(request.Cursor) > 64 {
 		return exchangeInventoryPage{}, ipc.NewRequestError("INVALID_ARGUMENT")
 	}
 	ctx, cancel := c.exchangeReadContextAt(90*time.Second, epoch, "exchangeInventory")
@@ -317,11 +318,14 @@ func (c *core) exchangeInventoryAt(epoch uint64, body []byte) (exchangeInventory
 			return exchangeInventoryPage{}, errExchange
 		}
 	}
-	return c.exchangeInventoryPageAt(ctx, epoch, client, api, status, cache, offset)
+	return c.exchangeInventoryPageAt(ctx, epoch, client, api, status, cache, offset, bool(request.LedgerOnly))
 }
 
-func (c *core) exchangeInventoryPageAt(ctx context.Context, epoch uint64, client exchangeAPI, api exchangeInventoryAPI, status exchangePrivateStatus, cache *exchangeInventoryCache, offset int) (exchangeInventoryPage, error) {
+func (c *core) exchangeInventoryPageAt(ctx context.Context, epoch uint64, client exchangeAPI, api exchangeInventoryAPI, status exchangePrivateStatus, cache *exchangeInventoryCache, offset int, ledgerOnly bool) (exchangeInventoryPage, error) {
 	page := exchangeInventoryPage{Provider: status.Provider, State: "observed", Coverage: "all explicitly reported Funding assets and Unified holdings/liabilities (Unified enumeration normally omits zero assets); absent amounts remain unknown; network catalogue is not deposit origin or execution authority", LedgerObservedAt: cache.created.UTC().Format(time.RFC3339Nano), FundingState: "observed", UnifiedState: "observed", FundingError: cache.fundingError, UnifiedError: cache.unifiedError, Total: len(cache.rows), Rows: []exchangeInventoryRow{}}
+	if ledgerOnly {
+		page.Coverage = "Funding and Unified balances only; network metadata was not requested; absent amounts remain unknown; no execution authority"
+	}
 	if cache.fundingError != "" {
 		page.FundingState, page.State = "unknown", "partial"
 	}
@@ -385,6 +389,12 @@ func (c *core) exchangeInventoryPageAt(ctx context.Context, epoch uint64, client
 	}
 	networkCount, linkBudget := 0, 256
 	for _, row := range rows {
+		if ledgerOnly {
+			row.Networks = []exchangeInventoryNetwork{}
+			row.NetworkState = "not-loaded"
+			page.Rows = append(page.Rows, row)
+			continue
+		}
 		coin, readErr := client.CoinInfo(ctx, row.Coin)
 		row.Networks = []exchangeInventoryNetwork{}
 		row.NetworkState = "observed"

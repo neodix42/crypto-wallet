@@ -14,6 +14,45 @@ func handleExchange(e *signer.Engine, method string, raw json.RawMessage) (json.
 	var out any
 	var err error
 	switch method {
+	case "exchangeAutomaticBegin":
+		var in signer.AutomaticSwapPolicy
+		if err = signer.DecodeBody(raw, &in); err == nil {
+			out, err = e.BeginAutomaticSwap(in)
+		}
+	case "exchangeAutomaticPrepare":
+		var in struct {
+			WorkflowID strictjson.Text       `json:"workflowId"`
+			Stage      int                   `json:"stage"`
+			Intent     signer.ExchangeIntent `json:"intent"`
+		}
+		if err = signer.DecodeBody(raw, &in); err == nil {
+			out, err = e.PrepareAutomaticExchange(string(in.WorkflowID), in.Stage, in.Intent)
+		}
+	case "exchangeAutomaticAuthorize", "exchangeAutomaticAdvance", "exchangeAutomaticCancel":
+		var in struct {
+			WorkflowID strictjson.Text `json:"workflowId"`
+			ID         strictjson.Text `json:"id,omitempty"`
+			Stage      int             `json:"stage,omitempty"`
+			Amount     strictjson.Text `json:"amount,omitempty"`
+		}
+		if err = signer.DecodeBody(raw, &in); err == nil {
+			switch method {
+			case "exchangeAutomaticAuthorize":
+				if in.Amount != "" {
+					err = signer.ErrDenied
+				} else {
+					out, err = e.AuthorizeAutomaticExchange(string(in.WorkflowID), in.Stage, string(in.ID))
+				}
+			case "exchangeAutomaticAdvance":
+				err = e.AdvanceAutomaticSwap(string(in.WorkflowID), in.Stage, string(in.ID), string(in.Amount))
+			case "exchangeAutomaticCancel":
+				if in.ID != "" || in.Stage != 0 || in.Amount != "" {
+					err = signer.ErrDenied
+				} else {
+					err = e.CancelAutomaticSwap(string(in.WorkflowID))
+				}
+			}
+		}
 	case "exchangePrepareVenue":
 		var in signer.VenueExchangeIntent
 		if err = signer.DecodeBody(raw, &in); err == nil {

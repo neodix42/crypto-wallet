@@ -209,6 +209,7 @@ func (e *Engine) SelectExchange(provider string) error {
 	// Navigation never carries an unused POST grant to another provider or
 	// revives it when the user returns to the original connection.
 	e.exchangeAuthorizations = nil
+	e.automaticSwap, e.automaticDepositSigning, e.automaticPreparing = nil, nil, nil
 	return nil
 }
 
@@ -295,6 +296,7 @@ func (e *Engine) ConnectExchangeProvider(provider, endpoint string) error {
 	// Connecting can also select a different provider directly. It must not
 	// carry an unused write approval across that configuration change.
 	e.exchangeAuthorizations = nil
+	e.automaticSwap, e.automaticDepositSigning, e.automaticPreparing = nil, nil, nil
 	keep = true
 	return nil
 }
@@ -314,6 +316,7 @@ func (e *Engine) DisconnectExchange() error {
 		x.SetCredential(x.Selected(), nil)
 	}
 	e.exchangeAuthorizations = nil
+	e.automaticSwap, e.automaticDepositSigning, e.automaticPreparing = nil, nil, nil
 	for i := range x.Operations {
 		provider, known := exchange.ProviderForEndpoint(x.Operations[i].Endpoint)
 		if known && provider.ID == service.ID && (x.Operations[i].State == "PREPARED" || x.Operations[i].State == "AUTHORIZED") {
@@ -496,7 +499,13 @@ func (e *Engine) prepareExchange(in ExchangeIntent, currentFunds bool) (vault.Ex
 			return vault.ExchangeOperation{}, ErrDenied
 		}
 		if credential.Endpoint == "https://api.bybit.ae" {
-			w.Beneficiary, err = e.exchangeUAEBeneficiary()
+			cap := e.automaticPreparing
+			if e.automaticSwapCurrent(cap) && cap.nextStage == 5 && cap.pendingStage == 0 && in.AccountID == cap.policy.TargetAccountID && in.AssetID == cap.policy.TargetAssetID && cap.beneficiary != nil {
+				copy := *cap.beneficiary
+				w.Beneficiary = &copy
+			} else {
+				w.Beneficiary, err = e.exchangeUAEBeneficiary()
+			}
 			if err != nil {
 				return vault.ExchangeOperation{}, err
 			}
@@ -649,6 +658,10 @@ func exchangeApproval(o vault.ExchangeOperation, a model.Account, asset model.As
 	return summary + "Only this operation is authorized. A timeout requires reconciliation of this original request before another operation.", nil
 }
 func (e *Engine) AuthorizeExchange(id string) (vault.ExchangeOperation, error) {
+	return e.authorizeExchange(id, nil)
+}
+
+func (e *Engine) authorizeExchange(id string, automatic *automaticSwapAuthorization) (vault.ExchangeOperation, error) {
 	o, err := e.exchangeOperation(id)
 	if err != nil || o.State != "PREPARED" || o.Digest != vault.ExchangeDigest(*o) || o.ExpiresAt <= time.Now().Unix() || e.data.Exchange.Credential(e.data.Exchange.Selected()) == nil || o.CredentialID != vault.ExchangeCredentialID(e.data.Exchange.Credential(e.data.Exchange.Selected())) {
 		return vault.ExchangeOperation{}, ErrDenied
@@ -665,6 +678,9 @@ func (e *Engine) AuthorizeExchange(id string) (vault.ExchangeOperation, error) {
 		}
 		operation, lookupErr := e.exchangeOperation(id)
 		if lookupErr != nil || operation.State != "PREPARED" || operation.Digest != digest || operation.Digest != vault.ExchangeDigest(*operation) || operation.ExpiresAt <= time.Now().Unix() || operation.Endpoint != credential.Endpoint {
+			return false
+		}
+		if automatic != nil && !e.automaticExchangeMatches(automatic, *operation, automatic.nextStage) {
 			return false
 		}
 		for _, other := range exchangeState.Operations {
@@ -695,7 +711,7 @@ func (e *Engine) AuthorizeExchange(id string) (vault.ExchangeOperation, error) {
 	// The explicit own-account transfer action uses the current unlocked
 	// session. Its exact durable operation and one-use POST grant still pass
 	// every check below; other actions retain their confirmation dialog.
-	if !bybitOwnAccountTransfer(*o) {
+	if automatic == nil && !bybitOwnAccountTransfer(*o) {
 		accepted = e.UI.Confirm("Authorize exact "+service.Name+" operation", summary)
 	}
 	if !current() {
@@ -779,6 +795,10 @@ func (e *Engine) ExchangeAuth(req bybit.AuthRequest) (bybit.Auth, error) {
 			}
 		}
 		if found == nil || found.State != "AUTHORIZED" || found.ExpiresAt <= time.Now().Unix() || found.Digest != vault.ExchangeDigest(*found) || found.CredentialID != vault.ExchangeCredentialID(credential) || e.exchangeAuthorizations[found.ID] != found.Digest {
+			return bybit.Auth{}, ErrDenied
+		}
+		if cap := e.automaticSwap; cap != nil && cap.pendingID == found.ID && (!e.automaticSwapCurrent(cap) || !e.automaticExchangeMatches(cap, *found, cap.pendingStage)) {
+			delete(e.exchangeAuthorizations, found.ID)
 			return bybit.Auth{}, ErrDenied
 		}
 		var account model.Account

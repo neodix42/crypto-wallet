@@ -76,6 +76,7 @@ type core struct {
 	marketData      marketPriceReader
 	inventory       *exchangeInventoryCache
 	transferOptions map[string]*exchangeTransferOptionsCache
+	automaticSwap   *automaticSwapFlow
 }
 
 func (c *core) lock() {
@@ -102,6 +103,7 @@ func (c *core) endSession() {
 	c.historyControls = nil
 	c.publicScans = nil
 	c.clearExchangeInventory()
+	c.automaticSwap = nil
 	c.child.Kill()
 }
 
@@ -189,7 +191,7 @@ func (c *core) childCallAt(epoch uint64, method string, body, out any) error {
 	}
 	interactive := false
 	switch method {
-	case "create", "import", "importWallet", "unlock", "confirmRecovery", "backupPhrase", "backupImportedPhrase", "password", "addNextAccount", "addWalletAccount", "renameWallet", "renameGroup", "deleteWallet", "deleteGroup", "addTonAccount", "receive", "copyReceive", "saveQR", "scanQR", "configure", "discovery", "discoverAccounts", "discoverWalletAccounts", "associate", "sign", "signBybitDeposit", "importToken", "importNearToken", "exchangeConnect", "exchangeDisconnect", "exchangePrepare", "exchangePrepareCurrentFunds", "exchangeAuthorize", "exchangeWizardCancel":
+	case "create", "import", "importWallet", "unlock", "confirmRecovery", "backupPhrase", "backupImportedPhrase", "password", "addNextAccount", "addWalletAccount", "renameWallet", "renameGroup", "deleteWallet", "deleteGroup", "addTonAccount", "receive", "copyReceive", "saveQR", "scanQR", "configure", "discovery", "discoverAccounts", "discoverWalletAccounts", "associate", "sign", "signBybitDeposit", "importToken", "importNearToken", "exchangeConnect", "exchangeDisconnect", "exchangePrepare", "exchangePrepareCurrentFunds", "exchangeAuthorize", "exchangeWizardCancel", "exchangeAutomaticBegin":
 		interactive = true
 	}
 	if interactive {
@@ -498,7 +500,7 @@ func (c *core) handleAt(m ipc.Message, epoch uint64) (out any, err error) {
 		return c.nearStakingPortfolioAt(m, epoch)
 	case "nearTokenStorage", "prepareNearTokenRegistration":
 		return c.nearTokenStorageAt(m, epoch)
-	case "exchangeSettings", "exchangeStatus", "exchangeConnect", "exchangeSelect", "exchangeDisconnect", "exchangeQuote", "exchangeDepositPreview", "exchangeDeposit", "exchangeSwap", "exchangeWithdraw", "exchangeReconcile", "exchangeCancel", "exchangeWizardSave", "exchangeWizardLoad", "exchangeWizardCancel", "exchangeFundingBalances", "exchangeFundingTransfer", "exchangeFundingMove", "exchangeUnifiedMove", "exchangeSwapOptions", "exchangeWithdrawOptions", "exchangeDepositCheck", "exchangeWithdrawals", "exchangeWithdrawalAddressStatus", "exchangeInventory", "exchangeTransferOptions", "exchangeVenueTransfer", "exchangeSpotCatalogue", "exchangeSpotQuote", "exchangeSpotOrder":
+	case "exchangeSettings", "exchangeStatus", "exchangeConnect", "exchangeSelect", "exchangeDisconnect", "exchangeQuote", "exchangeDepositPreview", "exchangeDeposit", "exchangeSwap", "exchangeWithdraw", "exchangeReconcile", "exchangeCancel", "exchangeWizardSave", "exchangeWizardLoad", "exchangeWizardCancel", "exchangeFundingBalances", "exchangeFundingTransfer", "exchangeFundingMove", "exchangeUnifiedMove", "exchangeSwapOptions", "exchangeWithdrawOptions", "exchangeDepositCheck", "exchangeWithdrawals", "exchangeWithdrawalAddressStatus", "exchangeInventory", "exchangeTransferOptions", "exchangeVenueTransfer", "exchangeSpotCatalogue", "exchangeSpotQuote", "exchangeSpotOrder", "exchangeRecentSwaps", "exchangeAutomaticSwapQuote", "exchangeAutomaticSwapExecute", "exchangeAutomaticSwapStatus", "exchangeAutomaticSwapTick", "exchangeAutomaticSwapCancel":
 		return c.exchangeAt(m, epoch)
 	case "networks":
 		var networks []model.Network
@@ -752,6 +754,11 @@ func (c *core) payment(method, id string) (any, error) {
 }
 
 func (c *core) paymentAt(method, id string, epoch uint64) (any, error) {
+	return c.paymentAtAutomatic(method, id, epoch, "")
+}
+
+// workflowID is an internal signer capability, never a public payment flag.
+func (c *core) paymentAtAutomatic(method, id string, epoch uint64, workflowID string) (any, error) {
 	var operation journal.Operation
 	if err := c.childCallAt(epoch, "operation", struct {
 		ID string `json:"id"`
@@ -766,7 +773,7 @@ func (c *core) paymentAt(method, id string, epoch uint64) (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	if method == "send" || method == "sendBybitDeposit" {
+	if method == "send" || method == "sendBybitDeposit" || method == "sendAutomaticDeposit" && workflowID != "" {
 		if op.State != "PREPARED" {
 			return nil, errors.New("payment already authorized or resolved")
 		}
@@ -775,9 +782,17 @@ func (c *core) paymentAt(method, id string, epoch uint64) (any, error) {
 		if method == "sendBybitDeposit" {
 			signMethod = "signBybitDeposit"
 		}
-		if e = c.childCallAt(epoch, signMethod, struct {
+		var signBody any = struct {
 			ID string `json:"id"`
-		}{id}, &signed); e != nil {
+		}{id}
+		if method == "sendAutomaticDeposit" && workflowID != "" {
+			signMethod = "signAutomaticDeposit"
+			signBody = struct {
+				WorkflowID string `json:"workflowId"`
+				ID         string `json:"id"`
+			}{workflowID, id}
+		}
+		if e = c.childCallAt(epoch, signMethod, signBody, &signed); e != nil {
 			return nil, e
 		}
 		op.Signed = &signed

@@ -531,6 +531,10 @@ func exchangeDepositTransferBudget(original, reported, fee string, decimals uint
 }
 
 func (c *core) exchangeDepositCheckAt(epoch uint64, ctx context.Context, client exchangeAPI, w exchange.WizardState) (exchangeDepositCheck, error) {
+	return c.exchangeDepositCheckModeAt(epoch, ctx, client, w, true)
+}
+
+func (c *core) exchangeDepositCheckModeAt(epoch uint64, ctx context.Context, client exchangeAPI, w exchange.WizardState, updateWizard bool) (exchangeDepositCheck, error) {
 	check := exchangeDepositCheck{Message: "No original deposit has been submitted in this workflow."}
 	if w.DepositOperation == "" {
 		return check, nil
@@ -583,11 +587,13 @@ func (c *core) exchangeDepositCheckAt(epoch uint64, ctx context.Context, client 
 	check.Message = "The original deposit is confirmed on-chain. Bybit has not yet returned its matching credited deposit; an exchange balance alone does not identify this deposit."
 	// The signer advances only its current original operation. It never saves
 	// a stale copy of this navigation draft over concurrent foreground edits.
-	if err := c.childCallAt(epoch, "exchangeWizardDepositConfirmed", struct {
-		WizardID         string `json:"wizardId"`
-		DepositOperation string `json:"depositOperation"`
-	}{w.ID, w.DepositOperation}, nil); err != nil {
-		return check, err
+	if updateWizard {
+		if err := c.childCallAt(epoch, "exchangeWizardDepositConfirmed", struct {
+			WizardID         string `json:"wizardId"`
+			DepositOperation string `json:"depositOperation"`
+		}{w.ID, w.DepositOperation}, nil); err != nil {
+			return check, err
+		}
 	}
 	readFailure := func(stage string, err error) (exchangeDepositCheck, error) {
 		check.Ready = false

@@ -154,6 +154,8 @@ type exchangeResult struct {
 	QuoteCoin      string            `json:"quoteCoin,omitempty"`
 }
 type exchangeIntent struct {
+	automaticID         string
+	automaticStage      int
 	WizardID            string                   `json:"wizardId,omitempty"`
 	Kind                string                   `json:"kind"`
 	AccountID           string                   `json:"accountId"`
@@ -468,6 +470,10 @@ func (c *core) exchangeProviderStatusAt(epoch uint64, status exchangePrivateStat
 }
 func (c *core) exchangeAt(message ipc.Message, epoch uint64) (any, error) {
 	switch message.Method {
+	case "exchangeAutomaticSwapQuote", "exchangeAutomaticSwapExecute", "exchangeAutomaticSwapStatus", "exchangeAutomaticSwapTick", "exchangeAutomaticSwapCancel":
+		return c.exchangeAutomaticSwapAt(message, epoch)
+	case "exchangeRecentSwaps":
+		return c.exchangeRecentSwapsAt(message, epoch)
 	case "exchangeTransferOptions":
 		return c.exchangeTransferOptionsAt(epoch, message.Body)
 	case "exchangeVenueTransfer", "exchangeSpotCatalogue", "exchangeSpotQuote", "exchangeSpotOrder":
@@ -1327,6 +1333,10 @@ func (c *core) exchangeWithdrawWithFundsAt(epoch uint64, client exchangeAPI, acc
 }
 
 func (c *core) exchangeWithdrawWithPolicyAt(epoch uint64, client exchangeAPI, accountID, assetID, value, wizardID string, existingFunds, fundingOnly bool) (exchangeResult, error) {
+	return c.exchangeWithdrawWithPolicyModeAt(epoch, client, accountID, assetID, value, wizardID, existingFunds, fundingOnly, "")
+}
+
+func (c *core) exchangeWithdrawWithPolicyModeAt(epoch uint64, client exchangeAPI, accountID, assetID, value, wizardID string, existingFunds, fundingOnly bool, automaticID string) (exchangeResult, error) {
 	if fundingOnly && (!existingFunds || wizardID != "") {
 		return exchangeResult{}, ipc.NewRequestError("INVALID_ARGUMENT")
 	}
@@ -1412,6 +1422,7 @@ func (c *core) exchangeWithdrawWithPolicyAt(epoch uint64, client exchangeAPI, ac
 		w.FeeMode = "kucoin-external"
 	}
 	intent := exchangeIntent{WizardID: wizardID, Kind: "withdraw", AccountID: accountID, AssetID: assetID, Withdrawal: &w, Fee: fee, FeeCoin: asset.Symbol, ChainType: chain.ChainType, ContractAddress: chain.ContractAddress}
+	intent.automaticID, intent.automaticStage = automaticID, 5
 	if fundingOnly {
 		intent.withdrawalUID = info.UserID
 		return c.executeExchangeCurrentFundsAt(epoch, client, intent)
@@ -1479,6 +1490,9 @@ func (c *core) executeExchangeCurrentFundsAt(epoch uint64, client exchangeAPI, i
 }
 
 func (c *core) executeExchangeModeAt(epoch uint64, client exchangeAPI, intent exchangeIntent, currentFunds bool) (exchangeResult, error) {
+	if intent.automaticID != "" && !c.automaticSwapCapabilityCurrent(epoch, intent.automaticID) {
+		return exchangeResult{}, ipc.NewRequestError("EXCHANGE_STATE_INVALID")
+	}
 	if err := c.verifyOwnBybitTransferAt(epoch, client, intent); err != nil {
 		return exchangeResult{}, err
 	}
@@ -1491,17 +1505,41 @@ func (c *core) executeExchangeModeAt(epoch uint64, client exchangeAPI, intent ex
 		prepareMethod = "exchangePrepareVenue"
 		prepareBody = venuePrepareBody(intent)
 	}
+	if intent.automaticID != "" {
+		prepareMethod = "exchangeAutomaticPrepare"
+		prepareBody = struct {
+			WorkflowID string         `json:"workflowId"`
+			Stage      int            `json:"stage"`
+			Intent     exchangeIntent `json:"intent"`
+		}{intent.automaticID, intent.automaticStage, intent}
+	}
 	var operation vault.ExchangeOperation
 	if err := c.childCallAt(epoch, prepareMethod, prepareBody, &operation); err != nil {
 		return exchangeResult{}, err
+	}
+	if intent.automaticID != "" {
+		c.markAutomaticSwapOperation(epoch, intent.automaticID, intent.automaticStage, operation.ID)
+		if !c.automaticSwapCapabilityCurrent(epoch, intent.automaticID) {
+			return exchangeResult{ID: operation.ID, Kind: operation.Kind}, ipc.NewRequestError("EXCHANGE_STATE_INVALID")
+		}
 	}
 	if intent.venue != nil && (operation.State != "PREPARED" || !validPreparedVenue(operation, intent, client.Endpoint())) {
 		return exchangeResult{}, errExchange
 	}
 	prepared := operation
-	if err := c.childCallAt(epoch, "exchangeAuthorize", struct {
+	authorizeMethod := "exchangeAuthorize"
+	var authorizeBody any = struct {
 		ID string `json:"id"`
-	}{operation.ID}, &operation); err != nil {
+	}{operation.ID}
+	if intent.automaticID != "" {
+		authorizeMethod = "exchangeAutomaticAuthorize"
+		authorizeBody = struct {
+			WorkflowID string `json:"workflowId"`
+			Stage      int    `json:"stage"`
+			ID         string `json:"id"`
+		}{intent.automaticID, intent.automaticStage, operation.ID}
+	}
+	if err := c.childCallAt(epoch, authorizeMethod, authorizeBody, &operation); err != nil {
 		return exchangeResult{}, err
 	}
 	if intent.venue != nil {
@@ -1534,6 +1572,9 @@ func (c *core) executeExchangeModeAt(epoch uint64, client exchangeAPI, intent ex
 	}
 	ctx, cancel := c.networkContextAt(30*time.Second, epoch)
 	defer cancel()
+	if intent.automaticID != "" && !c.automaticSwapCapabilityCurrent(epoch, intent.automaticID) {
+		return exchangeResult{ID: operation.ID, Kind: operation.Kind}, ipc.NewRequestError("EXCHANGE_STATE_INVALID")
+	}
 	externalID := ""
 	var err error
 	switch operation.Kind {

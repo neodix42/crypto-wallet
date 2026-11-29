@@ -18,6 +18,7 @@ type fixtureInventoryAPI struct {
 	funding, unified                    bybit.InventoryAccount
 	fundingErr, unifiedErr, transferErr error
 	fundingReads, unifiedReads          int
+	metadataReads                       int
 	batches                             [][]string
 	transfers                           map[string]bybit.InventoryBalance
 	metadata                            map[string]bybit.Coin
@@ -47,6 +48,7 @@ func (a *fixtureInventoryAPI) UnifiedTransferBalances(_ context.Context, coins [
 	return result, a.transferErr
 }
 func (a *fixtureInventoryAPI) CoinInfo(ctx context.Context, coin string) (bybit.Coin, error) {
+	a.metadataReads++
 	if err := a.metadataErrors[coin]; err != nil {
 		return bybit.Coin{}, err
 	}
@@ -83,6 +85,30 @@ func inventoryRowsByCoin(page exchangeInventoryPage) map[string]exchangeInventor
 		rows[row.Coin] = row
 	}
 	return rows
+}
+
+func TestExchangeInventoryLedgerOnlySkipsNetworkReadsUntilRequested(t *testing.T) {
+	c, api, _ := inventoryCoordinator(t)
+	api.funding.Rows = []bybit.InventoryBalance{inventoryBalance("ETH", "1.234", "1")}
+	api.transfers["ETH"] = inventoryBalance("ETH", "0.5", "0.4")
+	api.metadataErrors["ETH"] = bybit.ErrInvalidResponse
+	out, err := c.handle(message("exchangeInventory", map[string]any{"cursor": "", "ledgerOnly": true}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ledger := out.(exchangeInventoryPage)
+	if ledger.State != "observed" || len(ledger.Rows) != 1 || ledger.Rows[0].Coin != "ETH" || ledger.Rows[0].Funding.WalletBalance != "1.234" || ledger.Rows[0].Unified.Available != "0.4" || ledger.Rows[0].NetworkState != "not-loaded" || len(ledger.Rows[0].Networks) != 0 || api.metadataReads != 0 || api.posts != 0 {
+		t.Fatal("balance-only request loaded metadata or lost exact ledger observations", ledger, api.metadataReads)
+	}
+	full := inventoryCall(t, c, "")
+	if api.metadataReads != 1 || len(full.Rows) != 1 || full.State != "partial" || full.Rows[0].NetworkState != "unknown" || api.posts != 0 {
+		t.Fatal("explicit full inventory did not read and report its network metadata", full, api.metadataReads)
+	}
+	for _, body := range []string{`{"ledgerOnly":null}`, `{"ledgerOnly":"true"}`, `{"ledgerOnly":1}`, `{"LedgerOnly":true}`, `{"ledgerOnly":true,"ledgerOnly":false}`} {
+		if _, err := c.exchangeInventoryAt(0, []byte(body)); err == nil {
+			t.Fatal("malformed ledger-only selection changed the observation scope", body)
+		}
+	}
 }
 
 func TestExchangeInventoryIncludesUnsupportedHoldingsAndExactAvailableWithoutWrites(t *testing.T) {

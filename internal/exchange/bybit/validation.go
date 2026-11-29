@@ -271,6 +271,11 @@ func ValidateAuthRequest(r AuthRequest) error {
 		valid = keys([]string{"category", "symbol"}) && q.Get("category") == "spot" && VenueSpotSymbol(q.Get("symbol"))
 	case "/v5/order/realtime", "/v5/order/history":
 		valid = keys([]string{"category", "symbol", "orderLinkId"}) && q.Get("category") == "spot" && VenueSpotSymbol(q.Get("symbol")) && identifier(q.Get("orderLinkId"), 36)
+		// This separate observation lists recent spot orders. It cannot
+		// resolve an original request or authorize a new order.
+		if r.Path == "/v5/order/history" {
+			valid = valid || keys([]string{"category", "limit"}, "cursor") && q.Get("category") == "spot" && q.Get("limit") == "50"
+		}
 	case "/v5/execution/list":
 		valid = keys([]string{"category", "symbol", "orderLinkId", "limit"}, "cursor") && q.Get("category") == "spot" && VenueSpotSymbol(q.Get("symbol")) && identifier(q.Get("orderLinkId"), 36) && q.Get("limit") == "100"
 	case "/v5/asset/transfer/query-inter-transfer-list":

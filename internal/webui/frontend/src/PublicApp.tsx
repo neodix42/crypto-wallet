@@ -118,6 +118,28 @@ function ExchangeInventory({ node }: { node: Node }) {
   return <div className="exchange-inventory-wrap" role="region" aria-label="Bybit assets and networks" tabIndex={0}><table className="exchange-inventory" aria-label="Bybit assets and networks"><caption>Bybit assets and networks</caption><thead><tr>{head.Children!.map((cell, index) => <th key={index} scope="col">{cell.Text}</th>)}</tr></thead><tbody>{rows.map(row => <tr key={row.ID}>{row.Children!.map((cell, column) => column === 0 ? <th key={column} scope="row" title={cell.Tooltip || undefined}>{cell.Text}</th> : <td key={column} title={cell.Tooltip || undefined}>{cell.Text}</td>)}</tr>)}</tbody></table></div>;
 }
 
+function isRecentSwapsTable(node: Node): boolean {
+  const rows = node.Children || [], headers = ['Pair', 'Direction', 'Price', 'Amount', 'Time (UTC)'];
+  return node.ID === 'freeRecentSwapsTable' && rows.length >= 1 && rows.length <= 11
+    && rows.every(row => row.Kind === 'row' && row.Children?.length === headers.length && row.Children.every(cell => cell.Kind === 'label' && !cell.Children?.length && !cell.Options?.length))
+    && rows[0].Children!.every((cell, index) => cell.Text === headers[index]);
+}
+
+function RecentSwaps({ node }: { node: Node }) {
+  const [head, ...rows] = node.Children!;
+  return <div className="transaction-table-wrap" role="region" aria-label="Recent Bybit swaps" tabIndex={0}><table className="transaction-table" aria-label="Recent Bybit swaps"><caption>Recent swaps</caption><thead><tr>{head.Children!.map((cell, index) => <th key={index} scope="col">{cell.Text}</th>)}</tr></thead><tbody>{rows.map((row, index) => <tr key={row.ID || index}>{row.Children!.map((cell, column) => <td key={column} title={cell.Tooltip || undefined}>{cell.Text}</td>)}</tr>)}</tbody></table></div>;
+}
+
+function isAutomaticProgress(node: Node): boolean {
+  return node.ID === 'bybitAutomaticProgress' && /^[0-5]$/.test(node.Value) && node.Children?.length === 5
+    && node.Children.every(row => row.Kind === 'row' && row.Children?.length === 2 && row.Children.every(cell => cell.Kind === 'label' && !cell.Children?.length && !cell.Options?.length));
+}
+
+function AutomaticProgress({ node }: { node: Node }) {
+  const completed = Number(node.Value);
+  return <section className="automatic-swap-progress" aria-label="Automatic swap progress"><div className="automatic-swap-progress-track" role="progressbar" aria-label="Completed swap stages" aria-valuemin={0} aria-valuemax={5} aria-valuenow={completed} aria-valuetext={`${completed} of 5 stages completed`}><span style={{ width: `${completed * 20}%` }}/></div><ol>{node.Children!.map((row, index) => <li key={row.ID || index}><span className="automatic-swap-stage-number" aria-hidden="true">{index < completed ? '✓' : index + 1}</span><span>{row.Children![0].Text}</span><span className="automatic-swap-stage-status" title={row.Children![1].Tooltip || undefined}>{row.Children![1].Text}</span></li>)}</ol></section>;
+}
+
 function isWithdrawalRequestsTable(node: Node): boolean {
   const rows = node.Children || [];
   return node.ID === 'freeWithdrawalRequests' && rows.length >= 1 && rows.length <= 11 && rows.every(row => row.Kind === 'row' && row.Children?.length === 8 && row.Children.every(cell => cell.Kind === 'label'));
@@ -228,7 +250,7 @@ function PublicNodeView({ node, emit }: { node: Node; emit: Emit }): ReactElemen
     case 'separator': return <hr/>;
     case 'transactionTable': return <TransactionTable node={node}/>;
     case 'explorer': return <ExplorerLink node={node}/>;
-    case 'column': return node.ID.startsWith('bookComposer/') ? <>{children()}</> : isAssetTable(node) ? <AssetTable node={node} emit={emit}/> : isExchangeBalancesTable(node) ? <ExchangeBalances node={node} emit={emit}/> : isExchangeInventoryTable(node) ? <ExchangeInventory node={node}/> : isStablecoinBalanceTable(node) ? <StablecoinBalances node={node}/> : isWithdrawalRequestsTable(node) ? <WithdrawalRequests node={node}/> : <div className="node-column">{children()}</div>;
+    case 'column': return node.ID.startsWith('bookComposer/') ? <>{children()}</> : isAssetTable(node) ? <AssetTable node={node} emit={emit}/> : isExchangeBalancesTable(node) ? <ExchangeBalances node={node} emit={emit}/> : isExchangeInventoryTable(node) ? <ExchangeInventory node={node}/> : isStablecoinBalanceTable(node) ? <StablecoinBalances node={node}/> : isRecentSwapsTable(node) ? <RecentSwaps node={node}/> : isAutomaticProgress(node) ? <AutomaticProgress node={node}/> : isWithdrawalRequestsTable(node) ? <WithdrawalRequests node={node}/> : <div className="node-column">{children()}</div>;
     case 'row': {
       if (node.ID === 'freeTransferAmountRow/FUND' || node.ID === 'freeTransferAmountRow/UNIFIED') {
         const [amount, action] = node.Children || [], funding = node.ID.endsWith('/FUND');
@@ -243,7 +265,7 @@ function PublicNodeView({ node, emit }: { node: Node; emit: Emit }): ReactElemen
         }
       }
       if (node.ID === 'exchangeSteps') return <ExchangeSteps node={node} emit={emit}/>;
-      if (node.ID.startsWith('walletSections/') || node.ID === 'settingsSections') return <nav className="wallet-sections" role="tablist" aria-label={node.Text}>{(node.Children || []).map(child => <button key={child.ID} type="button" role="tab" aria-selected={child.Text === node.Value} className={child.Text === node.Value ? 'selected' : ''} disabled={child.Disabled} data-action={child.ID} onClick={() => emit(child.ID)}>{child.Text}</button>)}</nav>;
+      if (node.ID.startsWith('walletSections/') || node.ID === 'settingsSections' || node.ID === 'bybitScreens') return <nav className="wallet-sections" role="tablist" aria-label={node.Text}>{(node.Children || []).map(child => <button key={child.ID} type="button" role="tab" aria-selected={child.Text === node.Value} className={child.Text === node.Value ? 'selected' : ''} disabled={child.Disabled} data-action={child.ID} onClick={() => emit(child.ID)}>{child.Text}</button>)}</nav>;
       if (node.ID.startsWith('sendAmount/')) {
         const [amount, maximum] = node.Children || [], owner = node.ID.slice('sendAmount/'.length);
         if ((node.Children || []).length === 2 && owner && amount.Kind === 'entry' && amount.ID === 'field/amount/' + owner && maximum.Kind === 'button' && maximum.ID === 'max/' + owner) {
@@ -288,6 +310,18 @@ function findPublicNode(nodes: Node[] | null | undefined, id: string): Node | un
     const nested = findPublicNode(node.Children, id);
     if (nested) return nested;
   }
+}
+
+function subpageSelection(nodes: Node[] | null | undefined): string {
+  const selected: string[][] = [];
+  const visit = (children: Node[] | null | undefined) => {
+    for (const node of children || []) {
+      if (node.ID === 'exchangeSteps' || node.ID === 'settingsSections' || node.ID === 'bybitScreens' || node.ID.startsWith('walletSections/')) selected.push([node.ID, node.Value]);
+      else visit(node.Children);
+    }
+  };
+  visit(nodes);
+  return JSON.stringify(selected);
 }
 
 function portfolioBody(nodes: Node[]): Node[] {
@@ -388,6 +422,7 @@ export function WalletShell({ view, status, emit }: { view: View; status: string
   const groups = sourcePages.filter(page => page.ID.startsWith('group/'));
   const utilities = utilityIDs.flatMap(id => sourcePages.filter(page => page.ID === id));
   const active = sourcePages.find(page => page.ID === view.Active) || groups[0] || roots[0] || utilities[0];
+  const subpage = subpageSelection(active?.Nodes);
   useLayoutEffect(() => {
     // Page navigation must show the destination's content from its beginning.
     // Observation pushes on that same page retain focus, drafts and scrolling.
@@ -395,7 +430,7 @@ export function WalletShell({ view, status, emit }: { view: View; status: string
       workspace.current.scrollTop = 0;
       workspace.current.scrollLeft = 0;
     }
-  }, [active?.ID]);
+  }, [active?.ID, subpage]);
   const requestedGroup = active?.ID.startsWith('group/') ? active.ID : active?.ID.startsWith('wallet/') ? active.ParentID : view.AccountGroupID;
   const contextGroup = groups.find(page => page.ID === requestedGroup) || groups[0];
   const rootID = active?.ID.startsWith('root/') ? active.ID : contextGroup?.ParentID;

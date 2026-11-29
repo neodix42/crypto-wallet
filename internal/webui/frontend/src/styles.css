@@ -4,6 +4,20 @@
 .wallet-sections{display:flex;gap:6px;border-bottom:1px solid var(--border);margin:23px 0;padding-bottom:10px}.wallet-sections button{background:transparent;border-color:transparent;color:var(--muted);padding:9px 18px}.wallet-sections button.selected{background:var(--accent-surface);border-color:var(--accent-border);color:var(--accent);opacity:1}.wallet-sections button:disabled{cursor:default}
 
 /* Presentation preferences affect the wallet and its dialogs without browser storage. */
+/* Keep focus and scroll inside the page viewport. Oversized content grows
+   downward instead of moving its beginning above a non-scrollable ancestor. */
+html,body,#root{height:100%;min-height:0;overflow:hidden}
+.wallet-shell{min-height:0}
+.workspace{overflow-y:auto;overflow-anchor:none;overscroll-behavior-y:contain;scrollbar-gutter:stable}
+.automatic-swap-progress{margin:20px 0;min-width:0}
+.automatic-swap-progress-track{height:12px;border-radius:6px;background:var(--button);overflow:hidden}
+.automatic-swap-progress-track>span{display:block;height:100%;background:var(--accent);transition:width .2s}
+.automatic-swap-progress ol{list-style:none;margin:16px 0;padding:0}
+.automatic-swap-progress li{display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--border);overflow-wrap:anywhere}
+.automatic-swap-stage-number{flex:none;display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;border:1px solid var(--border);border-radius:50%}
+.automatic-swap-stage-status{margin-left:auto;color:var(--muted);text-align:right}
+.welcome-workspace{flex-direction:column;align-items:center;justify-content:flex-start}
+.welcome-workspace>.welcome-card{flex:none;margin-block:auto}
 :root{color-scheme:light}:root[data-theme="dark"]{color-scheme:dark}.settings-sections{display:flex;gap:8px;flex-wrap:wrap;border-bottom:1px solid var(--border);padding-bottom:12px;margin-bottom:22px}.wallet-sections button.selected{box-shadow:inset 0 -3px var(--accent);font-weight:700}.welcome-card>button:last-child.primary{background:var(--accent);color:var(--accent-text);border-color:var(--accent);padding:10px 18px;font-size:1rem}
 
 :root[data-font-size="14"]{font-size:14px}:root[data-font-size="16"]{font-size:16px}:root[data-font-size="18"]{font-size:18px}:root[data-font-size="20"]{font-size:20px}:root[data-font-size="22"]{font-size:22px}:root[data-font-size="24"]{font-size:24px}

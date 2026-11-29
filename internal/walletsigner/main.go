@@ -148,7 +148,7 @@ func handle(e *signer.Engine, m ipc.Message, environment string) (json.RawMessag
 	switch m.Method {
 	case "addressBook", "saveAddress", "removeAddress":
 		return handleAddressBook(e, m.Method, m.Body)
-	case "exchangeStatus", "exchangeConnect", "exchangeSelect", "exchangeDisconnect", "exchangePrepare", "exchangePrepareCurrentFunds", "exchangePrepareVenue", "exchangeAuthorize", "exchangeOperation", "exchangeCancel", "exchangeCancelConfirmed", "exchangeAuth", "exchangeUpdate", "exchangeReject", "exchangeWizardSave", "exchangeWizardCancel", "exchangeWizardDepositConfirmed":
+	case "exchangeStatus", "exchangeConnect", "exchangeSelect", "exchangeDisconnect", "exchangePrepare", "exchangePrepareCurrentFunds", "exchangePrepareVenue", "exchangeAuthorize", "exchangeOperation", "exchangeCancel", "exchangeCancelConfirmed", "exchangeAuth", "exchangeUpdate", "exchangeReject", "exchangeWizardSave", "exchangeWizardCancel", "exchangeWizardDepositConfirmed", "exchangeAutomaticBegin", "exchangeAutomaticPrepare", "exchangeAutomaticAuthorize", "exchangeAutomaticAdvance", "exchangeAutomaticCancel":
 		return handleExchange(e, m.Method, m.Body)
 	case "create", "import":
 		var b struct {
@@ -495,12 +495,17 @@ func handle(e *signer.Engine, m ipc.Message, environment string) (json.RawMessag
 		if err == nil {
 			out, err = e.SnapshotPage("")
 		}
-	case "sign", "signBybitDeposit":
+	case "sign", "signBybitDeposit", "signAutomaticDeposit":
 		var b struct {
-			ID string `json:"id"`
+			ID         string `json:"id"`
+			WorkflowID string `json:"workflowId,omitempty"`
 		}
 		if err = signer.DecodeBody(m.Body, &b); err == nil {
-			if m.Method == "signBybitDeposit" {
+			if m.Method != "signAutomaticDeposit" && b.WorkflowID != "" {
+				err = signer.ErrDenied
+			} else if m.Method == "signAutomaticDeposit" {
+				out, err = e.SignAutomaticDeposit(b.WorkflowID, b.ID)
+			} else if m.Method == "signBybitDeposit" {
 				out, err = e.SignBybitDeposit(b.ID)
 			} else {
 				out, err = e.Sign(b.ID)

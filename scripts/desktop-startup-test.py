@@ -3267,7 +3267,7 @@ class WailsIconControls(unittest.TestCase):
 class WailsExchangeStepNavigation(unittest.TestCase):
     def setUp(self):
         tree=ast.parse((ROOT/'scripts/wails-wallet-test.py').read_text())
-        names=('exchange_step_target','click_exchange_step','exchange_public_field','public_label_boxes','exchange_inventory_headers','exchange_balance_headers','exchange_balance_caption','exchange_balance_refresh_above','exchange_deposit_inventory_evidence','exchange_public_frame_contrast_rows','exchange_selection_instructions_absent','exchange_unselected_withdrawal','exchange_disconnected_context','retain_exchange_control_failure','blur_exchange_deposit_amount','exchange_transfer_geometry','exchange_zero_filter_state','observe_exchange_zero_filter_toggle','click_unverified_exchange_move','observe_exchange_inventory','account_overview_headers','address_phrase_bounds','exchange_return_visibility','observe_exchange_return','exchange_scroll_return_campaign')
+        names=('exchange_step_target','click_exchange_step','exchange_public_field','public_label_boxes','exchange_inventory_headers','exchange_balance_headers','exchange_balance_caption','exchange_balance_refresh_above','exchange_deposit_inventory_evidence','exchange_public_frame_contrast_rows','exchange_selection_instructions_absent','exchange_unselected_withdrawal','exchange_disconnected_context','retain_exchange_control_failure','blur_exchange_deposit_amount','exchange_transfer_geometry','exchange_zero_filter_state','observe_exchange_zero_filter_toggle','click_unverified_exchange_move','observe_exchange_inventory','account_overview_headers','address_phrase_bounds','exchange_return_visibility','observe_exchange_return','exchange_scroll_return_campaign','exchange_automatic_swap_focused_campaign','automatic_swap_unexpected_result')
         self.scope={'re':re,'Image':Image,'ImageOps':ImageOps,'io':io,'appearance':{'theme':'light'}}
         exec(compile(ast.Module(body=[n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name in names],type_ignores=[]),'exchange-step-navigation','exec'),self.scope)
         self.bounds=(80,32,1440,1036)
@@ -3306,6 +3306,49 @@ class WailsExchangeStepNavigation(unittest.TestCase):
             self.assertEqual(self.target(step,diagnostics=diagnostic),expected)
             self.assertEqual(diagnostic['region'],[92,264,1508,418])
             self.assertFalse(diagnostic['digitRequired'])
+    def test_focused_automatic_scope_checks_default_navigation_lazy_controls_and_recent_swaps(self):
+        rows=self.fixture();targets=mock.Mock(side_effect=lambda step,*_: (step*100,300))
+        inventory=mock.Mock();automatic=mock.Mock();navigation=mock.Mock();seek=mock.Mock()
+        self.scope.update(stage=mock.Mock(),click=mock.Mock(),scroll_public=mock.Mock(),
+                          public_rows=mock.Mock(return_value=(rows,object(),self.bounds)),
+                          text=lambda:'Bybit Exchange Deposit to Funding Connect your Bybit account in Settings',
+                          wait=lambda predicate:self.assertTrue(predicate()),exchange_step_target=targets,
+                          observe_exchange_inventory=inventory,click_exchange_step=navigation,
+                          scroll_to_public_words=seek,desktop=SimpleNamespace(secret_window=mock.Mock(return_value=False)),
+                          report={},passed=mock.Mock(),exchange_automatic_swap_campaign=automatic)
+        self.scope['exchange_automatic_swap_focused_campaign']()
+        self.assertEqual([call.args[0] for call in targets.call_args_list],[1,2,3,4,5])
+        self.assertEqual(inventory.call_args_list,[mock.call(1),mock.call(5)])
+        self.assertEqual(navigation.call_args_list,[mock.call(5,'Withdraw to wallet'),mock.call(3,'Swap on Spot')])
+        self.assertEqual(seek.call_args_list,[mock.call('Recent swaps'),mock.call('Connect Bybit to load recent swaps')])
+        automatic.assert_called_once_with()
+        evidence=self.scope['report']['automaticSwapFocusedManualUI']
+        self.assertFalse(evidence['networkCatalogueLoadedByDefault'])
+        self.assertEqual(evidence['networkCatalogueLoadSteps'],[1,5])
+        self.assertEqual(evidence['legacyFullDraftMatrix'],'NOT_RUN in focused mode')
+        self.assertFalse(evidence['credentialsOrPayments'])
+    def test_focused_automatic_scope_preserves_private_pixel_guard_before_auto_navigation(self):
+        automatic=mock.Mock()
+        self.scope.update(stage=mock.Mock(),click=mock.Mock(),scroll_public=mock.Mock(),
+                          public_rows=mock.Mock(return_value=(self.fixture(),object(),self.bounds)),
+                          wait=lambda predicate:True,observe_exchange_inventory=mock.Mock(),click_exchange_step=mock.Mock(),
+                          scroll_to_public_words=mock.Mock(),desktop=SimpleNamespace(secret_window=mock.Mock(return_value=True)),
+                          PrivateWindowVisible=RuntimeError,report={},passed=mock.Mock(),exchange_automatic_swap_campaign=automatic)
+        with self.assertRaisesRegex(RuntimeError,'requested authority'):
+            self.scope['exchange_automatic_swap_focused_campaign']()
+        automatic.assert_not_called()
+    def test_disconnected_automatic_result_check_allows_execute_in_intro_prose(self):
+        rows=[];xx=140
+        for word in 'Review the full flow before Execute.'.split():
+            rows.append(self.row(word,xx,650,len(word)*9));xx+=len(word)*9+8
+        self.assertFalse(self.scope['automatic_swap_unexpected_result'](rows,self.bounds))
+        self.assertTrue(self.scope['automatic_swap_unexpected_result']([self.row('Execute',140,650,80)],self.bounds))
+        quote=[self.row('Estimated',140,650,90),self.row('received:',240,650,90),self.row('100',340,650,40),self.row('USDT',390,650,50)]
+        self.assertTrue(self.scope['automatic_swap_unexpected_result'](quote,self.bounds))
+        self.assertFalse(self.scope['automatic_swap_unexpected_result']([self.row('Execute',2,650,80)],self.bounds))
+        self.assertFalse(self.scope['automatic_swap_unexpected_result']([self.row('Execute',140,1080,80)],self.bounds))
+        with self.assertRaisesRegex(RuntimeError,'owned public display'):
+            self.scope['automatic_swap_unexpected_result'](rows,(-10,32,1440,1036))
     def test_arrow_digit_or_punctuation_does_not_change_direction(self):
         for separator in ('→','->','>','=','4','?'):
             with self.subTest(separator=separator):
@@ -3403,7 +3446,10 @@ class WailsExchangeStepNavigation(unittest.TestCase):
         for row in filter_rows:row[7]='500'
         picture=Image.new('RGB',(1600,1100),'white');ImageDraw.Draw(picture).rounded_rectangle((145,503,160,518),radius=2,outline=(118,118,118),fill='white')
         refresh=[self.row('Refresh',152,560,80),self.row('balances',242,560,95)]
-        return self.fixture()+filter_rows+refresh+caption+compact+(self.inventory_fixture(850) if network else []),picture,self.bounds
+        load=[];xx=140
+        for word in 'Load Bybit assets and networks'.split():
+            width=len(word)*9;load.append(self.row(word,xx,925,width));xx+=width+8
+        return self.fixture()+filter_rows+refresh+caption+compact+load+(self.inventory_fixture(850) if network else []),picture,self.bounds
     def test_inventory_observation_scrolls_and_records_only_static_disconnected_evidence(self):
         self.observation_scope([(self.fixture(),object(),self.bounds),([],object(),self.bounds),self.disconnected_inventory_frame(unified=True)])
         self.scope['observe_exchange_inventory'](3)
@@ -3418,7 +3464,7 @@ class WailsExchangeStepNavigation(unittest.TestCase):
         self.assertFalse(observed['authenticatedRowsObserved'])
         self.assertNotIn('Connect',str(observed))
     def test_inventory_observation_requires_disconnected_guidance_and_keeps_bounds_private_guards(self):
-        self.observation_scope([(self.fixture(),object(),self.bounds)]+[(self.inventory_fixture(),object(),self.bounds)]*8)
+        self.observation_scope([(self.fixture(),object(),self.bounds)]+[(self.inventory_fixture()[:3],object(),self.bounds)]*8)
         with self.assertRaisesRegex(RuntimeError,'did not fit'):self.scope['observe_exchange_inventory'](5)
         self.assertNotIn('exchangeInventoryObservations',self.scope['report'])
         for mode in ('private','moved','capture-private'):
@@ -3452,14 +3498,33 @@ class WailsExchangeStepNavigation(unittest.TestCase):
         for bad in (compact[:-1],compact+[self.row('Asset',235,650,50)],compact+self.inventory_fixture(800)[:5]):
             self.assertIsNone(self.scope['exchange_balance_headers'](bad,self.bounds))
         for step in (1,5):
-            frame=self.disconnected_inventory_frame(True,funding=step==5)
+            frame=self.disconnected_inventory_frame(funding=step==5)
             self.observation_scope([frame]*2)
             self.scope['exchange_public_frame_contrast_rows'].return_value=frame[0]
             self.scope['observe_exchange_inventory'](step)
-            self.assertEqual(len(self.scope['report']['exchangeInventoryObservations'][0]['networkHeaders']),6)
-        for step in (2,3,4):
+            observed=self.scope['report']['exchangeInventoryObservations'][0]
+            self.assertEqual(observed['networkHeaders'],[])
+            self.assertTrue(observed['networkLoadControl'])
+            self.assertFalse(observed['networkCatalogueLoadedByDefault'])
+        for step in (1,2,3,4,5):
             self.observation_scope([self.disconnected_inventory_frame(True)]*2)
-            with self.assertRaisesRegex(RuntimeError,'outside Deposit'):self.scope['observe_exchange_inventory'](step)
+            self.scope['exchange_public_frame_contrast_rows'].return_value=self.disconnected_inventory_frame(True)[0]
+            with self.assertRaisesRegex(RuntimeError,'before an explicit request'):self.scope['observe_exchange_inventory'](step)
+    def test_default_catalogue_requires_one_visible_owned_load_control(self):
+        for step in (1,5):
+            for mode in ('missing','duplicate','outside'):
+                rows,picture,bounds=self.disconnected_inventory_frame(funding=step==5)
+                controls=[list(row) for row in rows if row[7]=='925']
+                rows=[row for row in rows if row[7]!='925']
+                if mode=='duplicate':rows += controls+[list(row) for row in controls]
+                elif mode=='outside':
+                    for row in controls:row[7]='1080'
+                    rows += controls
+                self.observation_scope([(rows,picture,bounds)]*9)
+                self.scope['exchange_public_frame_contrast_rows'].return_value=rows
+                with self.subTest(step=step,mode=mode),self.assertRaisesRegex(RuntimeError,'did not fit'):
+                    self.scope['observe_exchange_inventory'](step)
+                self.assertNotIn('exchangeInventoryObservations',self.scope['report'])
     def test_unified_only_balance_headers_require_exact_columns_without_funding_or_network_headers(self):
         rows,_,_=self.disconnected_inventory_frame(unified=True)
         headers=self.scope['exchange_balance_headers'](rows,self.bounds,unified_only=True)
@@ -3501,12 +3566,40 @@ class WailsExchangeStepNavigation(unittest.TestCase):
                     rows+[self.row('Asset',235,650,50)],
                     [row for row in rows if not(row[11]=='balance' and row[7]=='650')]):
             with self.subTest(rows=bad):self.assertIsNone(self.scope['exchange_balance_headers'](bad,self.bounds,funding_only=True))
-        self.observation_scope([self.disconnected_inventory_frame(network=True,funding=True)]*2)
+        frame=self.disconnected_inventory_frame(funding=True)
+        self.observation_scope([frame]*2)
+        self.scope['exchange_public_frame_contrast_rows'].return_value=frame[0]
         self.scope['observe_exchange_inventory'](5)
         observed=self.scope['report']['exchangeInventoryObservations'][0]
         self.assertTrue(observed['fundingOnly']);self.assertFalse(observed['unifiedOnly'])
-        self.assertEqual(len(observed['balanceHeaders']),2);self.assertEqual(len(observed['networkHeaders']),6)
+        self.assertEqual(len(observed['balanceHeaders']),2);self.assertEqual(observed['networkHeaders'],[])
+        self.assertTrue(observed['networkLoadControl']);self.assertFalse(observed['networkCatalogueLoadedByDefault'])
         self.assertIsNone(self.scope['exchange_balance_headers'](rows,self.bounds,unified_only=True,funding_only=True))
+    def test_withdrawal_load_control_uses_contrast_from_the_same_owned_frame(self):
+        rows,picture,bounds=self.disconnected_inventory_frame(funding=True)
+        plain=[row for row in rows if row[7]!='925']
+        self.observation_scope([(plain,picture,bounds)]*2)
+        self.scope['exchange_public_frame_contrast_rows'].return_value=rows
+        self.scope['observe_exchange_inventory'](5)
+        observed=self.scope['report']['exchangeInventoryObservations'][0]
+        self.assertTrue(observed['contrastPass']);self.assertTrue(observed['fundingOnly'])
+        self.assertEqual(len(observed['balanceHeaders']),2)
+        self.assertEqual(observed['networkLoadControl'][1],925)
+        frames=self.scope['report']['exchangeWithdrawalInventoryFrames']
+        self.assertEqual(len(frames),1)
+        self.assertEqual(frames[0]['ordinary']['labels']['Load Bybit assets and networks'],[])
+        self.assertEqual(len(frames[0]['contrast']['labels']['Load Bybit assets and networks']),1)
+        self.assertTrue(frames[0]['contrast']['compactHeadersMatched'])
+        self.assertTrue(frames[0]['contrast']['captionMatched'])
+        self.scope['exchange_public_frame_contrast_rows'].assert_called_once_with(picture)
+    def test_withdrawal_contrast_cannot_borrow_headers_from_the_ordinary_frame(self):
+        rows,picture,bounds=self.disconnected_inventory_frame(funding=True)
+        load_only=[row for row in rows if row[7] not in ('620','650')]
+        self.observation_scope([(rows,picture,bounds)]*9)
+        self.scope['exchange_public_frame_contrast_rows'].return_value=load_only
+        with self.assertRaisesRegex(RuntimeError,'did not fit'):self.scope['observe_exchange_inventory'](5)
+        self.assertNotIn('exchangeInventoryObservations',self.scope['report'])
+        self.assertEqual(len(self.scope['report']['exchangeWithdrawalInventoryFrames']),8)
     def test_deposit_refresh_is_unique_owned_and_bound_above_its_balance_caption(self):
         rows,_,_=self.disconnected_inventory_frame(network=True)
         headers=self.scope['exchange_balance_headers'](rows,self.bounds)
@@ -3530,7 +3623,7 @@ class WailsExchangeStepNavigation(unittest.TestCase):
         self.assertIsNone(self.scope['exchange_balance_refresh_above'](rows,self.bounds,None,headers))
         self.assertIsNone(self.scope['exchange_balance_refresh_above'](rows,self.bounds,caption,headers[:2]))
     def test_deposit_inventory_observation_requires_and_records_refresh_above_balances(self):
-        frame=self.disconnected_inventory_frame(network=True)
+        frame=self.disconnected_inventory_frame()
         self.observation_scope([frame]*2)
         self.scope['exchange_public_frame_contrast_rows'].return_value=frame[0]
         self.scope['observe_exchange_inventory'](1)
@@ -3539,7 +3632,7 @@ class WailsExchangeStepNavigation(unittest.TestCase):
         self.assertFalse(observed['selectionInstructions'])
         self.assertEqual(observed['authenticatedRefreshPreservesKnownRows'],'NOT_RUN')
         self.assertEqual(observed['authenticatedRefreshFailureStatus'],'NOT_RUN')
-        rows,picture,bounds=self.disconnected_inventory_frame(network=True)
+        rows,picture,bounds=self.disconnected_inventory_frame()
         rows=[row for row in rows if row[7]!='560']
         self.observation_scope([(rows,picture,bounds)]*9)
         self.scope['exchange_public_frame_contrast_rows'].return_value=rows
@@ -3568,7 +3661,7 @@ class WailsExchangeStepNavigation(unittest.TestCase):
         converted=Image.open(io.BytesIO(decoder.call_args.kwargs['input']))
         self.assertEqual(converted.size,(3200,2200));self.assertEqual(converted.getpixel((0,0)),255)
     def test_contrast_acceptance_measures_the_disabled_label_and_headers_from_the_same_public_frame(self):
-        rows,picture,bounds=self.disconnected_inventory_frame(network=True)
+        rows,picture,bounds=self.disconnected_inventory_frame()
         plain=[row for row in rows if row[7]!='560']
         self.observation_scope([(plain,picture,bounds)]*9)
         self.scope['exchange_public_frame_contrast_rows'].return_value=rows
@@ -3586,7 +3679,7 @@ class WailsExchangeStepNavigation(unittest.TestCase):
         self.assertEqual(observed['refreshAboveBalances'],[152,560,337,582])
         self.assertEqual(self.scope['exchange_public_frame_contrast_rows'].call_args_list,[mock.call(picture)])
     def test_contrast_acceptance_does_not_borrow_headers_from_an_ordinary_or_earlier_frame(self):
-        rows,picture,bounds=self.disconnected_inventory_frame(network=True)
+        rows,picture,bounds=self.disconnected_inventory_frame()
         other_picture=picture.copy()
         refresh_only=self.fixture()+[row for row in rows if row[7]=='560']
         headers_only=[row for row in rows if row[7]!='560']

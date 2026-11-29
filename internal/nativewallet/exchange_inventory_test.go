@@ -38,7 +38,7 @@ func assertInventoryRead(t *testing.T, generation uint64, method string, body an
 	}
 	fields := freeRequestFields(t, body)
 	cursor, ok := fields["cursor"].(string)
-	if !ok || len(fields) != 1 {
+	if !ok || len(fields) != 1 && (len(fields) != 2 || fields["ledgerOnly"] != true) {
 		t.Error("inventory request gained account/action authority", fields)
 	}
 	return cursor
@@ -69,8 +69,8 @@ func TestFreeInventoryObservesUnsupportedHeldAssetsWithoutInventingBalancesOrAut
 		return answer(out, page)
 	}
 	activity, generation := a.lastActivity, backend.Generation()
-	if !a.nextFreeInventory() || a.nextFreeInventory() || a.busy || a.background {
-		t.Fatal("automatic inventory blocked the foreground or duplicated its read")
+	if !a.readFreeInventoryWithNetworks("", "refresh", true, true) || a.nextFreeInventory() || a.busy || a.background {
+		t.Fatal("explicit inventory blocked the foreground or duplicated its read")
 	}
 	ui.apply(t)
 	if calls != 1 || !a.lastActivity.Equal(activity) || backend.Generation() != generation || backend.killed.Load() != 0 || ui.cancels.Load() != 0 || len(a.freeData().operations) != 0 {
@@ -141,7 +141,7 @@ func TestFreeInventoryPaginationReplacesRowsAndPreservesEnteredSourceAndAmount(t
 			return errors.New("unknown cursor")
 		}
 	}
-	if !a.nextFreeInventory() {
+	if !a.readFreeInventoryWithNetworks("", "refresh", true, true) {
 		t.Fatal("first inventory page did not start")
 	}
 	ui.apply(t)
@@ -321,7 +321,7 @@ type cancellableInventoryBackend struct {
 }
 
 func (b *cancellableInventoryBackend) CallExchangeReadAt(ctx context.Context, generation uint64, method string, body, out any) error {
-	if generation != b.Generation() || method != "exchangeInventory" || !reflect.DeepEqual(body, map[string]string{"cursor": ""}) {
+	if generation != b.Generation() || method != "exchangeInventory" || !reflect.DeepEqual(body, map[string]any{"cursor": "", "ledgerOnly": true}) {
 		return errors.New("unexpected read authority")
 	}
 	b.reads.Add(1)

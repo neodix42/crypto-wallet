@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-var exchangeObservationMethods = []string{"exchangeInventory", "exchangeDepositPreview", "exchangeFundingBalances", "exchangeWithdrawOptions", "exchangeTransferOptions", "exchangeSpotCatalogue", "exchangeSpotQuote"}
+var exchangeObservationMethods = []string{"exchangeInventory", "exchangeDepositPreview", "exchangeFundingBalances", "exchangeWithdrawOptions", "exchangeTransferOptions", "exchangeSpotCatalogue", "exchangeSpotQuote", "exchangeRecentSwaps"}
 
 func TestExchangeReadCancellationPreservesSessionAndNextRequest(t *testing.T) {
 	for _, method := range exchangeObservationMethods {

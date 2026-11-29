@@ -95,18 +95,20 @@ type freeInventoryPage struct {
 	Limited                                                 bool
 }
 type freeExchangeInventory struct {
-	page             *freeInventoryPage
-	connection       freeTrackingConnection
-	checking         bool
-	stale            bool
-	refreshRequested bool
-	requestedCursor  string
-	requestedMode    string
-	serial           uint64
-	checkedAt        time.Time
-	reason, cursor   string
-	previous         []string
-	offset           int
+	page              *freeInventoryPage
+	connection        freeTrackingConnection
+	checking          bool
+	stale             bool
+	refreshRequested  bool
+	requestedCursor   string
+	requestedMode     string
+	serial            uint64
+	checkedAt         time.Time
+	reason, cursor    string
+	previous          []string
+	offset            int
+	networksRequested bool
+	networksLoaded    bool
 }
 
 func (a *App) nextFreeInventory() bool {
@@ -143,6 +145,13 @@ func (a *App) startFreeInventory(more, user bool) bool {
 }
 
 func (a *App) readFreeInventory(cursor, mode string, user bool) bool {
+	r := a.freeData().inventory
+	connection, _, valid := a.freeTrackingStatus()
+	includeNetworks := valid && r != nil && r.connection == connection && r.networksRequested
+	return a.readFreeInventoryWithNetworks(cursor, mode, user, includeNetworks)
+}
+
+func (a *App) readFreeInventoryWithNetworks(cursor, mode string, user, includeNetworks bool) bool {
 	if a.closed || a.state.Locked || !a.state.RecoveryConfirmed || a.busy || a.active != "exchange" || a.selectedExchangeProvider().ID != "bybit" {
 		return false
 	}
@@ -155,6 +164,14 @@ func (a *App) readFreeInventory(cursor, mode string, user bool) bool {
 		u.inventory = &freeExchangeInventory{}
 	}
 	r := u.inventory
+	if r.connection != connection {
+		r.page, r.previous, r.cursor, r.offset = nil, nil, "", 0
+		r.stale, r.reason = false, ""
+		r.networksRequested, r.networksLoaded = false, false
+		r.connection = connection
+		cursor, mode = "", "refresh"
+	}
+	r.networksRequested = includeNetworks
 	if user {
 		a.stopBalanceRefresh(true)
 	}
@@ -177,12 +194,6 @@ func (a *App) readFreeInventory(cursor, mode string, user bool) bool {
 			cancel()
 		}
 	}
-	if r.connection != connection {
-		r.page, r.previous, r.cursor, r.offset = nil, nil, "", 0
-		r.stale, r.reason = false, ""
-		r.connection = connection
-		cursor, mode = "", "refresh"
-	}
 	r.checking, r.checkedAt = true, time.Now()
 	r.serial++
 	serial, epoch, generation := r.serial, a.epoch, a.core.Generation()
@@ -195,7 +206,11 @@ func (a *App) readFreeInventory(cursor, mode string, user bool) bool {
 	a.render()
 	go func() {
 		var page freeInventoryPage
-		err := a.callExchangeRead(ctx, generation, "exchangeInventory", map[string]string{"cursor": cursor}, &page)
+		request := map[string]any{"cursor": cursor}
+		if !includeNetworks {
+			request["ledgerOnly"] = true
+		}
+		err := a.callExchangeRead(ctx, generation, "exchangeInventory", request, &page)
 		a.ui.Dispatch(func() {
 			defer cancel()
 			if r.serial != serial {
@@ -242,6 +257,7 @@ func (a *App) readFreeInventory(cursor, mode string, user bool) bool {
 					r.previous, r.offset = nil, 0
 				}
 				r.page, r.cursor, r.reason, r.stale = &page, page.Cursor, "", false
+				r.networksLoaded = includeNetworks
 				if page.State == "partial" {
 					r.reason = freeInventoryFailure(page, nil)
 					a.freeInventoryFailureNotice(r.reason)
@@ -331,12 +347,15 @@ func (a *App) freeInventoryNodes(step int, disabled bool) []webui.Node {
 	r := u.inventory
 	connection, _, valid := a.freeTrackingStatus()
 	current := valid && connection.Connected && r != nil && r.connection == connection
-	status := "All held assets in Funding and Unified load automatically."
+	status := "Funding and Unified balances load automatically. Load assets and networks to read the full network table."
 	if !valid || !connection.Connected {
 		status = "Connect Bybit to read Funding and Unified assets and their networks."
 	}
 	if current && r.checking {
-		status = "Reading Bybit assets and networks…"
+		status = "Reading Bybit balances…"
+		if r.networksRequested {
+			status = "Reading Bybit assets and networks…"
+		}
 	}
 	headers := row(label("Asset"), label("Funding balance"), label("Unified balance"))
 	if step == 3 {
@@ -364,6 +383,9 @@ func (a *App) freeInventoryNodes(step int, disabled bool) []webui.Node {
 	if current && r.page != nil {
 		p := r.page
 		status = "Assets " + strconv.Itoa(r.offset+1) + "–" + strconv.Itoa(r.offset+len(p.Rows)) + " of " + strconv.Itoa(p.Total) + ". Balances observed " + inventoryTime(p.LedgerObservedAt) + "; networks observed " + inventoryTime(p.ObservedAt) + "."
+		if !r.networksLoaded {
+			status = "Assets " + strconv.Itoa(r.offset+1) + "–" + strconv.Itoa(r.offset+len(p.Rows)) + " of " + strconv.Itoa(p.Total) + ". Balances observed " + inventoryTime(p.LedgerObservedAt) + ". Networks have not been loaded."
+		}
 		if p.Total == 0 {
 			status = "No Funding or Unified assets were reported."
 			if p.State != "observed" {
@@ -468,6 +490,13 @@ func (a *App) freeInventoryNodes(step int, disabled bool) []webui.Node {
 	}
 	group.Children = append(group.Children, balances)
 	if step == 1 || step == 5 {
+		loadText := "Load Bybit assets and networks"
+		if current && r.networksLoaded {
+			loadText = "Refresh Bybit assets and networks"
+		}
+		group.Children = append(group.Children, a.button("freeLoadInventory", loadText, disabled || a.busy || !valid || !connection.Connected || current && r.checking && r.networksRequested))
+	}
+	if (step == 1 || step == 5) && current && r.networksLoaded {
 		group.Children = append(group.Children, table)
 	}
 	group.Children = append(group.Children, row(previous, more))

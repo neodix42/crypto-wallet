@@ -1,0 +1,524 @@
+package walletcore
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"localwallet/internal/chains/evm"
+	"localwallet/internal/exchange/bybit"
+	"localwallet/internal/model"
+)
+
+// Public-only child fixtures model the private capability transport. Actual
+// capability matching, consent and signing are covered in signer tests.
+const automaticChildBranches = `
+ elif method=='exchangeAutomaticBegin':
+  state['automaticBegins']=state.get('automaticBegins',0)+1
+  if state.get('automaticBeginCredentialChange',False):state['exchangeCredentialId']='changed-credential'
+  output={'id':'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb','expiresAt':int(time.time())+1800}
+ elif method=='exchangeAutomaticAdvance':
+  state.setdefault('automaticAdvances',[]).append(body);output={}
+ elif method=='exchangeAutomaticCancel':output={}
+`
+
+type automaticFixtureAPI struct {
+	*fixtureExchangeAPI
+	credited              bool
+	pending               bool
+	depositAmount         string
+	missingAddress        bool
+	onDepositAddress      func()
+	onWithdrawalAddresses func()
+}
+
+func (a *automaticFixtureAPI) DepositAddress(ctx context.Context, coin, chain string) (bybit.Deposit, error) {
+	if a.onDepositAddress != nil {
+		a.onDepositAddress()
+	}
+	deposit, err := a.fixtureExchangeAPI.DepositAddress(ctx, coin, chain)
+	if coin == "USDT" {
+		deposit.ContractAddress = "0xdAC17F958D2ee523a2206206994597C13D831ec7"
+	}
+	if coin == "USDC" {
+		deposit.ContractAddress = evm.USDCContract
+	}
+	return deposit, err
+}
+func (a *automaticFixtureAPI) CoinInfo(ctx context.Context, coin string) (bybit.Coin, error) {
+	result, err := a.fixtureExchangeAPI.CoinInfo(ctx, coin)
+	if coin == "USDC" && len(result.Chains) == 1 {
+		result.Chains[0].ContractAddress = evm.USDCContract
+	}
+	return result, err
+}
+func (a *automaticFixtureAPI) RecentSpotOrders(ctx context.Context, cursor string) (bybit.SpotHistoryPage, error) {
+	rows := []bybit.Order{}
+	if a.order.OrderLinkID != "" {
+		order, err := a.fixtureExchangeAPI.FindOrder(ctx, a.order.Symbol, a.order.OrderLinkID)
+		if err != nil {
+			return bybit.SpotHistoryPage{}, err
+		}
+		if order != nil {
+			order.AvgPrice, order.CreatedTime, order.UpdatedTime = "2000", "1793788800000", "1793788801000"
+			rows = append(rows, *order)
+		}
+	}
+	return bybit.SpotHistoryPage{Category: "spot", List: rows}, nil
+}
+func (a *automaticFixtureAPI) WithdrawalAddresses(context.Context, string, string) (bybit.WithdrawalAddressPage, error) {
+	if a.onWithdrawalAddresses != nil {
+		a.onWithdrawalAddresses()
+	}
+	rows := []bybit.WithdrawalAddress{}
+	if !a.missingAddress {
+		rows = append(rows, bybit.WithdrawalAddress{Coin: "baseCoin", Chain: "ETH", Address: "0x1111111111111111111111111111111111111111", AddressType: 0, Verified: 1})
+	}
+	return bybit.WithdrawalAddressPage{Rows: rows}, nil
+}
+func (a *automaticFixtureAPI) DepositRecords(_ context.Context, coin, identity, _ string) (bybit.DepositPage, error) {
+	rows := []bybit.DepositRecord{}
+	if a.credited {
+		rows = append(rows, bybit.DepositRecord{Coin: coin, Chain: "ETH", TxID: identity, Amount: a.depositAmount, DepositFee: "0", Status: 3, DepositType: "0", ToAddress: a.deposit.Address, FromAddress: "0x1111111111111111111111111111111111111111", TravelRuleStatus: 0})
+	}
+	return bybit.DepositPage{Rows: rows}, nil
+}
+func (a *automaticFixtureAPI) TransferStatus(ctx context.Context, id string) (*bybit.TransferRecord, error) {
+	if a.pending {
+		return nil, nil
+	}
+	return a.fixtureExchangeAPI.TransferStatus(ctx, id)
+}
+func (a *automaticFixtureAPI) WithdrawalRecords(_ context.Context, coin, id, _ string) (bybit.WithdrawalPage, error) {
+	value, err := automaticSwapSubtract(a.withdrawal.Amount, "0.0002")
+	if err != nil {
+		return bybit.WithdrawalPage{}, err
+	}
+	return bybit.WithdrawalPage{Rows: []bybit.WithdrawalRecord{{WithdrawID: id, Coin: coin, Chain: a.withdrawal.Chain, Amount: value, WithdrawFee: "0.0002", Status: "success", ToAddress: a.withdrawal.Address, WithdrawType: 0}}}, nil
+}
+
+func automaticCoordinator(t *testing.T) (*core, *automaticFixtureAPI, *publicAdapter, string) {
+	t.Helper()
+	c, base, adapter, path := fixtureExchangeCoordinator(t)
+	raw, err := os.ReadFile(c.child.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := strings.Replace(string(raw), " elif method=='exchangeStatus':", automaticChildBranches+"\n elif method=='exchangeStatus':", 1)
+	script = strings.Replace(script, "elif method in ['sign','signBybitDeposit']:", "elif method in ['sign','signBybitDeposit','signAutomaticDeposit']:", 1)
+	script = strings.Replace(script, "elif method=='exchangeAuthorize':", "elif method in ['exchangeAuthorize','exchangeAutomaticAuthorize']:", 1)
+	script = strings.Replace(script, "elif method in ['exchangePrepare','exchangePrepareCurrentFunds']:", "elif method in ['exchangePrepare','exchangePrepareCurrentFunds','exchangeAutomaticPrepare']:\n  if method=='exchangeAutomaticPrepare':body=body['intent'];method='exchangePrepareCurrentFunds'", 1)
+	script = strings.Replace(script, "'method':method,'body':output", "'method':request['method'],'body':output", 1)
+	if err := os.WriteFile(c.child.Path, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256([]byte(script))
+	manifest, _ := json.Marshal(map[string]string{"wallet-signer": hex.EncodeToString(digest[:])})
+	if err := os.WriteFile(filepath.Join(filepath.Dir(c.child.Path), "manifest.json"), manifest, 0600); err != nil {
+		t.Fatal(err)
+	}
+	api := &automaticFixtureAPI{fixtureExchangeAPI: base, credited: true, depositAmount: "200"}
+	c.newExchange = func(endpoint string, authorize bybit.Authorizer) (exchangeAPI, error) {
+		base.endpoint, base.authorize = endpoint, authorize
+		return api, nil
+	}
+	return c, api, adapter, path
+}
+
+func automaticQuote(t *testing.T, c *core) automaticSwapView {
+	t.Helper()
+	out, err := c.handle(message("exchangeAutomaticSwapQuote", map[string]string{"sourceAccountId": "exchange-account", "sourceAssetId": "ethereum-mainnet:usdt", "targetAssetId": "ethereum-mainnet:native", "amount": "200", "slippage": "0.5"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out.(automaticSwapView)
+}
+func automaticCall(t *testing.T, c *core, method, id string) automaticSwapView {
+	t.Helper()
+	out, err := c.handle(message(method, map[string]string{"id": id}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out.(automaticSwapView)
+}
+
+func TestAutomaticSwapQuoteIsReadOnlyAndEntireFlowUsesOnlyOriginalNetOutput(t *testing.T) {
+	c, api, adapter, path := automaticCoordinator(t)
+	quote := automaticQuote(t, c)
+	if quote.State != "QUOTED" || quote.EstimatedOutput == "" || quote.MinimumOutput == "" || quote.ReturnAddress != "0x1111111111111111111111111111111111111111" || api.posts != 0 || adapter.submits != 0 || len(readPublicState(t, path)["ops"].([]any)) != 0 || independentExchangeOperationCount(t, path) != 0 {
+		t.Fatal("quote created an economic operation or lost its bounds", quote)
+	}
+	first := automaticCall(t, c, "exchangeAutomaticSwapExecute", quote.ID)
+	replay := automaticCall(t, c, "exchangeAutomaticSwapExecute", quote.ID)
+	if first.State != "WAITING" || replay.Steps[0].OperationID != first.Steps[0].OperationID || adapter.submits != 1 || readPublicState(t, path)["automaticBegins"] != float64(1) {
+		t.Fatal("Execute replay repeated consent/deposit", first, replay)
+	}
+	var final automaticSwapView
+	for index := 0; index < 5; index++ {
+		final = automaticCall(t, c, "exchangeAutomaticSwapTick", quote.ID)
+		if final.State == "STOPPED" {
+			t.Fatal("fixture flow stopped", final)
+		}
+	}
+	if final.State != "COMPLETED" || final.Progress != 5 || adapter.submits != 1 || api.posts != 4 || api.withdrawal.Amount != "0.0999" || api.withdrawal.Address != quote.ReturnAddress || api.transfer.Amount != "0.0999" || api.transfer.FromAccountType != "UNIFIED" || independentExchangeOperationCount(t, path) != 4 {
+		t.Fatal("workflow failed to use only exact net fills and source return address", final, api.withdrawal, api.transfer, api.posts)
+	}
+	for _, step := range final.Steps {
+		if step.State != "completed" || step.OperationID == "" {
+			t.Fatal("stage lost exact original identity", step)
+		}
+	}
+	if again := automaticCall(t, c, "exchangeAutomaticSwapTick", quote.ID); again.State != "COMPLETED" || api.posts != 4 || adapter.submits != 1 {
+		t.Fatal("completed workflow replayed", again)
+	}
+	historyOut, err := c.handle(message("exchangeRecentSwaps", struct{}{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	history := historyOut.(exchangeSwapHistory)
+	if history.ReadError != "" || len(history.Rows) != 1 || history.Rows[0].OrderID != "remote-order-1" || history.Rows[0].Amount != "0.1" || history.Rows[0].Value != "200" || history.Rows[0].Side != "Buy" || api.posts != 4 {
+		t.Fatal("automatic swap did not appear in read-only original-provider history", history)
+	}
+}
+
+func TestAutomaticSwapStablecoinDirectionsUseCanonicalUSDCUSDT(t *testing.T) {
+	for _, source := range []string{"USDT", "USDC"} {
+		t.Run(source, func(t *testing.T) {
+			c, api, adapter, _ := automaticCoordinator(t)
+			adapter.networks[0].Assets = append(adapter.networks[0].Assets, model.Asset{ID: evm.USDCAsset, Symbol: "USDC", Decimals: 6, Contract: evm.USDCContract})
+			api.chain.WithdrawMax = "100000"
+			instrument, _ := api.fixtureExchangeAPI.SpotInstrument(context.Background(), "USDCUSDT")
+			api.instrument = &instrument
+			api.ticker = &bybit.Ticker{Symbol: "USDCUSDT", LastPrice: "1", Bid1Price: "1", Ask1Price: "1"}
+			from, to, side := "ethereum-mainnet:usdt", evm.USDCAsset, "Buy"
+			if source == "USDC" {
+				from, to, side = evm.USDCAsset, "ethereum-mainnet:usdt", "Sell"
+			}
+			out, err := c.handle(message("exchangeAutomaticSwapQuote", map[string]string{"sourceAccountId": "exchange-account", "sourceAssetId": from, "targetAssetId": to, "amount": "10", "slippage": "0.5"}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if out.(automaticSwapView).State != "QUOTED" || c.automaticSwap.side != side || c.automaticSwap.quoteCoin != "USDT" || api.posts != 0 {
+				t.Fatal("stablecoin conversion chose inverse or unsupported pair", out, c.automaticSwap.side)
+			}
+		})
+	}
+}
+
+func TestAutomaticSwapConcurrentExecuteAndTicksKeepOneOriginalRequest(t *testing.T) {
+	c, api, adapter, _ := automaticCoordinator(t)
+	quote := automaticQuote(t, c)
+	var group sync.WaitGroup
+	results := make(chan error, 2)
+	for range 2 {
+		group.Add(1)
+		go func() {
+			defer group.Done()
+			_, err := c.handle(message("exchangeAutomaticSwapExecute", map[string]string{"id": quote.ID}))
+			results <- err
+		}()
+	}
+	group.Wait()
+	for range 2 {
+		if err := <-results; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if adapter.submits != 1 {
+		t.Fatal("concurrent Execute sent two deposits", adapter.submits)
+	}
+	automaticCall(t, c, "exchangeAutomaticSwapTick", quote.ID)
+	api.pending = true
+	for range 2 {
+		group.Add(1)
+		go func() {
+			defer group.Done()
+			_, err := c.handle(message("exchangeAutomaticSwapTick", map[string]string{"id": quote.ID}))
+			results <- err
+		}()
+	}
+	group.Wait()
+	for range 2 {
+		if err := <-results; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if api.posts != 1 || c.automaticSwap.view.Steps[1].OperationID == "" || c.automaticSwap.view.State != "WAITING" {
+		t.Fatal("concurrent ticks repeated a pending original", api.posts, c.automaticSwap.view)
+	}
+}
+
+func TestAutomaticSwapPendingPollsOnlyOriginalAndUnknownStopsWrites(t *testing.T) {
+	for _, scenario := range []string{"pending", "unknown", "drift", "cancel"} {
+		t.Run(scenario, func(t *testing.T) {
+			c, api, adapter, _ := automaticCoordinator(t)
+			quote := automaticQuote(t, c)
+			automaticCall(t, c, "exchangeAutomaticSwapExecute", quote.ID)
+			automaticCall(t, c, "exchangeAutomaticSwapTick", quote.ID)
+			if scenario == "pending" {
+				api.pending = true
+			}
+			if scenario == "unknown" {
+				api.fail["/v5/asset/transfer/inter-transfer"] = errors.New("synthetic lost acknowledgement")
+			}
+			first := automaticCall(t, c, "exchangeAutomaticSwapTick", quote.ID)
+			if scenario == "pending" {
+				for range 3 {
+					next := automaticCall(t, c, "exchangeAutomaticSwapTick", quote.ID)
+					if next.State != "WAITING" || next.Steps[1].OperationID != first.Steps[1].OperationID || api.posts != 1 {
+						t.Fatal("pending check replaced/repeated original", next)
+					}
+				}
+				api.pending = false
+				automaticCall(t, c, "exchangeAutomaticSwapTick", quote.ID)
+			} else if scenario == "unknown" {
+				if first.State != "STOPPED" || first.Steps[1].OperationID == "" {
+					t.Fatal("unknown action did not stop retaining identity", first)
+				}
+				for range 3 {
+					automaticCall(t, c, "exchangeAutomaticSwapTick", quote.ID)
+				}
+				if api.posts != 1 {
+					t.Fatal("unknown transfer was replayed")
+				}
+			} else if scenario == "drift" {
+				api.ticker = &bybit.Ticker{Symbol: "ETHUSDT", LastPrice: "4000", Bid1Price: "3999", Ask1Price: "4001"}
+				result := automaticCall(t, c, "exchangeAutomaticSwapTick", quote.ID)
+				if result.State != "STOPPED" || api.posts != 1 {
+					t.Fatal("price drift spent beyond original output bound", result)
+				}
+			} else {
+				result := automaticCall(t, c, "exchangeAutomaticSwapCancel", quote.ID)
+				automaticCall(t, c, "exchangeAutomaticSwapTick", quote.ID)
+				if result.State != "CANCELLED" || api.posts != 1 {
+					t.Fatal("cancelled flow sent next stage", result)
+				}
+			}
+			if adapter.submits != 1 {
+				t.Fatal("status check repeated deposit")
+			}
+		})
+	}
+}
+
+func TestAutomaticSwapConcurrentTickAndCancelCannotSubmitAnotherStage(t *testing.T) {
+	c, api, _, _ := automaticCoordinator(t)
+	quote := automaticQuote(t, c)
+	automaticCall(t, c, "exchangeAutomaticSwapExecute", quote.ID)
+	automaticCall(t, c, "exchangeAutomaticSwapTick", quote.ID)
+	started, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	api.balanceHook = func(kind, coin string) (bybit.Balance, error) {
+		once.Do(func() { close(started); <-release })
+		return ownTransferBalance(kind, coin), nil
+	}
+	results := make(chan any, 2)
+	go func() {
+		out, err := c.handle(message("exchangeAutomaticSwapTick", map[string]string{"id": quote.ID}))
+		results <- []any{out, err}
+	}()
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("stage balance read did not start")
+	}
+	go func() {
+		out, err := c.handle(message("exchangeAutomaticSwapCancel", map[string]string{"id": quote.ID}))
+		results <- []any{out, err}
+	}()
+	deadline := time.Now().Add(3 * time.Second)
+	for !c.automaticSwap.cancelled.Load() && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if !c.automaticSwap.cancelled.Load() {
+		t.Fatal("cancel waited for network observation before stopping future authority")
+	}
+	close(release)
+	for range 2 {
+		select {
+		case result := <-results:
+			if result.([]any)[1] != nil {
+				t.Fatal(result)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("concurrent cancellation deadlocked")
+		}
+	}
+	if api.posts != 0 {
+		t.Fatal("cancel during fresh balance read still submitted a new transfer", api.posts)
+	}
+}
+
+func TestAutomaticSwapQuoteRejectsUnsupportedReturnRouteRegionAndExpiredExecution(t *testing.T) {
+	for _, scenario := range []string{"unlisted", "region", "same-asset", "expired"} {
+		t.Run(scenario, func(t *testing.T) {
+			c, api, adapter, path := automaticCoordinator(t)
+			if scenario == "unlisted" {
+				api.missingAddress = true
+			}
+			if scenario == "region" {
+				state := readPublicState(t, path)
+				state["exchangeEndpoint"] = "https://api.bybit.tr"
+				writePublicState(t, path, state)
+			}
+			body := map[string]string{"sourceAccountId": "exchange-account", "sourceAssetId": "ethereum-mainnet:usdt", "targetAssetId": "ethereum-mainnet:native", "amount": "200", "slippage": "0.5"}
+			if scenario == "same-asset" {
+				body["targetAssetId"] = "ethereum-mainnet:usdt"
+			}
+			out, err := c.handle(message("exchangeAutomaticSwapQuote", body))
+			if scenario != "expired" {
+				if err == nil {
+					t.Fatal("unsafe route reached executable quote", out)
+				}
+			} else {
+				if err != nil {
+					t.Fatal(err)
+				}
+				c.automaticSwap.quoteExpiry = time.Now().Add(-time.Second)
+				view := automaticCall(t, c, "exchangeAutomaticSwapExecute", out.(automaticSwapView).ID)
+				if view.State != "STOPPED" {
+					t.Fatal("expired quote executed", view)
+				}
+			}
+			if api.posts != 0 || adapter.submits != 0 || independentExchangeOperationCount(t, path) != 0 || len(readPublicState(t, path)["ops"].([]any)) != 0 {
+				t.Fatal("failed quote/expiry created authority")
+			}
+		})
+	}
+}
+
+func TestAutomaticSwapNetResultUsesOnlyExecutedOutputLessMatchingFees(t *testing.T) {
+	for _, side := range []string{"Buy", "Sell"} {
+		result := exchangeResult{FilledBase: "1.23456789", FilledQuote: "9.87654321", Fees: map[string]string{"USDT": "0.07654321", "ETH": "0.03456789"}}
+		target, want := "USDT", "9.8"
+		if side == "Buy" {
+			target, want = "ETH", "1.2"
+		}
+		got, err := automaticSwapNetResult(result, side, target, 6)
+		if err != nil || got != want {
+			t.Fatal("net output borrowed balances or used another fee currency", side, got, err)
+		}
+	}
+}
+
+func assertAutomaticDepositNeverSigned(t *testing.T, c *core, api *automaticFixtureAPI, adapter *publicAdapter, path string, wantPrepared bool) {
+	t.Helper()
+	state := readPublicState(t, path)
+	if api.posts != 0 || adapter.submits != 0 {
+		t.Fatal("stopped preflight/approval sent funds", api.posts, adapter.submits)
+	}
+	for _, method := range state["calls"].([]any) {
+		if method == "signAutomaticDeposit" {
+			t.Fatal("stopped preflight/approval signed deposit")
+		}
+	}
+	operations := state["ops"].([]any)
+	if wantPrepared {
+		if len(operations) != 1 || operations[0].(map[string]any)["state"] != "CANCELLED" || operations[0].(map[string]any)["signed"] != nil {
+			t.Fatal("unsigned automatic deposit was not retained as cancelled", operations)
+		}
+	} else if len(operations) != 0 {
+		t.Fatal("changed preflight prepared a deposit", operations)
+	}
+	reservation, err := c.accountPaymentReservationAt(c.epoch, c.automaticSwap.plan.Account)
+	if err != nil || reservation != nil {
+		t.Fatal("stopped unsigned automatic deposit retained account reservation", reservation, err)
+	}
+}
+
+func TestAutomaticSwapDeclinedConsentCancelsOnlyKnownUnsignedDeposit(t *testing.T) {
+	c, api, adapter, path := automaticCoordinator(t)
+	quote := automaticQuote(t, c)
+	state := readPublicState(t, path)
+	state["reject"] = []string{"exchangeAutomaticBegin"}
+	writePublicState(t, path, state)
+	view := automaticCall(t, c, "exchangeAutomaticSwapExecute", quote.ID)
+	if view.State != "STOPPED" || view.Steps[0].OperationID == "" {
+		t.Fatal("declined workflow lost original prepared identity", view)
+	}
+	assertAutomaticDepositNeverSigned(t, c, api, adapter, path, true)
+}
+
+func TestAutomaticSwapCancelDuringConsentReleasesOnlyUnsignedReservation(t *testing.T) {
+	c, api, adapter, path := automaticCoordinator(t)
+	quote := automaticQuote(t, c)
+	state := readPublicState(t, path)
+	state["delayMethod"] = "exchangeAutomaticBegin"
+	writePublicState(t, path, state)
+	results := make(chan error, 2)
+	go func() {
+		_, err := c.handle(message("exchangeAutomaticSwapExecute", map[string]string{"id": quote.ID}))
+		results <- err
+	}()
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		if _, err := os.Stat(filepath.Join(filepath.Dir(path), "native-ready")); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("workflow did not reach consent")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	go func() {
+		_, err := c.handle(message("exchangeAutomaticSwapCancel", map[string]string{"id": quote.ID}))
+		results <- err
+	}()
+	for !c.automaticSwap.cancelled.Load() && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if !c.automaticSwap.cancelled.Load() {
+		t.Fatal("cancel did not stop future signing during consent")
+	}
+	if err := os.WriteFile(filepath.Join(filepath.Dir(path), "native-release"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		select {
+		case err := <-results:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("cancellation during consent deadlocked")
+		}
+	}
+	assertAutomaticDepositNeverSigned(t, c, api, adapter, path, true)
+}
+
+func TestAutomaticSwapCredentialChangesDuringPreflightOrConsentCannotSignOldDeposit(t *testing.T) {
+	for _, where := range []string{"deposit-address", "whitelist", "consent"} {
+		t.Run(where, func(t *testing.T) {
+			c, api, adapter, path := automaticCoordinator(t)
+			quote := automaticQuote(t, c)
+			change := func() {
+				state := readPublicState(t, path)
+				state["exchangeCredentialId"] = "changed-credential"
+				writePublicState(t, path, state)
+			}
+			switch where {
+			case "deposit-address":
+				api.onDepositAddress = change
+			case "whitelist":
+				api.onWithdrawalAddresses = change
+			case "consent":
+				state := readPublicState(t, path)
+				state["automaticBeginCredentialChange"] = true
+				writePublicState(t, path, state)
+			}
+			view := automaticCall(t, c, "exchangeAutomaticSwapExecute", quote.ID)
+			if view.State != "STOPPED" {
+				t.Fatal("changed credential retained executable workflow", where, view)
+			}
+			assertAutomaticDepositNeverSigned(t, c, api, adapter, path, where == "consent")
+		})
+	}
+}

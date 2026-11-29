@@ -24,7 +24,7 @@ import (
 // Real client wire/TLS and real signer/vault evidence have separate tests.
 const exchangeChildBranches = `
  elif method=='exchangeStatus':
-  output={'connected':state.get('exchangeConnected',True),'endpoint':state.get('exchangeEndpoint','https://api.bybit.com'),'credentialId':'fixture-credential','keySuffix':'1234','operations':state.get('exchangeOps',[]),'operationCount':len(state.get('exchangeOps',[])),'wizard':state.get('wizard')}
+  output={'connected':state.get('exchangeConnected',True),'endpoint':state.get('exchangeEndpoint','https://api.bybit.com'),'credentialId':state.get('exchangeCredentialId','fixture-credential'),'keySuffix':'1234','operations':state.get('exchangeOps',[]),'operationCount':len(state.get('exchangeOps',[])),'wizard':state.get('wizard')}
  elif method=='exchangeWizardSave':state['wizard']=body;output={'wizard':body,'operations':state.get('exchangeOps',[])}
  elif method=='exchangeWizardDepositConfirmed':
   original=next((o for o in state.get('ops',[]) if o['plan']['id']==body['depositOperation']),None)

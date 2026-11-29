@@ -38,6 +38,9 @@ func (*cancellableExchangeReadAPI) UnifiedTransferBalances(context.Context, []st
 func (a *cancellableExchangeReadAPI) SpotCatalogue(ctx context.Context) ([]bybit.SpotMarket, error) {
 	return nil, a.block(ctx)
 }
+func (a *cancellableExchangeReadAPI) RecentSpotOrders(ctx context.Context, _ string) (bybit.SpotHistoryPage, error) {
+	return bybit.SpotHistoryPage{}, a.block(ctx)
+}
 func (a *cancellableExchangeReadAPI) VenueSpotInstrument(ctx context.Context, _ string) (bybit.Instrument, error) {
 	return bybit.Instrument{}, a.block(ctx)
 }
@@ -58,7 +61,7 @@ func (a *cancellableExchangeReadAPI) VenueExecutions(context.Context, string, st
 }
 
 func TestExchangeObservationCancellationStopsOnlyBoundReadWithoutEconomicEffects(t *testing.T) {
-	for _, method := range []string{"exchangeInventory", "exchangeDepositPreview", "exchangeFundingBalances", "exchangeWithdrawOptions", "exchangeTransferOptions", "exchangeSpotCatalogue", "exchangeSpotQuote"} {
+	for _, method := range []string{"exchangeInventory", "exchangeDepositPreview", "exchangeFundingBalances", "exchangeWithdrawOptions", "exchangeTransferOptions", "exchangeSpotCatalogue", "exchangeSpotQuote", "exchangeRecentSwaps"} {
 		for _, queued := range []bool{false, true} {
 			name := method + "/active"
 			if queued {
@@ -69,7 +72,7 @@ func TestExchangeObservationCancellationStopsOnlyBoundReadWithoutEconomicEffects
 				api := &cancellableExchangeReadAPI{fixtureExchangeAPI: original, started: make(chan context.Context, 1)}
 				c.newExchange = func(string, bybit.Authorizer) (exchangeAPI, error) { return api, nil }
 				request := exchangeMessage(method, nil)
-				if method == "exchangeInventory" || method == "exchangeSpotCatalogue" {
+				if method == "exchangeInventory" || method == "exchangeSpotCatalogue" || method == "exchangeRecentSwaps" {
 					request = message(method, struct{}{})
 				} else if method == "exchangeSpotQuote" {
 					request = message(method, map[string]string{"symbol": "DOGEBTC", "side": "Buy"})

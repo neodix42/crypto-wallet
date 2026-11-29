@@ -220,7 +220,7 @@ type controlledNativeInventoryBackend struct {
 }
 
 func (b *controlledNativeInventoryBackend) CallExchangeReadAt(ctx context.Context, generation uint64, method string, body, out any) error {
-	if generation != 1 || method != "exchangeInventory" || !reflect.DeepEqual(body, map[string]string{"cursor": ""}) {
+	if generation != 1 || method != "exchangeInventory" || !reflect.DeepEqual(body, map[string]any{"cursor": "", "ledgerOnly": true}) {
 		return errors.New("unexpected inventory refresh authority")
 	}
 	read := controlledNativeInventoryRead{ctx: ctx, response: make(chan freeInventoryPage, 1)}

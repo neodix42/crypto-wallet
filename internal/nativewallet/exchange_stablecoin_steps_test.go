@@ -126,8 +126,12 @@ func TestFreeAllReportedAssetsRemainVisibleOnAllFiveIndependentPages(t *testing.
 		}
 		a.event(webui.Event{ID: "field/freeShowZeroBalances", Value: "false"})
 		_, catalogue := findNode(page, "freeExchangeInventoryTable")
-		if catalogue != (step == "1" || step == "5") {
-			t.Fatal("network catalogue appears outside Deposit/Withdraw", step)
+		if catalogue {
+			t.Fatal("network catalogue appeared before explicitly loading it", step)
+		}
+		_, load := findNode(page, "freeLoadInventory")
+		if load != (step == "1" || step == "5") {
+			t.Fatal("optional network catalogue loading is unavailable on Deposit/Withdraw", step)
 		}
 		if _, found := findNode(page, "freeStablecoinBalances"); found {
 			t.Fatal("superseded two-coin table remains visible")
