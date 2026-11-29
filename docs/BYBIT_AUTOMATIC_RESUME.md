@@ -67,12 +67,20 @@ memory. That route cannot be reconstructed reliably after an update.
 4. Select **Estimate swap**, then **Execute**, and approve recovery of the existing
    deposit and the newly selected remaining route.
 
-Recovery does not prepare, sign or submit another deposit. It verifies that the
+Recovery does not prepare, sign or submit another deposit or request another
+wallet fee estimate for funds already sent. It verifies that the
 original signed payment matches the authenticated Bybit destination/memo and
 checks its original chain result and exact Bybit credit. A deposit already linked
 to a saved workflow must use that workflow's Resume. Legacy recovery is refused
 when later recorded debits make its unconsumed provenance ambiguous. Existing
 Step-by-Step current-funds actions retain their separate approvals.
+
+For a new deposit, **Estimate swap** still needs the source wallet's tokens and
+native network currency for fees. Exchange Funding holdings cannot pay that
+wallet payment. A failed estimate distinguishes insufficient tokens, insufficient
+native gas, rate limiting and network failures, without exposing provider text.
+For funds already sent, select the original payment or resume the saved workflow
+instead of estimating another deposit.
 
 ## Verification
 
@@ -88,6 +96,21 @@ balance, the observed increase to 2,535.606, exact source-token credit matching,
 stop/restart/resume without redepositing, a 1,000 USDT trade and withdrawal of only
 the actual net APT output. Separate raw-BOC and independent local TVM tests cover
 the canonical USDT trace and notification credit behavior without funded networks.
+
+The same five-stage coordinator path is tested in both buy and sell directions
+for native Bitcoin BTC, Ethereum ETH, canonical Base ZEN and HyperEVM HYPE.
+The tests check each registered asset's precision and route, existing Funding and
+Unified holdings, exact original credit, fee-adjusted fills, owned withdrawals
+and resume without replaying a pending transfer. Base ZEN uses separate ETH gas.
+Base requires Bybit's exact `BASE` service chain and HyperEVM requires `HYPEREVM`;
+HyperCore is a separate
+ledger and is not an Automatic Swap route. Wrong chains, token contracts,
+addresses, credit identities and fee currencies are rejected.
+
+These coordinator tests use synthetic exchange and signing fixtures. Independent
+Bitcoin transaction vectors and owned local EVM execution cover chain signing,
+recipient effects and gas separately, including the pinned ZEN runtime. They do
+not claim live Bybit acceptance or perform real exchange trades or withdrawals.
 
 ```sh
 ./scripts/with-go.sh go test -race ./internal/signer ./internal/walletsigner ./internal/walletcore ./internal/nativewallet ./internal/exchange/bybit -run 'Automatic|DepositCredit|DepositRecord|DepositHistory|CreditStatus'

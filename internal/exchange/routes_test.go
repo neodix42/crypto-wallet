@@ -51,6 +51,12 @@ func TestExchangeRoutesUseActualWalletRegistryIdentities(t *testing.T) {
 				if network.ID == "bitcoin-mainnet" {
 					chain = "BTC"
 				}
+				if network.ID == "hyperevm-mainnet" {
+					chain = "HYPEREVM"
+				}
+				if network.ID == "base-mainnet" {
+					chain = "BASE"
+				}
 				if err := ValidateRoute(model.Account{Network: network.ID}, asset, chain, label, asset.Contract); err != nil {
 					t.Fatalf("actual registered wallet asset rejected: %s %v", asset.ID, err)
 				}
@@ -112,7 +118,7 @@ func TestBybitBaseZENMainnetAliasKeepsExactServiceAndFullContractBinding(t *test
 			t.Fatal("Bybit alias broadened another provider", provider)
 		}
 	}
-	coin.Chains = append(coin.Chains, bybit.Chain{Chain: "ALTERNATE_BASE", ChainType: "Base", ContractAddress: asset.Contract})
+	coin.Chains = append(coin.Chains, bybit.Chain{Chain: "BASE", ChainType: "Base", ContractAddress: asset.Contract})
 	if _, err := MatchRoute(account, asset, coin); !errors.Is(err, ErrRoute) {
 		t.Fatal("alias hid another matching Base route", err)
 	}
@@ -302,10 +308,10 @@ func TestExchangeRouteMatchesActualLedgerAndFullTokenIdentity(t *testing.T) {
 		{"ethereum-mainnet", "ETH", "ETH", "Ethereum(ERC20)"},
 		{"ethereum-mainnet", "ETH", "ETH", "ERC20"},
 		{"ethereum-mainnet", "ETH", "ETH", "ETH"},
-		{"base-mainnet", "ETH", "service-base", "Base"},
-		{"base-mainnet", "ETH", "service-base", "BASE"},
-		{"hyperevm-mainnet", "HYPE", "service-hyper", "HyperEVM"},
-		{"hyperevm-mainnet", "HYPE", "service-hyper", "Hyperliquid HyperEVM"},
+		{"base-mainnet", "ETH", "BASE", "Base"},
+		{"base-mainnet", "ETH", "BASE", "BASE"},
+		{"hyperevm-mainnet", "HYPE", "HYPEREVM", "HyperEVM"},
+		{"hyperevm-mainnet", "HYPE", "HYPEREVM", "Hyperliquid HyperEVM"},
 		{"near-mainnet", "NEAR", "service-near", "NEAR"},
 		{"near-mainnet", "NEAR", "service-near", "NEAR Protocol"},
 		{"near-mainnet", "NEAR", "service-near", "Near Protocol"},

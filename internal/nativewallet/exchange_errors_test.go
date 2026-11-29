@@ -18,11 +18,11 @@ func TestExchangeReadDialogsShowExactStageCodeAndReasonWithoutSecretText(t *test
 			t.Fatal("exchange diagnostic missing or exposed in status/secret text", tc.stage, v.ErrorNotice)
 		}
 	}
-	for _, cause := range []string{"PAYMENT_QUOTE_INSUFFICIENT_FUNDS", "PAYMENT_QUOTE_NATIVE_FEE_INSUFFICIENT", "PAYMENT_QUOTE_UNAVAILABLE", "TON_RPC_RATE_LIMITED"} {
+	for _, cause := range []string{"PAYMENT_QUOTE_INSUFFICIENT_FUNDS", "PAYMENT_QUOTE_TOKEN_INSUFFICIENT", "PAYMENT_QUOTE_NATIVE_FEE_INSUFFICIENT", "PAYMENT_QUOTE_UNAVAILABLE", "TON_RPC_RATE_LIMITED", "CHAIN_DATA_INVALID"} {
 		a, _, _ := fixture(t)
 		a.reportError("Preparing deposit to Bybit", ipc.NewExchangeReadError("WALLET_FEE", cause))
 		v := a.view()
-		if v.ErrorNotice == nil || !strings.Contains(v.ErrorNotice.Message, "native network fee") || !strings.Contains(v.ErrorNotice.Message, safeError(ipc.NewRequestError(cause))) || v.Status != "" {
+		if v.ErrorNotice == nil || !strings.Contains(v.ErrorNotice.Message, "native network fee") || !strings.Contains(v.ErrorNotice.Message, safeError(ipc.NewRequestError(cause))) || !strings.Contains(v.ErrorNotice.Message, "Deposit to use") || v.Status != "" {
 			t.Fatal("fee failure collapsed into an unidentified error", cause)
 		}
 	}

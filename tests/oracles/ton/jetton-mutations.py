@@ -15,7 +15,7 @@ mutants = [
     ("canonical-wallet-code", "internal/chains/ton/jetton.go", "hex.EncodeToString(code.Hash()) != USDTWalletCodeHash", "(false && hex.EncodeToString(code.Hash()) != USDTWalletCodeHash)"),
     ("recorded-owner", "internal/chains/ton/jetton.go", "!recordedOwner.Equals(own)", "(false && !recordedOwner.Equals(own))"),
     ("recorded-master", "internal/chains/ton/jetton.go", "!master.Equals(want)", "(false && !master.Equals(want))"),
-    ("exact-transfer-balance", "internal/chains/ton/jetton.go", "amount.Sign() == 0 || balance.Cmp(amount) < 0", "amount.Sign() == 0 || (false && balance.Cmp(amount) < 0)"),
+    ("exact-transfer-balance", "internal/chains/ton/jetton.go", "if balance.Cmp(amount) < 0 {", "if false && balance.Cmp(amount) < 0 {"),
     ("derived-source-wallet", "internal/chains/ton/jetton.go", "j.Wallet != source.StringRaw()", "(false && j.Wallet != source.StringRaw())"),
     ("recipient-successful-VM", "internal/chains/ton/jetton_receipt.go", "if ok, known := success(recipientTx); !known || !ok {", "if ok, known := success(recipientTx); (!known && false) || (!ok && false) {"),
     ("exact-credit-notification", "internal/chains/ton/jetton_receipt.go", "&& sameCell(im.Body, want)", "&& (sameCell(im.Body, want) || true)"),

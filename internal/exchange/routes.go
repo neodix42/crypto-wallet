@@ -121,6 +121,14 @@ func ValidateProviderRoute(provider string, account model.Account, asset model.A
 			return ErrRoute
 		}
 	}
+	// The same HYPE ticker and EVM-shaped address also exist on HyperCore.
+	// Every Bybit HyperEVM label must retain its reviewed service-chain code.
+	if provider == "bybit" && account.Network == "hyperevm-mainnet" && chain != "HYPEREVM" {
+		return ErrRoute
+	}
+	if provider == "bybit" && account.Network == "base-mainnet" && chain != "BASE" {
+		return ErrRoute
+	}
 	// Bybit also calls this ledger Base Mainnet. Bind that display alias to
 	// its exact BASE service code; contract verification above still applies.
 	if provider == "bybit" && account.Network == "base-mainnet" && chain == "BASE" && chainType == "Base Mainnet" {

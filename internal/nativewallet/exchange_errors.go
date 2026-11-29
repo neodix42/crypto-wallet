@@ -93,5 +93,8 @@ func exchangeReadReason(code string) (string, bool) {
 			reason = "The read failed without a classified public reason. No provider message, credentials or response body is exposed."
 		}
 	}
+	if stage == "WALLET_FEE" {
+		reason += " Exchange Funding holdings are separate from the source wallet. If the funds were already deposited, open the saved swap and Resume, or select that original payment under Deposit to use before estimating."
+	}
 	return name + " failed.\n\n" + reason + "\n\nThis read did not authorize a wallet payment, trade or withdrawal. It does not resolve any older pending operation.", true
 }

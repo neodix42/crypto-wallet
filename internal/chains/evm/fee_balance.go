@@ -7,6 +7,13 @@ import "errors"
 // reserve, so callers must refresh or resolve the original pending operation.
 var ErrInsufficientPendingFunds = errors.New("insufficient pending spendable gas currency balance")
 
+// Token shortages are locally checked against the exact confirmed/pending
+// token identity. They are distinct from missing native gas and RPC failures.
+var (
+	ErrInsufficientTokenBalance        = errors.New("insufficient verified token balance")
+	ErrInsufficientPendingTokenBalance = errors.New("insufficient pending spendable token balance")
+)
+
 // InsufficientFeeBalanceError is a local preparation result emitted only after
 // the adapter has computed and checked its exact fee reserve. No partial plan,
 // signature or authority is returned. Max may use this quote to prepare a

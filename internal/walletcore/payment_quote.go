@@ -82,6 +82,8 @@ func paymentQuoteError(err error) error {
 		return ipc.NewRequestError("PAYMENT_QUOTE_BALANCE_UNAVAILABLE")
 	case errors.As(err, &evmFee), errors.As(err, &tonFee):
 		return ipc.NewRequestError("PAYMENT_QUOTE_NATIVE_FEE_INSUFFICIENT")
+	case errors.Is(err, ton.ErrInsufficientTokenBalance), errors.Is(err, evm.ErrInsufficientTokenBalance), errors.Is(err, evm.ErrInsufficientPendingTokenBalance):
+		return ipc.NewRequestError("PAYMENT_QUOTE_TOKEN_INSUFFICIENT")
 	case errors.Is(err, errQuoteInsufficient), errors.Is(err, evm.ErrInsufficientPendingFunds), errors.As(err, &bitcoinFee):
 		return ipc.NewRequestError("PAYMENT_QUOTE_INSUFFICIENT_FUNDS")
 	case errors.Is(err, errQuoteUnstable):

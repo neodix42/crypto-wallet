@@ -59,6 +59,16 @@ func exchangeDepositCreditReason(code string) string {
 	}[cause]
 }
 
+// Wallet preparation errors must use the same fixed categories in ordinary
+// deposits and automatic estimates. Preserve already classified network errors;
+// never infer a public reason from provider text.
+func exchangeWalletFeeFailure(err error) error {
+	if publicRequestErrorCode(err) == "REQUEST_FAILED_STATE_UNKNOWN" {
+		err = paymentQuoteError(err)
+	}
+	return exchangeReadFailure("WALLET_FEE", err)
+}
+
 // Called only before a wallet payment or exchange write is authorized. Keep
 // the failing read and numeric service reason without forwarding error text.
 func exchangeReadFailure(stage string, err error) error {

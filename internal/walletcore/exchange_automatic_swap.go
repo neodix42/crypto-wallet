@@ -363,7 +363,7 @@ func (c *core) quoteAutomaticSwapAt(epoch uint64, request automaticSwapQuoteRequ
 		plan, err = adapter.Prepare(ctx, account, model.Transfer{AccountID: accountID, Asset: sourceID, Recipient: deposit.deposit.Address, Amount: input, Memo: deposit.deposit.Tag})
 	}
 	if err != nil {
-		return automaticSwapView{}, exchangeReadFailure("WALLET_FEE", err)
+		return automaticSwapView{}, exchangeWalletFeeFailure(err)
 	}
 	if plan.Account.ID != accountID || plan.Asset != sourceID || plan.Amount != input || plan.Recipient != deposit.deposit.Address || plan.Memo != deposit.deposit.Tag || original == nil && adapter.ValidatePlan(plan) != nil {
 		return automaticSwapView{}, ipc.NewRequestError("CHAIN_DATA_INVALID")

@@ -363,14 +363,14 @@ func (a *Adapter) Prepare(ctx context.Context, ac model.Account, t model.Transfe
 			return fail(e)
 		}
 		if tok.Cmp(value) < 0 {
-			return fail(errors.New("insufficient token balance"))
+			return fail(ErrInsufficientTokenBalance)
 		}
 		pendingToken, e := a.balance(ctx, n, ac, s, "pending")
 		if e != nil {
 			return fail(e)
 		}
 		if pendingToken.Cmp(value) < 0 {
-			return fail(errors.New("insufficient pending spendable token balance"))
+			return fail(ErrInsufficientPendingTokenBalance)
 		}
 	}
 	p.Payload, _ = json.Marshal(x)

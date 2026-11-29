@@ -137,6 +137,9 @@ func TestPaymentQuoteSafeFailureCodesNeverTrustProviderText(t *testing.T) {
 	}{
 		{errQuoteBalance, "PAYMENT_QUOTE_BALANCE_UNAVAILABLE"},
 		{errQuoteInsufficient, "PAYMENT_QUOTE_INSUFFICIENT_FUNDS"},
+		{ton.ErrInsufficientTokenBalance, "PAYMENT_QUOTE_TOKEN_INSUFFICIENT"},
+		{evm.ErrInsufficientTokenBalance, "PAYMENT_QUOTE_TOKEN_INSUFFICIENT"},
+		{evm.ErrInsufficientPendingTokenBalance, "PAYMENT_QUOTE_TOKEN_INSUFFICIENT"},
 		{&evm.InsufficientFeeBalanceError{FeeAsset: "ethereum-mainnet:native", MaxFee: "123"}, "PAYMENT_QUOTE_NATIVE_FEE_INSUFFICIENT"},
 		{&ton.InsufficientNativeFeeBalanceError{MaxFee: "123", StorageReserve: "10000000"}, "PAYMENT_QUOTE_NATIVE_FEE_INSUFFICIENT"},
 		{errQuoteUnstable, "PAYMENT_QUOTE_UNSTABLE"},

@@ -469,7 +469,7 @@ func (a *Adapter) ValidatePlan(p model.Plan) error {
 	}
 	cost := new(big.Int).Add(nativeSpend(p, x), new(big.Int).SetUint64(fee+10_000_000))
 	if balance.Cmp(cost) < 0 {
-		return errors.New("insufficient GRAM for payment, fees and storage reserve")
+		return &InsufficientNativeFeeBalanceError{MaxFee: p.MaxFee, StorageReserve: x.StorageReserve}
 	}
 	if x.Deploy && x.Seqno != 0 {
 		return errors.New("TON deployment seqno must be zero")

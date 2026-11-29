@@ -466,6 +466,8 @@ func safeError(err error) string {
 		return "Max needs a verified spendable balance. Refresh the wallet or check its RPC connection. No payment was prepared."
 	case "PAYMENT_QUOTE_INSUFFICIENT_FUNDS":
 		return "There is not enough spendable balance for this amount, estimated fees and required reserves."
+	case "PAYMENT_QUOTE_TOKEN_INSUFFICIENT":
+		return "The source wallet does not have enough spendable tokens for the selected amount. Native network fees are separate from the token balance."
 	case "PAYMENT_QUOTE_NATIVE_FEE_INSUFFICIENT":
 		return "There is not enough native network currency to pay the transaction fee. Token balances are separate; add native currency for fees before depositing."
 	case "PAYMENT_QUOTE_UNAVAILABLE":

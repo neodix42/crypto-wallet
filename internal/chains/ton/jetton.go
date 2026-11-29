@@ -231,8 +231,11 @@ func validateJetton(p model.Plan, x Payload) error {
 	}
 	balance, e := chainutil.Big(j.Balance, 120)
 	amount, ae := chainutil.Big(p.Amount, 120)
-	if e != nil || ae != nil || amount.Sign() == 0 || balance.Cmp(amount) < 0 {
-		return errors.New("insufficient or invalid USDT")
+	if e != nil || ae != nil || amount.Sign() == 0 {
+		return errors.New("invalid USDT balance or amount")
+	}
+	if balance.Cmp(amount) < 0 {
+		return ErrInsufficientTokenBalance
 	}
 	if _, e = chainutil.Uint(j.QueryID, 64); e != nil {
 		return e

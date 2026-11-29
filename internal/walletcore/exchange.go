@@ -986,10 +986,7 @@ func (c *core) exchangeDepositAt(epoch uint64, client exchangeAPI, accountID, as
 	plan, err := adapter.Prepare(ctx, account, transfer)
 	cancel()
 	if err != nil {
-		if publicRequestErrorCode(err) == "REQUEST_FAILED_STATE_UNKNOWN" {
-			err = paymentQuoteError(err)
-		}
-		return exchangeResult{}, exchangeReadFailure("WALLET_FEE", err)
+		return exchangeResult{}, exchangeWalletFeeFailure(err)
 	}
 	if plan.ID == "" {
 		var id [16]byte
