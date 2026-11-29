@@ -1,5 +1,28 @@
 # Implementation and release evidence
 
+## Searchable Automatic Swap market and direction — 2026-11-29
+
+Automatic Swap now uses the complete searchable Bybit Spot market catalogue
+and explicit Buy/Sell controls. Its catalogue and selection drafts are
+independent of manual Swap. Exact base/quote identities determine spending and
+receipts, and incompatible deposit/return routes disable Estimate with an
+explanation. Market/direction edits or removed catalogue entries invalidate
+quoted selections; active originals cannot be edited. Selected symbol and side
+remain bound through the quote, approval and original order.
+
+PASS: 312 frontend tests, TypeScript, complete core/native tests, focused races,
+signer/private-dispatch automatic-flow regressions, vet, 43 targeted GUI-harness
+tests, build-input checks and portable build. Three actual focused offline GUI
+checks verify searchable empty-market handling, local BTC search, both direction
+choices, precision guards, inert disconnected Estimate and manual navigation.
+The final executable SHA256 is
+`0229f331a2e8b8a076fc37a6bd7262bc0de5f51316f81bea1e9f0e2926a50b80`,
+with stable GUI source fingerprint
+`297814768569d243991eec66f49cd8ca487ce9f4b7f47facb2dc98b82f87e9c5`.
+Evidence: `reports/bybit-auto-market-{go,race,signer,vet,build}.log` and
+`reports/bybit-auto-market-gui.json`. Live authenticated quotes/trades and funded
+Bybit acceptance remain NOT_RUN; no user secrets or real funds were used.
+
 ## Bybit Automatic Swap, execution history and scroll containment — 2026-11-29
 
 Bybit has Step-by-Step and Automatic Swap. The latter previews one supported

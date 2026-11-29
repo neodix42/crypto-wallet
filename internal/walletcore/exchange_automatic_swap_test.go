@@ -23,6 +23,7 @@ import (
 const automaticChildBranches = `
  elif method=='exchangeAutomaticBegin':
   state['automaticBegins']=state.get('automaticBegins',0)+1
+  state['automaticPolicy']=body
   if state.get('automaticBeginCredentialChange',False):state['exchangeCredentialId']='changed-credential'
   output={'id':'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb','expiresAt':int(time.time())+1800}
  elif method=='exchangeAutomaticAdvance':
@@ -210,6 +211,104 @@ func TestAutomaticSwapStablecoinDirectionsUseCanonicalUSDCUSDT(t *testing.T) {
 				t.Fatal("stablecoin conversion chose inverse or unsupported pair", out, c.automaticSwap.side)
 			}
 		})
+	}
+}
+
+func TestAutomaticSwapExplicitMarketAndDirectionReachConsentAndOriginalOrder(t *testing.T) {
+	for _, side := range []string{"Buy", "Sell"} {
+		t.Run(side, func(t *testing.T) {
+			c, api, _, path := automaticCoordinator(t)
+			api.chain.WithdrawMax = "100000"
+			source, target, value, unit := "ethereum-mainnet:usdt", "ethereum-mainnet:native", "200", "quoteCoin"
+			if side == "Sell" {
+				source, target, value, unit = target, source, "0.1", "baseCoin"
+			}
+			api.depositAmount = value
+			out, err := c.handle(message("exchangeAutomaticSwapQuote", map[string]string{"sourceAccountId": "exchange-account", "sourceAssetId": source, "targetAssetId": target, "amount": value, "slippage": "0.5", "symbol": "ETHUSDT", "side": side}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			quote := out.(automaticSwapView)
+			if quote.Symbol != "ETHUSDT" || quote.Side != side || quote.State != "QUOTED" || api.posts != 0 {
+				t.Fatal("explicit selection was not bound to its read-only estimate", quote)
+			}
+			automaticCall(t, c, "exchangeAutomaticSwapExecute", quote.ID)
+			policy := readPublicState(t, path)["automaticPolicy"].(map[string]any)
+			if policy["symbol"] != quote.Symbol || policy["side"] != quote.Side {
+				t.Fatal("workflow approval changed the selected market or direction", policy)
+			}
+			for range 3 {
+				result := automaticCall(t, c, "exchangeAutomaticSwapTick", quote.ID)
+				if result.State == "STOPPED" || result.Symbol != quote.Symbol || result.Side != quote.Side {
+					t.Fatal("selected market/direction did not survive progression", result)
+				}
+			}
+			if api.order.Symbol != quote.Symbol || api.order.Side != side || api.order.Qty != value || api.order.MarketUnit != unit || api.posts != 2 {
+				t.Fatal("original market order changed selection or spending units", api.order, api.posts)
+			}
+		})
+	}
+}
+
+func TestAutomaticSwapExplicitMarketCannotChangeSpendOrReceiveIdentity(t *testing.T) {
+	for _, scenario := range []string{"missing-side", "missing-symbol", "empty-selection", "null-symbol", "number-side", "lowercase-side", "foreign-market", "base-deposit-buy", "quote-deposit-sell", "symbol-alias", "side-alias", "foreign-instrument"} {
+		t.Run(scenario, func(t *testing.T) {
+			c, api, adapter, path := automaticCoordinator(t)
+			body := map[string]any{"sourceAccountId": "exchange-account", "sourceAssetId": "ethereum-mainnet:usdt", "targetAssetId": "ethereum-mainnet:native", "amount": "200", "slippage": "0.5", "symbol": "ETHUSDT", "side": "Buy"}
+			switch scenario {
+			case "missing-side":
+				delete(body, "side")
+			case "missing-symbol":
+				delete(body, "symbol")
+			case "empty-selection":
+				body["symbol"], body["side"] = "", ""
+			case "null-symbol":
+				body["symbol"] = nil
+			case "number-side":
+				body["side"] = 1
+			case "lowercase-side":
+				body["side"] = "buy"
+			case "foreign-market":
+				body["symbol"] = "ETHUSDC"
+			case "base-deposit-buy":
+				body["sourceAssetId"], body["targetAssetId"], body["amount"] = "ethereum-mainnet:native", "ethereum-mainnet:usdt", "0.1"
+			case "quote-deposit-sell":
+				body["side"] = "Sell"
+			case "symbol-alias":
+				delete(body, "symbol")
+				body["Symbol"] = "ETHUSDT"
+			case "side-alias":
+				delete(body, "side")
+				body["Side"] = "Buy"
+			case "foreign-instrument":
+				row, _ := api.SpotInstrument(context.Background(), "BTCUSDT")
+				api.instrument = &row
+			}
+			if _, err := c.handle(message("exchangeAutomaticSwapQuote", body)); err == nil {
+				t.Fatal("invalid market/direction supplied an executable estimate", scenario)
+			}
+			if c.automaticSwap != nil || api.posts != 0 || adapter.prepares != 0 || len(readPublicState(t, path)["ops"].([]any)) != 0 || independentExchangeOperationCount(t, path) != 0 {
+				t.Fatal("rejected selection prepared or submitted an operation")
+			}
+		})
+	}
+}
+
+func TestAutomaticSwapExplicitInverseStablecoinMarketIsNeverSilentlyReplaced(t *testing.T) {
+	c, api, adapter, _ := automaticCoordinator(t)
+	adapter.networks[0].Assets = append(adapter.networks[0].Assets, model.Asset{ID: evm.USDCAsset, Symbol: "USDC", Decimals: 6, Contract: evm.USDCContract})
+	api.chain.WithdrawMax = "100000"
+	instrument, _ := api.SpotInstrument(context.Background(), "USDCUSDT")
+	instrument.Symbol, instrument.BaseCoin, instrument.QuoteCoin = "USDTUSDC", "USDT", "USDC"
+	api.instrument = &instrument
+	api.ticker = &bybit.Ticker{Symbol: "USDTUSDC", LastPrice: "1", Bid1Price: "1", Ask1Price: "1"}
+	out, err := c.handle(message("exchangeAutomaticSwapQuote", map[string]string{"sourceAccountId": "exchange-account", "sourceAssetId": "ethereum-mainnet:usdt", "targetAssetId": evm.USDCAsset, "amount": "10", "slippage": "0.5", "symbol": "USDTUSDC", "side": "Sell"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	quote := out.(automaticSwapView)
+	if quote.Symbol != "USDTUSDC" || quote.Side != "Sell" || c.automaticSwap.side != "Sell" || c.automaticSwap.quoteCoin != "USDC" || api.posts != 0 {
+		t.Fatal("explicit inverse market was silently replaced by the legacy default", quote)
 	}
 }
 

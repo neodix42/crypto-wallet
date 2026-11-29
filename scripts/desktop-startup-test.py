@@ -3267,7 +3267,7 @@ class WailsIconControls(unittest.TestCase):
 class WailsExchangeStepNavigation(unittest.TestCase):
     def setUp(self):
         tree=ast.parse((ROOT/'scripts/wails-wallet-test.py').read_text())
-        names=('exchange_step_target','click_exchange_step','exchange_public_field','public_label_boxes','exchange_inventory_headers','exchange_balance_headers','exchange_balance_caption','exchange_balance_refresh_above','exchange_deposit_inventory_evidence','exchange_public_frame_contrast_rows','exchange_selection_instructions_absent','exchange_unselected_withdrawal','exchange_disconnected_context','retain_exchange_control_failure','blur_exchange_deposit_amount','exchange_transfer_geometry','exchange_zero_filter_state','observe_exchange_zero_filter_toggle','click_unverified_exchange_move','observe_exchange_inventory','account_overview_headers','address_phrase_bounds','exchange_return_visibility','observe_exchange_return','exchange_scroll_return_campaign','exchange_automatic_swap_focused_campaign','automatic_swap_unexpected_result')
+        names=('exchange_step_target','click_exchange_step','exchange_public_field','public_label_boxes','exchange_inventory_headers','exchange_balance_headers','exchange_balance_caption','exchange_balance_refresh_above','exchange_deposit_inventory_evidence','exchange_public_frame_contrast_rows','exchange_selection_instructions_absent','exchange_unselected_withdrawal','exchange_disconnected_context','retain_exchange_control_failure','blur_exchange_deposit_amount','exchange_transfer_geometry','exchange_zero_filter_state','observe_exchange_zero_filter_toggle','click_unverified_exchange_move','observe_exchange_inventory','account_overview_headers','address_phrase_bounds','exchange_return_visibility','observe_exchange_return','exchange_scroll_return_campaign','exchange_automatic_swap_focused_campaign','exchange_automatic_swap_campaign','automatic_swap_unexpected_result')
         self.scope={'re':re,'Image':Image,'ImageOps':ImageOps,'io':io,'appearance':{'theme':'light'}}
         exec(compile(ast.Module(body=[n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name in names],type_ignores=[]),'exchange-step-navigation','exec'),self.scope)
         self.bounds=(80,32,1440,1036)
@@ -3349,6 +3349,47 @@ class WailsExchangeStepNavigation(unittest.TestCase):
         self.assertFalse(self.scope['automatic_swap_unexpected_result']([self.row('Execute',140,1080,80)],self.bounds))
         with self.assertRaisesRegex(RuntimeError,'owned public display'):
             self.scope['automatic_swap_unexpected_result'](rows,(-10,32,1440,1036))
+    def automatic_market_campaign_scope(self, private_during_search=False):
+        state={'screen':'automatic','typed':''}
+        desktop=SimpleNamespace(click=mock.Mock(),park_pointer=mock.Mock(),wait=mock.Mock(return_value=(7,'CryptoWallet')),
+                                assert_dialog_owner=mock.Mock(),type=mock.Mock(side_effect=lambda value:state.update(typed=value)))
+        def key(value,**_):
+            if value=='Escape':state['typed']=''
+        desktop.key=mock.Mock(side_effect=key)
+        desktop.secret_window=mock.Mock(side_effect=lambda:private_during_search and state['typed']=='BTC')
+        def visible():
+            if state['screen']=='manual':return 'Bybit Exchange Swap on Spot'
+            text='Source wallet / network Asset to send Spot market Buy / Sell'
+            if state['typed']=='BTC':text+=' No markets match your search'
+            if state['typed'] in ('NaN','0.0000000000000000001'):text+=" Enter a positive amount within the selected asset's decimal precision"
+            return text
+        def click(label,**_):
+            if label=='Step-by-Step':state['screen']='manual'
+        choices=mock.Mock()
+        self.scope.update(stage=mock.Mock(),click=mock.Mock(side_effect=click),scroll_public=mock.Mock(),desktop=desktop,
+                          exchange_public_field=mock.Mock(return_value=(200,500)),text=visible,wait=lambda predicate:self.assertTrue(predicate()),
+                          choose_public_option=choices,scroll_to_public_words=mock.Mock(),public_rows=mock.Mock(return_value=([],object(),self.bounds)),
+                          public_label_boxes=lambda label,_: {'Return to original wallet address':[(140,650,420,672)],'Estimate swap':[(140,820,280,842)]}.get(label,[]),
+                          automatic_swap_unexpected_result=mock.Mock(return_value=False),exchange_step_target=mock.Mock(return_value=(200,300)),
+                          time=SimpleNamespace(sleep=mock.Mock()),PrivateWindowVisible=RuntimeError,report={},passed=mock.Mock())
+        return state,desktop,choices
+    def test_automatic_campaign_searches_exact_spot_field_and_chooses_both_directions_without_target_dropdown(self):
+        _,desktop,choices=self.automatic_market_campaign_scope()
+        self.scope['exchange_automatic_swap_campaign']()
+        self.assertEqual(choices.call_args_list,[mock.call('Source wallet / network',0),mock.call('Asset to send',0),mock.call('Buy / Sell',0),mock.call('Buy / Sell',1)])
+        self.assertIn(mock.call('Spot market'),self.scope['exchange_public_field'].call_args_list)
+        desktop.type.assert_has_calls([mock.call('BTC'),mock.call('NaN'),mock.call('0.0000000000000000001'),mock.call('0.1')])
+        evidence=self.scope['report']['automaticSwapDisconnectedUI']
+        self.assertTrue(evidence['searchableSpotMarket']);self.assertTrue(evidence['emptyUnverifiedCatalogueExplicit'])
+        self.assertEqual(evidence['directionChoices'],['Buy','Sell']);self.assertEqual(evidence['localMarketSearch'],'BTC')
+        self.assertTrue(evidence['disconnectedEstimateInert']);self.assertTrue(evidence['amountPrecisionRejected'])
+        self.assertEqual(self.scope['exchange_step_target'].call_count,5)
+    def test_automatic_market_search_stops_on_private_prompt_without_selecting_a_direction(self):
+        _,_,choices=self.automatic_market_campaign_scope(private_during_search=True)
+        with self.assertRaisesRegex(RuntimeError,'Searching Automatic Swap markets requested authority'):
+            self.scope['exchange_automatic_swap_campaign']()
+        self.assertEqual(choices.call_args_list,[mock.call('Source wallet / network',0),mock.call('Asset to send',0)])
+        self.assertNotIn('automaticSwapDisconnectedUI',self.scope['report'])
     def test_arrow_digit_or_punctuation_does_not_change_direction(self):
         for separator in ('→','->','>','=','4','?'):
             with self.subTest(separator=separator):

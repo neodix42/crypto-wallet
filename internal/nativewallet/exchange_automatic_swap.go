@@ -19,7 +19,7 @@ type bybitAutomaticSwapStep struct {
 }
 
 type bybitAutomaticSwapResult struct {
-	ID, State                                            string
+	ID, State, Symbol, Side                              string
 	Stage, Progress                                      int
 	SourceAccountID, SourceAssetID, TargetAssetID        string
 	SourceCoin, TargetCoin, Amount, ReturnAddress        string
@@ -37,6 +37,7 @@ type bybitAutomaticSwapUI struct {
 	reason                      string
 	connection                  freeTrackingConnection
 	endpoint                    string
+	markets                     *freeSpotUI
 }
 
 func (a *App) bybitAutomaticData() *bybitAutomaticSwapUI {
@@ -110,8 +111,11 @@ func (a *App) automaticSwapDefaults() {
 		if a.fields["autoSwapSourceAsset"] == "" {
 			a.fields["autoSwapSourceAsset"] = asset.ID
 		}
-		if a.fields["autoSwapTargetAsset"] == "" && asset.ID != a.fields["autoSwapSourceAsset"] {
-			a.fields["autoSwapTargetAsset"] = asset.ID
+		if asset.ID == a.fields["autoSwapSourceAsset"] && a.fields["autoSwapSide"] == "" {
+			a.fields["autoSwapSide"] = "Sell"
+			if asset.Symbol == "USDT" || asset.Symbol == "USDC" {
+				a.fields["autoSwapSide"] = "Buy"
+			}
 		}
 	}
 	if a.fields["autoSwapSlippage"] == "" {
@@ -120,23 +124,8 @@ func (a *App) automaticSwapDefaults() {
 }
 
 func (a *App) automaticSwapSource() (model.Account, model.Asset, model.Asset, bool) {
-	account, ok := a.account(a.fields["autoSwapAccount"])
-	if !ok || account.Hidden || account.Address == "" {
-		return account, model.Asset{}, model.Asset{}, false
-	}
-	var source, target model.Asset
-	for _, asset := range a.network(account.Network).Assets {
-		if !exchangeAssetAllowed(account, asset) {
-			continue
-		}
-		if asset.ID == a.fields["autoSwapSourceAsset"] {
-			source = asset
-		}
-		if asset.ID == a.fields["autoSwapTargetAsset"] {
-			target = asset
-		}
-	}
-	return account, source, target, source.ID != "" && target.ID != "" && source.ID != target.ID
+	account, source, target, reason := a.automaticSwapRoute()
+	return account, source, target, reason == ""
 }
 
 func (a *App) bybitAutomaticSwapField(key, value string) bool {
@@ -147,13 +136,16 @@ func (a *App) bybitAutomaticSwapField(key, value string) bool {
 		return true
 	}
 	switch key {
-	case "autoSwapAccount", "autoSwapSourceAsset", "autoSwapTargetAsset", "autoSwapAmount", "autoSwapSlippage":
+	case "autoSwapAccount", "autoSwapSourceAsset", "autoSwapMarket", "autoSwapSide", "autoSwapAmount", "autoSwapSlippage":
 	default:
 		return true
 	}
 	r := a.bybitAutomaticData()
 	if automaticSwapActive(r) {
 		return true // Active original requests cannot be edited or replaced.
+	}
+	if key == "autoSwapSide" && value != "Buy" && value != "Sell" {
+		return true
 	}
 	if a.fields[key] == value {
 		return true
@@ -167,6 +159,8 @@ func (a *App) bybitAutomaticSwapField(key, value string) bool {
 		delete(a.fields, "autoSwapAmount")
 	}
 	a.automaticSwapDefaults()
+	_, _, target, _ := a.automaticSwapRoute()
+	a.fields["autoSwapTargetAsset"] = target.ID
 	a.render()
 	return true
 }
@@ -184,7 +178,8 @@ func (a *App) automaticSwapQuoteBound(r *bybitAutomaticSwapUI) bool {
 		return false
 	}
 	connection, _, valid := a.freeTrackingStatus()
-	return valid && connection.Connected && connection == r.connection && r.endpoint == a.exchangeEndpoint() && automaticSwapQuoteCurrent(r, a.core.Generation())
+	account, source, target, reason := a.automaticSwapRoute()
+	return valid && connection.Connected && connection == r.connection && r.endpoint == a.exchangeEndpoint() && automaticSwapQuoteCurrent(r, a.core.Generation()) && reason == "" && r.result.Symbol == a.fields["autoSwapMarket"] && r.result.Side == a.fields["autoSwapSide"] && r.result.SourceAccountID == account.ID && r.result.ReturnAddress == account.Address && r.result.SourceAssetID == source.ID && r.result.TargetAssetID == target.ID
 }
 
 func automaticSwapSlippage(value string) bool {
@@ -199,7 +194,8 @@ func automaticSwapSlippage(value string) bool {
 func (a *App) bybitAutomaticSwapPage() []webui.Node {
 	a.automaticSwapDefaults()
 	r := a.bybitAutomaticData()
-	account, source, _, valid := a.automaticSwapSource()
+	account, source, target, routeReason := a.automaticSwapRoute()
+	valid := routeReason == ""
 	connection, _, connected := a.freeTrackingStatus()
 	connected = connected && connection.Provider == "bybit" && connection.Connected && !a.state.Locked && a.state.RecoveryConfirmed
 	locked := automaticSwapActive(r) || a.busy
@@ -215,11 +211,13 @@ func (a *App) bybitAutomaticSwapPage() []webui.Node {
 		}
 	}
 	wallet := a.combo("autoSwapAccount", "Source wallet / network", accounts)
-	from, to := a.combo("autoSwapSourceAsset", "Asset to send", assets), a.combo("autoSwapTargetAsset", "Asset to receive", assets)
-	wallet.Disabled, from.Disabled, to.Disabled = locked, locked, locked
+	from := a.combo("autoSwapSourceAsset", "Asset to send", assets)
+	market := a.combo("autoSwapMarket", "Spot market", a.automaticSwapMarketOptions())
+	side := a.combo("autoSwapSide", "Buy / Sell", []webui.Option{{ID: "Buy", Text: "Buy"}, {ID: "Sell", Text: "Sell"}})
+	wallet.Disabled, from.Disabled, market.Disabled, side.Disabled = locked, locked, locked, locked
 	value := a.entry("autoSwapAmount", "Amount to send ("+source.Symbol+")")
 	value.InputMode, value.Disabled = "decimal", locked
-	positive := valid && wizardPositive(value.Value, source.Decimals)
+	positive := source.ID != "" && wizardPositive(value.Value, source.Decimals)
 	if value.Value != "" && !positive {
 		value.Error = "Enter a positive amount within the selected asset's decimal precision."
 	}
@@ -229,15 +227,22 @@ func (a *App) bybitAutomaticSwapPage() []webui.Node {
 	if !validSlippage {
 		slippage.Error = "Enter a slippage limit from 0.01% to 1%."
 	}
-	nodes := []webui.Node{a.exchangeProviderSelector(), heading("Automatic Swap"), label("Send from this wallet, swap through Bybit, and return the received asset to this same wallet address. Review the full flow before Execute."), row(wallet, from, to), node("address", "autoSwapReturnAddress", "Return to original wallet address", account.Address), row(value, slippage)}
+	nodes := []webui.Node{a.exchangeProviderSelector(), heading("Automatic Swap"), label("Send from this wallet, swap through Bybit, and return the received asset to this same wallet address. Review the full flow before Execute."), row(wallet, from), row(market, side), a.button("autoSwapRefreshMarkets", "Refresh spot markets", locked || !connected), node("address", "autoSwapReturnAddress", "Return to original wallet address", account.Address), row(value, slippage)}
 	nodes = append(nodes, label("Keep the wallet unlocked while the swap runs. The existing five-minute inactivity lock and closing the app stop future stages; submitted original operations remain recorded."))
 	if !connected {
 		nodes = append(nodes, label("Connect your Bybit account in Settings → Exchange to estimate and execute an automatic swap."))
 	}
 	if !valid {
-		nodes = append(nodes, label("Select different supported assets on the same owned wallet network. The received asset returns to its original address."))
+		nodes = append(nodes, label(routeReason))
+	} else {
+		nodes = append(nodes, label("Asset to receive: "+target.Symbol+" · "+side.Value+" direction. The received asset returns to the original wallet address."))
 	}
-	nodes = append(nodes, a.button("autoSwapQuote", "Estimate swap", !connected || locked || !positive || !validSlippage))
+	if markets := a.automaticSwapMarkets(); markets.catalogueLoading {
+		nodes = append(nodes, label("Reading Spot markets…"))
+	} else if markets.catalogueReason != "" {
+		nodes = append(nodes, label(markets.catalogueReason))
+	}
+	nodes = append(nodes, a.button("autoSwapQuote", "Estimate swap", !connected || locked || !valid || !positive || !validSlippage))
 	if r.result == nil {
 		return nodes
 	}
@@ -312,13 +317,17 @@ func (a *App) bybitAutomaticSwapAction(id string) bool {
 		return true
 	}
 	r := a.bybitAutomaticData()
+	if id == "autoSwapRefreshMarkets" {
+		a.startBybitAutomaticMarkets(true)
+		return true
+	}
 	if id == "autoSwapQuote" {
 		connection, _, connected := a.freeTrackingStatus()
 		account, source, target, valid := a.automaticSwapSource()
 		if !connected || !connection.Connected || connection.Provider != "bybit" || !valid || automaticSwapActive(r) || !wizardPositive(a.fields["autoSwapAmount"], source.Decimals) || !automaticSwapSlippage(a.fields["autoSwapSlippage"]) {
 			return true
 		}
-		body := map[string]string{"sourceAccountId": account.ID, "sourceAssetId": source.ID, "targetAssetId": target.ID, "amount": a.fields["autoSwapAmount"], "slippage": a.fields["autoSwapSlippage"]}
+		body := map[string]string{"sourceAccountId": account.ID, "sourceAssetId": source.ID, "targetAssetId": target.ID, "amount": a.fields["autoSwapAmount"], "slippage": a.fields["autoSwapSlippage"], "symbol": a.fields["autoSwapMarket"], "side": a.fields["autoSwapSide"]}
 		revision := r.revision
 		endpoint := a.exchangeEndpoint()
 		r.result, r.reason = nil, ""
@@ -327,7 +336,7 @@ func (a *App) bybitAutomaticSwapAction(id string) bool {
 			err := a.callAt(g, "exchangeAutomaticSwapQuote", body, &result)
 			requested, _ := amount.Parse(body["amount"], source.Decimals)
 			returned, amountErr := amount.Parse(result.Amount, source.Decimals)
-			if err == nil && (result.State != "QUOTED" || result.Progress != 0 || amountErr != nil || returned != requested || !validAutomaticSwapResult(result, account.ID, source.ID, target.ID, account.Address)) {
+			if err == nil && (result.State != "QUOTED" || result.Progress != 0 || result.Symbol != body["symbol"] || result.Side != body["side"] || amountErr != nil || returned != requested || !validAutomaticSwapResult(result, account.ID, source.ID, target.ID, account.Address)) {
 				err = ipc.NewRequestError("PROVIDER_INVALID_RESPONSE")
 			}
 			return func() {
@@ -368,7 +377,7 @@ func (a *App) automaticSwapCall(method, title string, advance bool) {
 	var result bybitAutomaticSwapResult
 	a.workWithFeedback(title, func(g uint64) (func(), error) {
 		err := a.callAt(g, method, map[string]string{"id": prior.ID}, &result)
-		if err == nil && (result.ID != prior.ID || !validAutomaticSwapResult(result, prior.SourceAccountID, prior.SourceAssetID, prior.TargetAssetID, prior.ReturnAddress)) {
+		if err == nil && (result.ID != prior.ID || result.Symbol != prior.Symbol || result.Side != prior.Side || !validAutomaticSwapResult(result, prior.SourceAccountID, prior.SourceAssetID, prior.TargetAssetID, prior.ReturnAddress)) {
 			err = ipc.NewRequestError("PROVIDER_INVALID_RESPONSE")
 		}
 		return func() {

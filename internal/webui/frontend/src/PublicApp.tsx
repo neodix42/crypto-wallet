@@ -288,7 +288,7 @@ function PublicNodeView({ node, emit }: { node: Node; emit: Emit }): ReactElemen
       return <div className={rowClass} title={node.Tooltip}>{children()}</div>;
     }
     case 'address': return <div className={`address-field ${/^(Receive address|Owned wallet receive address)$/.test(node.Text) ? 'receive-address-line' : ''}`} title={node.Tooltip}>{node.Text && <span className="address-label">{node.Text}{/^(Receive address|Owned wallet receive address)$/.test(node.Text) ? ':' : ''}</span>}<code className="address">{node.Value}</code></div>;
-    case 'entry': case 'combo': case 'check': return node.Kind === 'combo' && node.ID === 'field/freePair' ? <SearchableMarket node={node} emit={emit}/> : <Field node={node} emit={emit}/>;
+    case 'entry': case 'combo': case 'check': return node.Kind === 'combo' && (node.ID === 'field/freePair' || node.ID === 'field/autoSwapMarket') ? <SearchableMarket node={node} emit={emit}/> : <Field node={node} emit={emit}/>;
     case 'button': {
       if (node.ID === 'addNextAccount' || /^(?:renameWallet|deleteWallet|renameGroup|deleteGroup)\//.test(node.ID)) return null;
       const copy = node.ID.startsWith('copyReceive/'), receive = node.ID.startsWith('receive/');

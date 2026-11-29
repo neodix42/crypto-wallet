@@ -3,6 +3,7 @@ package walletcore
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"math/big"
 	"strconv"
 	"sync"
@@ -33,6 +34,8 @@ type automaticSwapView struct {
 	TargetAssetID        string              `json:"targetAssetId"`
 	SourceCoin           string              `json:"sourceCoin"`
 	TargetCoin           string              `json:"targetCoin"`
+	Symbol               string              `json:"symbol"`
+	Side                 string              `json:"side"`
 	Amount               string              `json:"amount"`
 	ReturnAddress        string              `json:"returnAddress"`
 	EstimatedOutput      string              `json:"estimatedOutput"`
@@ -73,12 +76,23 @@ type automaticSwapQuoteRequest struct {
 	TargetAssetID   strictjson.Text `json:"targetAssetId"`
 	Amount          strictjson.Text `json:"amount"`
 	Slippage        strictjson.Text `json:"slippage"`
+	Symbol          strictjson.Text `json:"symbol,omitempty"`
+	Side            strictjson.Text `json:"side,omitempty"`
 }
 
 func (c *core) exchangeAutomaticSwapAt(message ipc.Message, epoch uint64) (any, error) {
 	if message.Method == "exchangeAutomaticSwapQuote" {
 		var request automaticSwapQuoteRequest
-		if strictjson.Decode(message.Body, &request) != nil {
+		if strictjson.Decode(message.Body, &request) != nil || !exactExchangeModeField(message.Body, "symbol") || !exactExchangeModeField(message.Body, "side") {
+			return nil, ipc.NewRequestError("INVALID_ARGUMENT")
+		}
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(message.Body, &fields) != nil {
+			return nil, ipc.NewRequestError("INVALID_ARGUMENT")
+		}
+		_, symbolPresent := fields["symbol"]
+		_, sidePresent := fields["side"]
+		if symbolPresent != sidePresent || symbolPresent && (request.Symbol == "" || request.Side == "") {
 			return nil, ipc.NewRequestError("INVALID_ARGUMENT")
 		}
 		return c.quoteAutomaticSwapAt(epoch, request)
@@ -181,10 +195,32 @@ func (c *core) quoteAutomaticSwapAt(epoch uint64, request automaticSwapQuoteRequ
 		return automaticSwapView{}, ipc.NewRequestError("INVALID_ARGUMENT")
 	}
 	side, quoteCoin, tradeAsset := "Sell", target.Symbol, source.ID
-	if bybit.SpotQuote(source.Symbol) && !(source.Symbol == "USDC" && target.Symbol == "USDT") {
+	selectedSymbol := string(request.Symbol)
+	if request.Symbol != "" || request.Side != "" {
+		base, quote, supported := bybit.SpotPair(selectedSymbol)
+		if !supported || request.Side != "Buy" && request.Side != "Sell" {
+			return automaticSwapView{}, ipc.NewRequestError("INVALID_ARGUMENT")
+		}
+		side, quoteCoin = string(request.Side), quote
+		if side == "Buy" {
+			if source.Symbol != quote || target.Symbol != base {
+				return automaticSwapView{}, ipc.NewRequestError("INVALID_ARGUMENT")
+			}
+			tradeAsset = target.ID
+		} else if source.Symbol != base || target.Symbol != quote {
+			return automaticSwapView{}, ipc.NewRequestError("INVALID_ARGUMENT")
+		}
+	} else if bybit.SpotQuote(source.Symbol) && !(source.Symbol == "USDC" && target.Symbol == "USDT") {
 		side, quoteCoin, tradeAsset = "Buy", source.Symbol, target.ID
 	} else if !bybit.SpotQuote(target.Symbol) {
 		return automaticSwapView{}, ipc.NewRequestError("INVALID_ARGUMENT")
+	}
+	if selectedSymbol == "" {
+		base := source.Symbol
+		if side == "Buy" {
+			base = target.Symbol
+		}
+		selectedSymbol = base + quoteCoin
 	}
 	client, status, err := c.exchangeClientAt(epoch)
 	if err != nil {
@@ -228,7 +264,7 @@ func (c *core) quoteAutomaticSwapAt(epoch uint64, request automaticSwapQuoteRequ
 	if err != nil {
 		return automaticSwapView{}, err
 	}
-	if quote.Symbol == "" || quote.TradingUnavailable != "" || validateExchangeOrder(quote, value, string(request.Slippage)) != nil {
+	if quote.Symbol != selectedSymbol || quote.Side != side || quote.TradingUnavailable != "" || validateExchangeOrder(quote, value, string(request.Slippage)) != nil {
 		return automaticSwapView{}, ipc.NewRequestError("INVALID_ARGUMENT")
 	}
 	precision, err := strconv.ParseUint(chain.MinAccuracy, 10, 8)
@@ -295,6 +331,7 @@ func (c *core) quoteAutomaticSwapAt(epoch uint64, request automaticSwapQuoteRequ
 	}
 	flow := &automaticSwapFlow{epoch: epoch, status: status, plan: plan, source: source, target: target, side: side, quoteCoin: quoteCoin, slippage: string(request.Slippage), minimumTradeOutput: minimum, withdrawChain: chain, withdrawPrecision: uint8(precision), quoteExpiry: quoteExpiry}
 	flow.view = automaticSwapView{ID: id, State: "QUOTED", Stage: 1, SourceAccountID: accountID, SourceAssetID: sourceID, TargetAssetID: targetID, SourceCoin: source.Symbol, TargetCoin: target.Symbol, Amount: value, ReturnAddress: account.Address, EstimatedOutput: estimatedOutput, MinimumOutput: minimumOutput, DepositFee: feeText, TradeFee: tradeFee + " " + target.Symbol, MaximumWithdrawalFee: withdrawFee, ExpiresAt: quoteExpiry.UTC().Format(time.RFC3339), Message: "Review this complete workflow before Execute. Quote creates no payment or reservation. Locking or restarting stops automation; original operations remain in history."}
+	flow.view.Symbol, flow.view.Side = selectedSymbol, side
 	for index, label := range []string{"Deposit to Bybit", "Funding → Unified", "Swap", "Unified → Funding", "Withdraw to source address"} {
 		flow.view.Steps = append(flow.view.Steps, automaticSwapStep{Number: index + 1, Label: label, State: "pending"})
 	}

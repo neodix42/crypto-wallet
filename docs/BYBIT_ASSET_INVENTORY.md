@@ -22,9 +22,16 @@ In Withdraw, any positive Funding row can be selected, including an untracked to
 
 ## Automatic Swap and recent executions — 2026-11-29
 
-Bybit alone has **Step-by-Step** and **Automatic Swap**. Automatic Swap quotes a
-single live base/USDT or base/USDC market between supported assets on the same
-owned account/network, including both directions of USDC/USDT. The target must
+Bybit alone has **Step-by-Step** and **Automatic Swap**. Automatic Swap searches
+the same complete live Spot market catalogue as manual Swap, with an independent
+Buy/Sell choice. Buy binds quote-asset spending to base-asset receipts; Sell binds
+base-asset spending to quote-asset receipts. The selected deposit asset must match
+the spending currency. Automatic execution still quotes a single supported live
+base/USDT or base/USDC market between assets on the same owned account/network,
+including both directions of USDC/USDT. Unsupported routes remain visible in the
+search results with an explanation before an estimate can execute. Market and
+direction changes invalidate the quote; active workflow selections cannot change.
+The selected symbol and side pass through the quote, approval and original order. The target must
 return to the exact source address. Route, master-key permissions, account mode,
 region and verified address-book eligibility are checked before preparation.
 The estimate includes network/trading/withdrawal fees and a minimum received

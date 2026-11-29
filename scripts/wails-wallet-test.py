@@ -78,7 +78,7 @@ if args.exchange_only:
     report["scope"]="Actual uninstrumented offline X11 Bybit wizard on a disposable public phrase: Swap shows only Unified balance headers, Withdraw shows only Funding balance headers, and Deposit plus both transfer steps show Funding/Unified headers. The network catalogue is absent by default; Deposit and Withdraw offer an explicit Load Bybit assets and networks control. Removed status gears, Deposit Max and selection instructions, a default-off zero-balance filter, compact Deposit/Move controls, Refresh balances above the Deposit balances table, no transfer/withdrawal asset dropdowns, Buy/Sell with unknown prices, invalid drafts and three scrolled wallet-return roundtrips are exercised. Authenticated positive holdings, refresh results, withdrawal rows including SLP, market listings, routes and execution remain NOT_RUN; no API credential, provider result, balance, route or payment is fabricated."
     report["notRun"].extend(["Authenticated exchange balances, transfers, orders and withdrawals", "Generated-root all-wallet recovery (targeted Exchange mode)"])
 if args.automatic_swap_only:
-    report["scope"]="Focused actual uninstrumented offline X11 Bybit Automatic Swap on a disposable public phrase: default five-step manual navigation, default-hidden assets/networks catalogue and owned explicit Load controls on Deposit/Withdraw, disconnected Recent swaps, source/target selectors on the same wallet network, original return-address field, decimal precision guards, inert disconnected Estimate and return to all five manual steps. Existing time bounds are unchanged. This focused mode omits the separate legacy draft/Buy/Sell matrix and three wallet-return roundtrips. No API credential, provider response, successful balance, quote or funds are fabricated."
+    report["scope"]="Focused actual uninstrumented offline X11 Bybit Automatic Swap on a disposable public phrase: default five-step manual navigation, default-hidden assets/networks catalogue and owned explicit Load controls on Deposit/Withdraw, disconnected Recent swaps, owned source selectors, searchable Spot markets with explicit empty-catalogue state, independent Buy/Sell direction, original return-address field, decimal precision guards, inert disconnected Estimate and return to all five manual steps. Existing time bounds are unchanged. This focused mode omits the separate legacy draft/Buy/Sell matrix and three wallet-return roundtrips. No API credential, provider response, successful balance, quote or funds are fabricated."
     report["notRun"].extend(["Authenticated automatic swap quote, approval and funded execution", "Legacy full Exchange draft/Buy/Sell matrix and three wallet-return roundtrips (separate --exchange-only scope)", "Generated-root all-wallet recovery (targeted Automatic Swap mode)"])
 if args.main_row_copy_only:
     report["scope"]="Targeted actual Ethereum main-account copy icon, measured public button geometry and direct native copying of the displayed public address using the disposable abandon/about phrase. The Copy icon must keep the account overview open, avoid wallet confirmation and copy the exact independent fixture address. Its separate QR icon opens the Go-owned address dialog; one Close action and Escape both dismiss without errors or clipboard changes. No RPC response, private phrase or transaction is mocked."
@@ -3380,11 +3380,20 @@ def exchange_automatic_swap_campaign():
     click("Automatic Swap")
     def source_fields_visible():
         visible=text()
-        return all(label in visible for label in ("Source wallet / network","Asset to send","Asset to receive"))
+        return all(label in visible for label in ("Source wallet / network","Asset to send"))
     wait(source_fields_visible)
     choose_public_option("Source wallet / network",0)
     choose_public_option("Asset to send",0)
-    choose_public_option("Asset to receive",1)
+    market=exchange_public_field("Spot market")
+    desktop.click(market[0]+35,market[1]+40);desktop.key("a",ctrl=True);desktop.type("BTC");desktop.park_pointer()
+    wait(lambda:"No markets match your search" in text())
+    if desktop.secret_window():raise PrivateWindowVisible("Searching Automatic Swap markets requested authority")
+    desktop.key("Escape");desktop.park_pointer()
+    wait(lambda:"No markets match your search" not in text())
+    for side,index in (("Buy",0),("Sell",1)):
+        exchange_public_field("Buy / Sell")
+        choose_public_option("Buy / Sell",index)
+        if desktop.secret_window():raise PrivateWindowVisible("Selecting Automatic Swap direction requested authority")
     scroll_to_public_words("Return to original wallet address")
     rows,_,geometry=public_rows(with_geometry=True)
     x,y,w,h=geometry
@@ -3416,8 +3425,8 @@ def exchange_automatic_swap_campaign():
     wait(manual_swap_visible)
     rows,_,bounds=public_rows(with_geometry=True)
     for step in (1,2,3,4,5):exchange_step_target(step,rows,bounds)
-    report["automaticSwapDisconnectedUI"]={"sourceNetworkAndAssetSelectors":True,"targetAssetOnSameWallet":True,"originalReturnAddressField":list(addresses[0]),"amountPrecisionRejected":True,"disconnectedEstimateInert":True,"estimateOrProviderBalanceFabricated":False,"manualFiveStepsRestored":True,"liveExecution":"NOT_RUN"}
-    passed("Automatic Swap shows source/target and the owned return address, rejects invalid precision, keeps disconnected Estimate inert and returns to all five manual steps")
+    report["automaticSwapDisconnectedUI"]={"sourceNetworkAndAssetSelectors":True,"searchableSpotMarket":True,"emptyUnverifiedCatalogueExplicit":True,"localMarketSearch":"BTC","directionChoices":["Buy","Sell"],"originalReturnAddressField":list(addresses[0]),"amountPrecisionRejected":True,"disconnectedEstimateInert":True,"estimateOrProviderBalanceFabricated":False,"manualFiveStepsRestored":True,"liveExecution":"NOT_RUN"}
+    passed("Automatic Swap searches Spot markets and selects Buy/Sell, preserves the owned return address, rejects invalid precision, keeps disconnected Estimate inert and restores five manual steps")
 
 def exchange_automatic_swap_focused_campaign():
     stage("Verify default five-step navigation and lazy Deposit inventory")

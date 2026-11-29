@@ -14,6 +14,36 @@ function market(): Node {
   field.Options = [{ ID: 'BTCUSDT', Text: 'BTC / USDT · BTCUSDT' }, { ID: 'ETHUSDT', Text: 'ETH / USDT · ETHUSDT' }, { ID: 'BTCETH', Text: 'BTC / ETH · BTCETH' }, { ID: 'ZENUSDT', Text: 'ZEN / USDT · ZENUSDT' }];
   return field;
 }
+
+it('uses the same searchable market list in Automatic Swap with independent Buy/Sell and deposit amount', async () => {
+  const field = market(), emit = vi.fn(), submitted = vi.fn(); field.ID = 'field/autoSwapMarket';
+  const side = node('combo', 'field/autoSwapSide', 'Buy / Sell', 'Buy'); side.Options = [{ ID: 'Buy', Text: 'Buy' }, { ID: 'Sell', Text: 'Sell' }];
+  const automatic: Page = { ID: 'exchange', Title: 'Automatic Swap', Nodes: [field, side, node('entry', 'field/autoSwapAmount', 'Amount to send (USDT)', '10.25')] };
+  await act(async () => root.render(<form onSubmit={event => { event.preventDefault(); submitted(); }}><PublicContent page={automatic} emit={emit}/></form>));
+  expect(input().id).toBe('wallet-field/autoSwapMarket');
+  await focus(); await type('zen/usdt');
+  expect([...host.querySelectorAll('[role="option"]')].map(option => option.textContent)).toEqual(['ZEN / USDT · ZENUSDT']);
+  await key('Enter');
+  expect(emit.mock.calls).toEqual([['field/autoSwapMarket', 'ZENUSDT']]);
+  const direction = host.querySelector<HTMLSelectElement>('[id="wallet-field/autoSwapSide"]')!;
+  await act(async () => { direction.value = 'Sell'; direction.dispatchEvent(new Event('change', { bubbles: true })); });
+  expect(emit.mock.calls.at(-1)).toEqual(['field/autoSwapSide', 'Sell']);
+  expect(host.querySelector<HTMLInputElement>('[id="wallet-field/autoSwapAmount"]')!.value).toBe('10.25');
+  expect(submitted).not.toHaveBeenCalled();
+});
+
+it('preserves the Automatic Swap search through observations and rejects selections after its flow locks', async () => {
+  const field = market(), emit = vi.fn(); field.ID = 'field/autoSwapMarket';
+  const renderAutomatic = async () => { await act(async () => root.render(<PublicContent page={{ ID: 'exchange', Title: 'Automatic Swap', Nodes: [structuredClone(field)] }} emit={emit}/>)); };
+  await renderAutomatic(); await focus(); await type('eth');
+  const control = input(); control.setSelectionRange(1, 1);
+  field.Tooltip = 'Fresh complete catalogue'; await renderAutomatic();
+  expect(input()).toBe(control); expect(control.value).toBe('eth'); expect(control.selectionStart).toBe(1); expect(document.activeElement).toBe(control);
+  const old = host.querySelector<HTMLElement>('[role="option"]')!;
+  field.Disabled = true; await renderAutomatic();
+  await act(async () => old.click());
+  expect(control.disabled).toBe(true); expect(host.querySelector('[role="listbox"]')).toBeNull(); expect(emit).not.toHaveBeenCalled();
+});
 function page(field: Node, amount = '1.25'): Page {
   const side = node('combo', 'field/freeSpotSide', 'Direction', 'Sell'); side.Options = [{ ID: 'Buy', Text: 'Buy' }, { ID: 'Sell', Text: 'Sell' }];
   return { ID: 'exchange', Title: 'Exchange', Nodes: [field, side, node('entry', 'field/freeTradeAmount', 'Amount to spend', amount)] };
