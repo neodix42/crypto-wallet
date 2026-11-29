@@ -286,13 +286,27 @@ func TestExchangeTP042MalformedPlansAndUntrustedNetworkMetadata(t *testing.T) {
 		ac.Network = network
 		selection, withdrawal := asset, w
 		selection.ID = network + ":native"
+		switch network {
+		case "base-mainnet":
+			withdrawal.Chain = "BASE"
+		case "hyperevm-mainnet":
+			withdrawal.Chain = "HYPEREVM"
+			selection.Symbol, withdrawal.Coin = "HYPE", "HYPE"
+		}
 		if network == "ton-mainnet" {
 			selection.ID, selection.Symbol, selection.Decimals = "ton-mainnet:TON", "GRAM", 9
 			withdrawal.Coin = "GRAM"
 		}
 		for _, name := range names {
 			if !exchangeWithdrawalNetwork(ac, selection, withdrawal, name, "") {
-				t.Fatal("known ledger label rejected")
+				t.Fatal("known ledger label rejected", network, name)
+			}
+			if network == "base-mainnet" || network == "hyperevm-mainnet" {
+				wrong := withdrawal
+				wrong.Chain = "ETH"
+				if exchangeWithdrawalNetwork(ac, selection, wrong, name, "") {
+					t.Fatal("display label substituted for exact service chain", network, name)
+				}
 			}
 		}
 	}
