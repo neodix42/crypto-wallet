@@ -32,8 +32,8 @@ func TestExchangeConnectionSummaryPreservesConfiguredUnverifiedAndConnectedState
 	for _, test := range []struct {
 		name, raw, want string
 	}{
-		{"configured but unverified", `{"provider":"kucoin","configured":true,"connected":false,"endpoint":"https://api.kucoin.com","message":"KuCoin could not verify the configured API credentials. Check the key, secret, permissions, IP restrictions and service availability."}`, "KuCoin is disconnected. KuCoin could not verify the configured API credentials. Check the key, secret, permissions, IP restrictions and service availability."},
-		{"failed verification", `{"provider":"binance","configured":true,"connected":false,"message":"Connection verification failed. The service is unavailable."}`, "Binance is disconnected. Connection verification failed. The service is unavailable."},
+		{"configured but unverified", `{"provider":"kucoin","configured":true,"connected":false,"endpoint":"https://api.kucoin.com","message":"KuCoin could not verify the configured API credentials. Check the key, secret, permissions, IP restrictions and service availability."}`, "KuCoin credentials are saved in the encrypted wallet. Connection is unverified. KuCoin could not verify the configured API credentials. Check the key, secret, permissions, IP restrictions and service availability."},
+		{"failed verification", `{"provider":"binance","configured":true,"connected":false,"message":"Connection verification failed. The service is unavailable."}`, "Binance credentials are saved in the encrypted wallet. Connection is unverified. Connection verification failed. The service is unavailable."},
 		{"message is only state", `{"provider":"bybit","connected":false,"message":"Bybit is disconnected."}`, "Bybit is disconnected."},
 		{"missing message", `{"provider":"binance","connected":false}`, "Binance is disconnected."},
 		{"leading whitespace", `{"provider":"bybit","connected":false,"message":" Bybit is disconnected. Credentials remain private. "}`, "Bybit is disconnected. Credentials remain private."},

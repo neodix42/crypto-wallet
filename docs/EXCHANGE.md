@@ -53,6 +53,27 @@ Connection, region, key changes and Disconnect live in **Settings → Exchange**
 
 The API key identifies the account connection; the API secret signs authenticated requests using HMAC. A key alone cannot authorize trading, transfers or withdrawals. “System-generated” names Bybit's key type, which provides both values; this app does not generate a replacement key. Self-generated RSA keys are not supported. Both fields remain masked. See [Bybit's authentication guide](https://bybit-exchange.github.io/docs/v5/guide) for its distinction between HMAC system-generated and RSA self-generated keys.
 
+Credentials are saved in the encrypted vault before the remote connection check.
+A failed check leaves those saved credentials intact; Settings reports that the
+connection is unverified and **Refresh connection** checks the existing key again.
+The masked entry fields do not display a stored key or secret. Updating the app
+does not require re-entering them. [Storage and update preservation](STORAGE_DIRECTORY.md).
+
+Bybit checks signed timestamps against its own clock, so code `10002` can occur
+with a correct PC clock. On that rejection for a private GET, the app reads the
+selected official endpoint's public [server-time API](https://bybit-exchange.github.io/docs/v5/market/time)
+over HTTPS and retries the read once. Correction is limited to 30 seconds, a
+two-second time-query round trip and a one-minute observation lifetime; the
+receive window stays five seconds. The signer separately checks the original
+local request's freshness. A trade, transfer or withdrawal POST is never replayed.
+
+Automatic Swap obtains the full public Spot catalogue without credentials or
+wallet-holding filters. Opening or clearing its search shows every returned
+market, including unavailable markets marked as such; typing narrows the list.
+An unloaded list is identified separately from a search with no matches. Browsing
+does not establish an executable route: estimates and execution still require
+fresh credentials, supported identities, permissions and owned withdrawal routes.
+
 Informational messages appear in the compact fixed bottom status bar and clear after seven seconds. Operational errors remain in a dialog with operation, code and reason until acknowledged. Neither authorizes a retry; an uncertain existing operation must be reconciled by its original identity before another write.
 
 The ordinary portfolio receives status and a key suffix. It cannot read the key, secret or beneficiary fields or submit a generic signed API payload. Credentials stay in the authenticated encrypted local vault. Go core performs HTTPS requests. The default product now uses Wails/React and system WebKitGTK, with Go roles and its renderer unconfined under the explicit owner instruction; no OS-enforced signer remote-IP denial is claimed. The trusted in-process Wails dialog and transient Go transport handle entered credentials, just as they handle entered wallet passwords. Their compromise can capture those inputs; masked fields and backend generation do not remove that trust.

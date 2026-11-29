@@ -21,6 +21,15 @@ for an unrelated network does not block valid Ethereum or TON routes. The select
 route still needs its exact full token contract, current deposit availability,
 checked destination and exact TON memo. [Deposit metadata validation](docs/BYBIT_DEPOSIT_METADATA.md).
 
+Automatic Swap loads Bybit's full public Spot market list even when API credentials
+are missing or their verification fails. Opening the selector shows every market;
+enter text to filter it. Estimates and execution still verify the selected account
+and exact supported routes. Timestamp rejection `10002` triggers a bounded Bybit
+server-time check and one new read, without replaying any trade or withdrawal.
+Saved credentials remain encrypted across updates and failed connection checks;
+Settings distinguishes saved credentials from a verified connection.
+[Connection and timestamp handling](docs/EXCHANGE.md#connect-a-bybit-account).
+
 TON wallet IDs have separate receive addresses and histories. An older wallet may use the original subwallet-0 profile; open it if listed, or recover it under **Settings → Wallet → TON recovery profiles** using the original account index. The app never moves history between these accounts. [History checks and troubleshooting](docs/TON_HISTORY_REFRESH.md).
 
 Wallet balances refresh concurrently across up to four independent RPC authorities, with each result displayed as it arrives. Shared-provider rate limits still apply. TON recovery opens the selected profile and can restore an already stored hidden profile. Saved unresolved operations appear in a dialog after unlock or wallet selection; **Later** leaves their original records unchanged. [Behavior and verification checklist](docs/PARALLEL_REFRESH_AND_RECOVERY.md).

@@ -15,6 +15,32 @@ function market(): Node {
   return field;
 }
 
+it('opens the full catalogue with no implicit search and only filters after text entry', async () => {
+  const field = market(), emit = vi.fn(); field.ID = 'field/autoSwapMarket';
+  await render(field, emit); await focus();
+  expect(input().value).toBe('');
+  expect([...host.querySelectorAll('[role="option"]')].map(option => option.textContent)).toEqual(field.Options!.map(option => option.Text));
+  expect(host.textContent).toContain('4 Spot markets');
+  await type('zen');
+  expect(host.querySelectorAll('[role="option"]')).toHaveLength(1);
+  await type('');
+  expect(host.querySelectorAll('[role="option"]')).toHaveLength(4);
+  expect(emit).not.toHaveBeenCalled();
+});
+
+it('distinguishes an unloaded catalogue from an unmatched search and fills an open unfiltered list when markets arrive', async () => {
+  const field = market(), options = field.Options, emit = vi.fn();
+  field.ID = 'field/autoSwapMarket'; field.Options = []; field.Value = '';
+  await render(field, emit); await focus();
+  expect(host.textContent).toContain('Spot markets are not loaded. Refresh Spot markets.');
+  expect(host.textContent).not.toContain('No markets match your search.');
+  field.Options = options;
+  await render(field, emit);
+  expect(input().value).toBe('');
+  expect(host.querySelectorAll('[role="option"]')).toHaveLength(4);
+  expect(emit).not.toHaveBeenCalled();
+});
+
 it('uses the same searchable market list in Automatic Swap with independent Buy/Sell and deposit amount', async () => {
   const field = market(), emit = vi.fn(), submitted = vi.fn(); field.ID = 'field/autoSwapMarket';
   const side = node('combo', 'field/autoSwapSide', 'Buy / Sell', 'Buy'); side.Options = [{ ID: 'Buy', Text: 'Buy' }, { ID: 'Sell', Text: 'Sell' }];

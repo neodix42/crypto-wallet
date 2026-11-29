@@ -14,6 +14,15 @@ vaults, copy secrets, change passwords, rederive keys or migrate the vault schem
 File inodes, contents and permissions remain intact. Installation and diagnostic
 commands such as `--version` never migrate or open wallet data.
 
+Exchange credentials, regional endpoints, RPC settings, wallet labels, imported
+wallet roots, tracked tokens, contacts and original operation/beneficiary records
+remain in the authenticated encrypted vault when an updated application adds
+supported accounts. Such an update retains the previous encrypted generation.
+A failed exchange connection check changes verification status, not saved data;
+Settings shows that credentials are saved and can be checked again without
+re-entry. The installer replaces managed application files separately from this
+profile directory.
+
 Migration uses pinned no-follow directory handles, verifies owner-only wallet
 directories and obtains both profiles' existing single-writer locks. Concurrent
 new-version migrations serialize on the configuration directory. A busy writer,
@@ -42,6 +51,7 @@ Relevant checks:
 
 ```sh
 ./scripts/with-go.sh go test -race ./internal/profilepath ./internal/walletcore ./internal/nativewallet ./internal/webui ./cmd/cryptowallet
+./scripts/with-go.sh go test ./internal/signer -run TestApplicationUpdatePreservesCredentialsSettingsAndOriginalRecords
 make test-recovery-portable
 make test-wails-wallet
 ```

@@ -179,6 +179,9 @@ func ValidateAuthRequest(r AuthRequest) error {
 	if ValidateEndpoint(r.Endpoint) != nil || r.TimestampMS <= 0 || r.ReceiveWindowMS != 5000 || len(r.Payload) > 8192 {
 		return ErrInvalidRequest
 	}
+	if r.LocalTimestampMS != 0 && (r.LocalTimestampMS < 0 || r.TimestampMS-r.LocalTimestampMS < -maxClockAdjustmentMS || r.TimestampMS-r.LocalTimestampMS > maxClockAdjustmentMS) {
+		return ErrInvalidRequest
+	}
 	if r.Method == "POST" {
 		var value any
 		switch r.Path {
@@ -244,7 +247,7 @@ func ValidateAuthRequest(r AuthRequest) error {
 	}
 	valid := false
 	switch r.Path {
-	case "/v5/user/query-api":
+	case "/v5/user/query-api", "/v5/market/time":
 		valid = keys(nil)
 	case "/v5/asset/coin/query-info":
 		valid = keys([]string{"coin"}) && coinName(q.Get("coin"))

@@ -127,7 +127,7 @@ func TestBybitAutomaticCatalogueRefreshKeepsSelectionAndInvalidatesRemovedRoute(
 }
 
 func TestBybitAutomaticCatalogueDropsStaleObservationContexts(t *testing.T) {
-	for _, change := range []string{"connection", "endpoint", "screen", "generation", "lock", "active-flow"} {
+	for _, change := range []string{"endpoint", "screen", "generation", "lock", "active-flow"} {
 		t.Run(change, func(t *testing.T) {
 			a, ui, backend, _, quote := automaticSwapNativeFixture(t)
 			r := a.automaticSwapMarkets()
@@ -143,8 +143,6 @@ func TestBybitAutomaticCatalogueDropsStaleObservationContexts(t *testing.T) {
 			}
 			waitAutomaticRequest(t, ready)
 			switch change {
-			case "connection":
-				a.exchange = []byte(`{"provider":"bybit","connected":true,"keySuffix":"new-key"}`)
 			case "endpoint":
 				a.fields["region"] = "https://api.bybit.ae"
 			case "screen":
@@ -167,8 +165,16 @@ func TestBybitAutomaticCatalogueDropsStaleObservationContexts(t *testing.T) {
 }
 
 func TestBybitAutomaticDisconnectedCatalogueDoesNotHideAmountPrecisionFeedback(t *testing.T) {
-	a, _, _, _, _ := automaticSwapNativeFixture(t)
+	a, ui, backend, _, _ := automaticSwapNativeFixture(t)
 	a.exchange = nil
+	r := a.automaticSwapMarkets()
+	r.markets, r.catalogueAt = nil, time.Time{}
+	backend.handler = func(_ uint64, method string, body, out any) error {
+		if method != "exchangeSpotCatalogue" || len(freeRequestFields(t, body)) != 0 {
+			t.Fatal("disconnected market discovery gained private authority", method)
+		}
+		return nativeSpotCatalogue(out, nativeSpotMarkets())
+	}
 	a.fields["autoSwapAmount"] = "NaN"
 	if value, _ := findNode(a.exchangePage(), "field/autoSwapAmount"); value.Error == "" {
 		t.Fatal("invalid disconnected amount lost feedback")
@@ -177,7 +183,40 @@ func TestBybitAutomaticDisconnectedCatalogueDoesNotHideAmountPrecisionFeedback(t
 	if value, _ := findNode(a.exchangePage(), "field/autoSwapAmount"); value.Error != "" {
 		t.Fatal("valid amount was mislabeled because no market is loaded", value)
 	}
-	if estimate, _ := findNode(a.exchangePage(), "autoSwapQuote"); !estimate.Disabled || a.nextBybitAutomaticMarket() {
-		t.Fatal("disconnected selection acquired observation or execution authority")
+	if estimate, _ := findNode(a.exchangePage(), "autoSwapQuote"); !estimate.Disabled {
+		t.Fatal("disconnected selection acquired execution authority")
+	}
+	if refresh, _ := findNode(a.exchangePage(), "autoSwapRefreshMarkets"); refresh.Disabled || !a.nextBybitAutomaticMarket() {
+		t.Fatal("public market discovery required an authenticated API key")
+	}
+	ui.apply(t)
+	if options := a.automaticSwapMarketOptions(); len(options) != len(nativeSpotMarkets()) {
+		t.Fatal("disconnected catalogue hid markets", options)
+	}
+}
+
+func TestBybitAutomaticCatalogueSurvivesFailedCredentialVerificationAndSourceEdits(t *testing.T) {
+	a, ui, backend, _, _ := automaticSwapNativeFixture(t)
+	r := a.automaticSwapMarkets()
+	r.markets, r.catalogueAt = nil, time.Time{}
+	ready, release := make(chan struct{}), make(chan struct{})
+	backend.handler = func(_ uint64, _ string, _, out any) error {
+		close(ready)
+		<-release
+		return nativeSpotCatalogue(out, nativeSpotMarkets())
+	}
+	if !a.nextBybitAutomaticMarket() {
+		t.Fatal("catalogue read did not start")
+	}
+	waitAutomaticRequest(t, ready)
+	a.exchange = []byte(`{"provider":"bybit","connected":false,"configured":true,"keySuffix":"saved-key"}`)
+	a.fields["autoSwapAccount"], a.fields["autoSwapSourceAsset"] = "", ""
+	close(release)
+	ui.apply(t)
+	if options := a.automaticSwapMarketOptions(); len(options) != len(nativeSpotMarkets()) {
+		t.Fatal("credential failure or source selection filtered public markets", options)
+	}
+	if estimate, _ := findNode(a.exchangePage(), "autoSwapQuote"); !estimate.Disabled {
+		t.Fatal("public catalogue granted private execution authority")
 	}
 }

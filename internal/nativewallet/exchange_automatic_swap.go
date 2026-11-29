@@ -237,7 +237,7 @@ func (a *App) bybitAutomaticSwapPage() []webui.Node {
 	if !validSlippage {
 		slippage.Error = "Enter a slippage limit from 0.01% to 1%."
 	}
-	nodes := []webui.Node{a.exchangeProviderSelector(), heading("Automatic Swap"), label("Send from the source wallet, swap through Bybit, and withdraw the received asset to the selected owned wallet and network. Review the full flow before Execute."), row(wallet, from), row(market, side), a.button("autoSwapRefreshMarkets", "Refresh spot markets", locked || !connected)}
+	nodes := []webui.Node{a.exchangeProviderSelector(), heading("Automatic Swap"), label("Send from the source wallet, swap through Bybit, and withdraw the received asset to the selected owned wallet and network. Review the full flow before Execute."), row(wallet, from), row(market, side), a.button("autoSwapRefreshMarkets", "Refresh spot markets", locked || a.state.Locked || !a.state.RecoveryConfirmed)}
 	nodes = append(nodes, a.automaticWithdrawalNodes(locked)...)
 	nodes = append(nodes, row(value, slippage))
 	nodes = append(nodes, label("Keep the wallet unlocked while the swap runs. The existing five-minute inactivity lock and closing the app stop future stages; submitted original operations remain recorded."))

@@ -17,7 +17,7 @@ func (a *App) automaticSwapMarkets() *freeSpotUI {
 	if r.markets == nil {
 		r.markets = &freeSpotUI{}
 		if a.wizard != nil && a.wizard.free != nil {
-			if manual := a.wizard.free.spot; manual != nil && a.freeSpotCurrent(manual) && !manual.catalogueAt.IsZero() && time.Since(manual.catalogueAt) < 5*time.Minute {
+			if manual := a.wizard.free.spot; manual != nil && a.automaticSwapMarketsCurrent(manual) && !manual.catalogueAt.IsZero() && time.Since(manual.catalogueAt) < 5*time.Minute {
 				r.markets.connection, r.markets.endpoint = manual.connection, manual.endpoint
 				r.markets.markets = append([]freeSpotMarket(nil), manual.markets...)
 				r.markets.catalogueAt = manual.catalogueAt
@@ -27,9 +27,15 @@ func (a *App) automaticSwapMarkets() *freeSpotUI {
 	return r.markets
 }
 
+// Public market discovery belongs to the selected venue endpoint, independent
+// of credential verification, wallet assets and source/destination choices.
+func (a *App) automaticSwapMarketsCurrent(r *freeSpotUI) bool {
+	return a.selectedExchangeProvider().ID == "bybit" && r.endpoint == a.exchangeEndpoint()
+}
+
 func (a *App) automaticSwapMarket() (freeSpotMarket, bool) {
 	r := a.automaticSwapMarkets()
-	if a.freeSpotCurrent(r) {
+	if a.automaticSwapMarketsCurrent(r) {
 		for _, market := range r.markets {
 			if market.Symbol == a.fields["autoSwapMarket"] {
 				return market, true
@@ -104,7 +110,7 @@ func (a *App) automaticSwapRoute() (model.Account, model.Asset, model.Asset, str
 func (a *App) automaticSwapMarketOptions() []webui.Option {
 	r := a.automaticSwapMarkets()
 	var options []webui.Option
-	if a.freeSpotCurrent(r) {
+	if a.automaticSwapMarketsCurrent(r) {
 		for _, market := range r.markets {
 			text := market.BaseCoin + " / " + market.QuoteCoin
 			if !market.Tradable {
@@ -125,7 +131,7 @@ func (a *App) nextBybitAutomaticMarket() bool {
 	if r.catalogueReason != "" {
 		ttl = 5 * time.Second
 	}
-	if !a.freeSpotCurrent(r) || r.catalogueAt.IsZero() || time.Since(r.catalogueAt) >= ttl {
+	if !a.automaticSwapMarketsCurrent(r) || r.catalogueAt.IsZero() || time.Since(r.catalogueAt) >= ttl {
 		return a.startBybitAutomaticMarkets(false)
 	}
 	return false
@@ -135,18 +141,14 @@ func (a *App) startBybitAutomaticMarkets(user bool) bool {
 	if a.closed || a.busy || a.background || a.state.Locked || !a.state.RecoveryConfirmed || a.active != "exchange" || !a.bybitAutomaticScreen() || automaticSwapActive(a.bybitAutomaticData()) {
 		return false
 	}
-	connection, _, valid := a.freeTrackingStatus()
-	if !valid || !connection.Connected || connection.Provider != "bybit" {
-		return false
-	}
 	u, r := a.bybitAutomaticData(), a.automaticSwapMarkets()
-	if r.catalogueLoading && r.catalogueContext != nil && r.catalogueContext.Err() == nil && a.freeSpotCurrent(r) {
+	if r.catalogueLoading && r.catalogueContext != nil && r.catalogueContext.Err() == nil && a.automaticSwapMarketsCurrent(r) {
 		return false
 	}
-	if r.connection != connection || r.endpoint != a.exchangeEndpoint() {
+	if r.endpoint != a.exchangeEndpoint() {
 		r.markets = nil
 	}
-	r.connection, r.endpoint = connection, a.exchangeEndpoint()
+	r.endpoint = a.exchangeEndpoint()
 	r.catalogueLoading = true
 	r.catalogueSerial++
 	serial, epoch, generation, endpoint := r.catalogueSerial, a.epoch, a.core.Generation(), r.endpoint
@@ -173,7 +175,7 @@ func (a *App) startBybitAutomaticMarkets(user bool) bool {
 				a.lock()
 				return
 			}
-			if ctx.Err() != nil || !a.freeSpotCurrent(r) || r.endpoint != endpoint || a.active != "exchange" || !a.bybitAutomaticScreen() || a.state.Locked || !a.state.RecoveryConfirmed || a.busy || automaticSwapActive(u) {
+			if ctx.Err() != nil || !a.automaticSwapMarketsCurrent(r) || r.endpoint != endpoint || a.active != "exchange" || !a.bybitAutomaticScreen() || a.state.Locked || !a.state.RecoveryConfirmed || a.busy || automaticSwapActive(u) {
 				return
 			}
 			seen := map[string]bool{}

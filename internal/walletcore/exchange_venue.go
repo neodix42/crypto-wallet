@@ -64,7 +64,76 @@ func (q exchangeSpotQuote) legacyLimits() exchangeQuote {
 	return exchangeQuote{Provider: q.Provider, Coin: q.BaseCoin, QuoteCoin: q.QuoteCoin, Symbol: q.Symbol, Side: q.Side, LastPrice: q.LastPrice, BidPrice: q.BidPrice, AskPrice: q.AskPrice, BasePrecision: q.BasePrecision, QuotePrecision: q.QuotePrecision, MinOrderAmount: q.MinOrderAmount, MaxOrderQty: q.MaxOrderQty, FeeRate: q.FeeRate}
 }
 
+// The catalogue is public discovery, so a missing or rejected private API key
+// must not hide markets. No authorizer is supplied to this client; quote and
+// execution paths continue to require their authenticated exchange client.
+func (c *core) exchangeSpotCatalogueAt(message ipc.Message, epoch uint64) (any, error) {
+	if c.child.Environment != "mainnet" {
+		return nil, errExchange
+	}
+	wallet, err := c.current()
+	if err != nil || wallet.Locked || !wallet.RecoveryConfirmed {
+		return nil, errExchange
+	}
+	var status exchangePrivateStatus
+	if err := c.childCallAt(epoch, "exchangeStatus", struct{}{}, &status); err != nil || !exchangeProviderMatches("bybit", status.Provider) {
+		return nil, errExchange
+	}
+	endpoint := status.Endpoint
+	if endpoint == "" && !status.Connected {
+		endpoint = bybit.Endpoints()[0]
+	}
+	if bybit.ValidateEndpoint(endpoint) != nil {
+		return nil, errExchange
+	}
+	var client exchangeAPI
+	if c.newExchange != nil {
+		client, err = c.newExchange(endpoint, nil)
+	} else {
+		client, err = bybit.New(endpoint, nil)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer client.Close()
+	api, ok := client.(interface {
+		SpotCatalogue(context.Context) ([]bybit.SpotMarket, error)
+	})
+	if !ok {
+		return nil, errExchange
+	}
+	ctx, cancel := c.exchangeReadContextAt(90*time.Second, epoch, message.Method)
+	defer cancel()
+	if strictjson.Decode(message.Body, &struct{}{}) != nil {
+		return nil, ipc.NewRequestError("INVALID_ARGUMENT")
+	}
+	markets, err := api.SpotCatalogue(ctx)
+	if err != nil {
+		return nil, exchangeReadFailure("INSTRUMENT", err)
+	}
+	if len(markets) == 0 || len(markets) > bybit.MaxSpotMarkets {
+		return nil, exchangeReadFailure("INSTRUMENT", bybit.ErrInvalidResponse)
+	}
+	response := exchangeSpotCatalogue{Provider: "bybit", Complete: true, ObservedAt: time.Now().UTC().Format(time.RFC3339Nano), Markets: make([]exchangeSpotMarket, 0, len(markets))}
+	seen := map[string]bool{}
+	for _, market := range markets {
+		if !bybit.VenueSpotIdentity(market.Symbol, market.BaseCoin, market.QuoteCoin) || seen[market.Symbol] {
+			return nil, exchangeReadFailure("INSTRUMENT", bybit.ErrInvalidResponse)
+		}
+		seen[market.Symbol] = true
+		reason, state := "METADATA_UNAVAILABLE", "Unavailable"
+		if market.Tradable && market.Status == "Trading" {
+			reason, state = "", "Trading"
+		}
+		response.Markets = append(response.Markets, exchangeSpotMarket{Symbol: market.Symbol, BaseCoin: market.BaseCoin, QuoteCoin: market.QuoteCoin, Status: state, Tradable: reason == "", Reason: reason})
+	}
+	return response, nil
+}
+
 func (c *core) exchangeVenueAt(message ipc.Message, epoch uint64) (any, error) {
+	if message.Method == "exchangeSpotCatalogue" {
+		return c.exchangeSpotCatalogueAt(message, epoch)
+	}
 	client, status, err := c.exchangeClientAt(epoch)
 	if err != nil {
 		return nil, err
@@ -106,32 +175,7 @@ func (c *core) exchangeVenueAt(message ipc.Message, epoch uint64) (any, error) {
 	if !ok {
 		return nil, errExchange
 	}
-	if message.Method == "exchangeSpotCatalogue" {
-		if strictjson.Decode(message.Body, &struct{}{}) != nil {
-			return nil, ipc.NewRequestError("INVALID_ARGUMENT")
-		}
-		markets, err := api.SpotCatalogue(ctx)
-		if err != nil {
-			return nil, exchangeReadFailure("INSTRUMENT", err)
-		}
-		if len(markets) == 0 || len(markets) > bybit.MaxSpotMarkets {
-			return nil, exchangeReadFailure("INSTRUMENT", bybit.ErrInvalidResponse)
-		}
-		response := exchangeSpotCatalogue{Provider: "bybit", Complete: true, ObservedAt: time.Now().UTC().Format(time.RFC3339Nano), Markets: make([]exchangeSpotMarket, 0, len(markets))}
-		seen := map[string]bool{}
-		for _, market := range markets {
-			if !bybit.VenueSpotIdentity(market.Symbol, market.BaseCoin, market.QuoteCoin) || seen[market.Symbol] {
-				return nil, exchangeReadFailure("INSTRUMENT", bybit.ErrInvalidResponse)
-			}
-			seen[market.Symbol] = true
-			reason, state := "METADATA_UNAVAILABLE", "Unavailable"
-			if market.Tradable && market.Status == "Trading" {
-				reason, state = "", "Trading"
-			}
-			response.Markets = append(response.Markets, exchangeSpotMarket{Symbol: market.Symbol, BaseCoin: market.BaseCoin, QuoteCoin: market.QuoteCoin, Status: state, Tradable: reason == "", Reason: reason})
-		}
-		return response, nil
-	}
+
 	var request struct {
 		Symbol   strictjson.Text `json:"symbol"`
 		Side     strictjson.Text `json:"side"`

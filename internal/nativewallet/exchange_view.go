@@ -66,10 +66,11 @@ func spotDirection(value string) (side, quote string, ok bool) {
 
 func exchangeConnectionSummary(raw json.RawMessage) string {
 	var status struct {
-		Connected bool   `json:"connected"`
-		Provider  string `json:"provider"`
-		Endpoint  string `json:"endpoint"`
-		Message   string `json:"message"`
+		Connected  bool   `json:"connected"`
+		Configured bool   `json:"configured"`
+		Provider   string `json:"provider"`
+		Endpoint   string `json:"endpoint"`
+		Message    string `json:"message"`
 	}
 	if json.Unmarshal(raw, &status) != nil {
 		return "Connection status has not been checked."
@@ -78,6 +79,10 @@ func exchangeConnectionSummary(raw json.RawMessage) string {
 		provider, ok := exchange.ProviderByID(status.Provider)
 		if !ok {
 			return "Exchange connection is unavailable."
+		}
+		if status.Configured {
+			message := strings.TrimSpace(status.Message)
+			return strings.TrimSpace(provider.Name + " credentials are saved in the encrypted wallet. Connection is unverified. " + message)
 		}
 		disconnected := provider.Name + " is disconnected."
 		message := strings.TrimSpace(status.Message)

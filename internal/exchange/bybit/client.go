@@ -7,12 +7,14 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -22,10 +24,13 @@ import (
 const maxResponseBytes = 1 << 20
 
 type Client struct {
-	endpoint  string
-	authorize Authorizer
-	http      *http.Client
-	now       func() time.Time
+	endpoint      string
+	authorize     Authorizer
+	http          *http.Client
+	now           func() time.Time
+	clockMu       sync.Mutex
+	clockOffsetMS int64
+	clockAt       time.Time
 }
 
 // New never accepts arbitrary endpoints, environment proxies, cookies, or
@@ -76,6 +81,30 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values, 
 }
 
 func (c *Client) doWithReadProof(ctx context.Context, method, path string, query url.Values, value any, private bool, out any, proof *signedReadProof) error {
+	if private && method == "POST" {
+		c.clockMu.Lock()
+		age := c.now().Sub(c.clockAt)
+		stale := !c.clockAt.IsZero() && (age < 0 || age >= clockObservationTTL)
+		c.clockMu.Unlock()
+		// Approval may have remained open beyond the observation's lifetime.
+		// Refresh before consuming mutation authority, never after submission.
+		if stale {
+			if err := c.syncServerTime(ctx); err != nil {
+				return err
+			}
+		}
+	}
+	err := c.doOnce(ctx, method, path, query, value, private, out, proof)
+	var api *APIError
+	// Only a read may recover from a timestamp rejection. A POST may already
+	// have consumed its one-use signer authority and is never signed or sent twice.
+	if private && method == "GET" && errors.As(err, &api) && api.Code == 10002 && c.syncServerTime(ctx) == nil {
+		return c.doOnce(ctx, method, path, query, value, private, out, proof)
+	}
+	return err
+}
+
+func (c *Client) doOnce(ctx context.Context, method, path string, query url.Values, value any, private bool, out any, proof *signedReadProof) error {
 	payload := query.Encode()
 	if method == "POST" {
 		b, e := json.Marshal(value)
@@ -84,7 +113,22 @@ func (c *Client) doWithReadProof(ctx context.Context, method, path string, query
 		}
 		payload = string(b)
 	}
-	authRequest := AuthRequest{Endpoint: c.endpoint, Method: method, Path: path, Payload: payload, TimestampMS: c.now().UnixMilli(), ReceiveWindowMS: 5000}
+	authRequest := AuthRequest{Endpoint: c.endpoint, Method: method, Path: path, Payload: payload, ReceiveWindowMS: 5000}
+	if private {
+		c.clockMu.Lock()
+		// Sample after acquiring the observation lock: another request may have
+		// just published a correction whose clockAt is later than a sample
+		// taken before waiting. A POST must not drop that new correction.
+		local := c.now()
+		authRequest.TimestampMS = local.UnixMilli()
+		if age := local.Sub(c.clockAt); !c.clockAt.IsZero() && age >= 0 && age < clockObservationTTL {
+			authRequest.LocalTimestampMS = authRequest.TimestampMS
+			authRequest.TimestampMS += c.clockOffsetMS
+		}
+		c.clockMu.Unlock()
+	} else {
+		authRequest.TimestampMS = c.now().UnixMilli()
+	}
 	if ValidateAuthRequest(authRequest) != nil {
 		return ErrInvalidRequest
 	}

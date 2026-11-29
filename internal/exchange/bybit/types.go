@@ -10,12 +10,16 @@ import (
 // AuthRequest binds the exact endpoint, method and wire payload. Payload is the
 // URL-encoded query for GET and the exact JSON body for POST.
 type AuthRequest struct {
-	Endpoint        string `json:"endpoint"`
-	Method          string `json:"method"`
-	Path            string `json:"path"`
-	Payload         string `json:"payload"`
-	TimestampMS     int64  `json:"timestampMs"`
-	ReceiveWindowMS int64  `json:"receiveWindowMs"`
+	Endpoint    string `json:"endpoint"`
+	Method      string `json:"method"`
+	Path        string `json:"path"`
+	Payload     string `json:"payload"`
+	TimestampMS int64  `json:"timestampMs"`
+	// LocalTimestampMS preserves signer freshness when the trusted transport
+	// adjusts TimestampMS to the selected Bybit server's clock. It is never sent
+	// to Bybit, and zero retains the original local-clock request format.
+	LocalTimestampMS int64 `json:"localTimestampMs,omitempty"`
+	ReceiveWindowMS  int64 `json:"receiveWindowMs"`
 }
 type Auth struct {
 	APIKey     string `json:"apiKey"`

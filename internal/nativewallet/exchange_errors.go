@@ -71,7 +71,7 @@ func exchangeReadReason(code string) (string, bool) {
 		case "10009", "10010":
 			reason += "Bybit rejected the client's IP address. Check the key's IP restrictions and Bybit account access."
 		case "10002", "-1":
-			reason += "The request timestamp was rejected. Synchronize the system clock."
+			reason += "The request timestamp is outside Bybit's accepted window. The app adjusts signed requests using Bybit server time; refresh the connection to try a new read. Network delays or server-time differences can cause this even when the PC clock is correct. Saved API credentials are retained."
 		case "10006", "429":
 			reason += "The service rate limit was reached. Wait before refreshing."
 		case "10001", "131001", "131002":

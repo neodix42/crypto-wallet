@@ -773,7 +773,14 @@ func (e *Engine) ExchangeAuth(req bybit.AuthRequest) (bybit.Auth, error) {
 	if err != nil || x.Credential(x.Selected()) == nil || req.Endpoint != x.Credential(x.Selected()).Endpoint {
 		return bybit.Auth{}, ErrDenied
 	}
-	delta := time.Now().UnixMilli() - req.TimestampMS
+	localTimestamp := req.TimestampMS
+	if req.LocalTimestampMS != 0 {
+		if x.Selected() != "bybit" || bybit.ValidateAuthRequest(req) != nil {
+			return bybit.Auth{}, ErrDenied
+		}
+		localTimestamp = req.LocalTimestampMS
+	}
+	delta := time.Now().UnixMilli() - localTimestamp
 	if delta < -1000 || delta > 5000 {
 		return bybit.Auth{}, ErrDenied
 	}
@@ -787,6 +794,7 @@ func (e *Engine) ExchangeAuth(req bybit.AuthRequest) (bybit.Auth, error) {
 		for i := range x.Operations {
 			o := &x.Operations[i]
 			expected, err := exchangeOperationRequest(*o, req.TimestampMS)
+			expected.LocalTimestampMS = req.LocalTimestampMS
 			if err == nil && expected == req {
 				if found != nil {
 					return bybit.Auth{}, ErrDenied

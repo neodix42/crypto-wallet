@@ -48,6 +48,15 @@ func TestBybitFollowupReadDiagnosticsKeepTheirExactPublicStage(t *testing.T) {
 	}
 }
 
+func TestBybitTimestampFailureExplainsServerTimeAndRetainedCredentials(t *testing.T) {
+	for _, cause := range []string{"BYBIT_10002", "BYBIT_-1"} {
+		reason, ok := exchangeReadReason("EXCHANGE_READ_KEY__" + cause)
+		if !ok || !strings.Contains(reason, "Bybit server time") || !strings.Contains(reason, "Saved API credentials are retained") || strings.Contains(reason, "Synchronize the system clock") {
+			t.Fatal("timestamp rejection misdiagnosed the PC clock or lost credential recovery guidance", cause, reason)
+		}
+	}
+}
+
 func TestBalanceFieldErrorsIdentifyTheRejectedFieldWithoutProviderValues(t *testing.T) {
 	for field, hint := range map[string]string{
 		"SHAPE": "balance object", "ACCOUNT_TYPE": "account type", "ACCOUNT_ID": "optional account identifier",

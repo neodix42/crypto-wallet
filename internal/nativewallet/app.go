@@ -1709,10 +1709,26 @@ func (a *App) exchangeAction(method string, body any) {
 	if request, ok := body.(map[string]string); ok && method == "exchangeDeposit" {
 		depositAccount = request["accountId"]
 	}
+	var savedSettings json.RawMessage
 	a.workWithFeedback(title, func(g uint64) (func(), error) {
 		var result json.RawMessage
 		err := a.callAt(g, method, body, &result)
 		if err != nil {
+			// Connect commits the encrypted credentials before checking the
+			// service. A rejected verification must still show those saved
+			// settings, including when there was no previous UI snapshot.
+			if method == "exchangeConnect" && strings.HasPrefix(ipc.ClassifyErrorCode(err), "EXCHANGE_READ_") {
+				var local json.RawMessage
+				if a.callAt(g, "exchangeSettings", struct{}{}, &local) == nil {
+					var status struct {
+						Provider              string `json:"provider"`
+						Configured, Connected bool
+					}
+					if json.Unmarshal(local, &status) == nil && status.Provider == selected && status.Configured && !status.Connected {
+						savedSettings = local
+					}
+				}
+			}
 			return nil, err
 		}
 		if method == "exchangeSelect" || method == "exchangeStatus" || method == "exchangeSettings" || method == "exchangeConnect" || method == "exchangeDisconnect" {
@@ -1755,6 +1771,13 @@ func (a *App) exchangeAction(method string, body any) {
 			}
 		}, nil
 	}, func(err error) {
+		if err != nil && method == "exchangeConnect" && strings.HasPrefix(ipc.ClassifyErrorCode(err), "EXCHANGE_READ_") && a.exchangeRevision == revision && a.selectedExchangeProvider().ID == selected {
+			if savedSettings != nil {
+				a.exchange = savedSettings
+			}
+			a.revokeExchangeVerification(selected, err)
+			a.wizard, a.quote = nil, nil
+		}
 		if err != nil && (method == "exchangeStatus" || method == "exchangeSettings") && a.exchangeRevision == revision && a.selectedExchangeProvider().ID == selected {
 			if method == "exchangeStatus" {
 				a.revokeExchangeVerification(selected, err)

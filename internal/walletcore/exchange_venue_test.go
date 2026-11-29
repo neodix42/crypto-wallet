@@ -162,6 +162,37 @@ func TestVenueCatalogueAndQuoteIgnoreWalletHoldingsAndPublishNoPrivateIdentity(t
 	}
 }
 
+func TestVenuePublicCatalogueDoesNotRequireOrAuthorizePrivateCredentials(t *testing.T) {
+	for _, endpoint := range []string{"", "https://api.bybit.ae"} {
+		t.Run(endpoint, func(t *testing.T) {
+			c, api, _, path := venueCoordinator(t)
+			state := readPublicState(t, path)
+			state["exchangeConnected"], state["exchangeEndpoint"] = false, endpoint
+			writePublicState(t, path, state)
+			api.fail["key"] = &bybit.APIError{Code: 10002}
+			factory := c.newExchange
+			c.newExchange = func(actual string, authorize bybit.Authorizer) (exchangeAPI, error) {
+				want := endpoint
+				if want == "" {
+					want = "https://api.bybit.com"
+				}
+				if actual != want || authorize != nil {
+					t.Fatal("public discovery acquired credentials or changed venue", actual)
+				}
+				return factory(actual, authorize)
+			}
+			out, err := c.handle(message("exchangeSpotCatalogue", struct{}{}))
+			if err != nil || len(out.(exchangeSpotCatalogue).Markets) != len(api.markets) || api.posts != 0 || independentExchangeOperationCount(t, path) != 0 {
+				t.Fatal("missing or rejected credentials blocked public discovery", out, err)
+			}
+			c.newExchange = factory
+			if _, err := c.handle(message("exchangeSpotQuote", map[string]string{"symbol": "DOGEBTC", "side": "Sell"})); err == nil {
+				t.Fatal("public discovery granted authenticated quote authority")
+			}
+		})
+	}
+}
+
 func TestVenueSpotOrderExactSettlementAndRestartProjection(t *testing.T) {
 	for _, side := range []string{"Buy", "Sell"} {
 		t.Run(side, func(t *testing.T) {

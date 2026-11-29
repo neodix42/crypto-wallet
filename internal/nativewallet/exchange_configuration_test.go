@@ -3,12 +3,51 @@ package nativewallet
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
+	"strings"
 	"testing"
 
 	"localwallet/internal/exchange"
 	"localwallet/internal/ipc"
 	"localwallet/internal/webui"
 )
+
+func TestFailedConnectShowsNewlySavedCredentialsWithoutGrantingAuthority(t *testing.T) {
+	for _, previous := range []string{"", `{"provider":"bybit","configured":false,"connected":false}`, `{"provider":"bybit","configured":true,"connected":true,"endpoint":"https://api.bybit.com","keySuffix":"OLD1"}`} {
+		a, ui, core := fixture(t)
+		a.exchange = json.RawMessage(previous)
+		a.quote = json.RawMessage(`{"symbol":"stale-quote"}`)
+		var calls []string
+		core.handler = func(_ uint64, method string, _ any, out any) error {
+			calls = append(calls, method)
+			switch method {
+			case "exchangeConnect":
+				// The signer saved the new key; the following remote read failed.
+				return ipc.NewRequestError("EXCHANGE_READ_KEY__BYBIT_10002")
+			case "exchangeSettings":
+				return answer(out, json.RawMessage(`{"provider":"bybit","configured":true,"connected":false,"endpoint":"https://api.bybit.ae","keySuffix":"NEW2"}`))
+			default:
+				t.Fatalf("unexpected request after failed verification: %s", method)
+				return nil
+			}
+		}
+		a.exchangeAction("exchangeConnect", map[string]string{"provider": "bybit", "endpoint": "https://api.bybit.ae"})
+		ui.apply(t)
+		var status struct {
+			Configured, Connected bool
+			Endpoint, KeySuffix   string
+		}
+		if json.Unmarshal(a.exchange, &status) != nil || !status.Configured || status.Connected || status.Endpoint != "https://api.bybit.ae" || status.KeySuffix != "NEW2" || a.quote != nil {
+			t.Fatal("failed remote verification hid saved metadata or retained old authority")
+		}
+		if !reflect.DeepEqual(calls, []string{"exchangeConnect", "exchangeSettings"}) || a.view().ErrorNotice == nil || a.view().ErrorNotice.Code != "EXCHANGE_READ_KEY__BYBIT_10002" {
+			t.Fatal("failed connect retried a remote request or swallowed its exact failure")
+		}
+		if summary := exchangeConnectionSummary(a.exchange); !strings.Contains(summary, "credentials are saved in the encrypted wallet") || strings.Contains(summary, "is disconnected") {
+			t.Fatal("saved credentials were presented as missing", summary)
+		}
+	}
+}
 
 func TestInvalidBybitKeyCannotBlockExchangeConfiguration(t *testing.T) {
 	for _, page := range []string{"exchange", "settings"} {
