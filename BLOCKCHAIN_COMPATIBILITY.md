@@ -121,6 +121,14 @@ Use official reviewed Go SDK releases and pin **Legacy Ed25519**. Its initial au
 
 Verify restored accounts' current authority and use supported authentication-key-to-address discovery or explicit association. Detect unsupported rotation/schemes; never present a new empty derived address as complete recovery. Native APT transfers need integer octas, validated address normalization, ledger chain ID, sequence reservations, expiration, simulation and bounded gas. Test failed-but-committed transactions as well as rejected submissions. Compare Go output with official TS SDK/CLI for address, BCS bytes, signing message, signature and node acceptance. Keyless, sponsored, orderless and multi-agent flows are outside v1.
 
+An original signed transaction can temporarily be absent from a node's hash lookup
+after submission. After verifying the original signed plan and current ledger
+identity, a 404 from that exact lookup retains `UNKNOWN` and the original hash for
+later read-only checks. It does not confirm, reject or resend the payment. Other
+HTTP failures still return errors, and any committed response must match the
+original hash, sender and sequence before it resolves the operation. See the
+[official SDK's transaction lookup guidance](https://github.com/aptos-labs/aptos-go-sdk/blob/main/client.go).
+
 ## 7. Decred
 
 Feed the full standard BIP39 seed into official Decred HD key construction. Do not use raw BIP39 entropy or truncate/hash the seed into a new scheme. Native Decred wallets use a different 33-word PGP encoding; [official recovery documentation](https://docs.decred.org/advanced/mnemonic-seed/) describes BIP39 restoration via binary/hex seed conversion. This is not direct mnemonic interchangeability and does not authorize a secret-export UI here.

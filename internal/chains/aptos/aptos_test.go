@@ -503,7 +503,7 @@ func TestLocalNodeCommittedFailure(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	for j := 0; j < 50 && r.State == "SUBMITTED"; j++ {
+	for j := 0; j < 50 && (r.State == "SUBMITTED" || r.State == "UNKNOWN"); j++ {
 		time.Sleep(50 * time.Millisecond)
 		r, e = a.Reconcile(ctx, p, s)
 		if e != nil {

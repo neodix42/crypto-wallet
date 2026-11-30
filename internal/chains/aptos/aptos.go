@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"math"
 	"math/big"
+	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
@@ -641,6 +642,14 @@ func (a *Adapter) Reconcile(ctx context.Context, p model.Plan, s model.Signed) (
 	}
 	var r execution
 	if e := a.request(ctx, p.Account.Network, "GET", "/transactions/by_hash/"+url.PathEscape(s.Identity), nil, &r); e != nil {
+		var httpError *chainutil.HTTPError
+		if errors.As(e, &httpError) && httpError.Status == http.StatusNotFound {
+			// A submitted transaction can be absent from this node during
+			// mempool propagation. Retain the original identity and uncertainty;
+			// absence neither proves completion nor authorizes another send.
+			z.Detail = "Original transaction not observed by this node; outcome remains unknown."
+			return z, nil
+		}
 		return z, e
 	}
 	return receipt(p, s.Identity, r)
