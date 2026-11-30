@@ -255,6 +255,7 @@ func (a *App) bybitAutomaticSwapPage() []webui.Node {
 	nodes = append(nodes, a.automaticWithdrawalNodes(locked)...)
 	nodes = append(nodes, row(value, slippage))
 	nodes = append(nodes, label("Keep the wallet unlocked while the swap runs. The existing five-minute inactivity lock and closing the app stop future stages; submitted original operations remain recorded."))
+	nodes = append(nodes, a.freeAutomaticReadNodes()...)
 	if !connected {
 		nodes = append(nodes, label("Connect your Bybit account in Settings → Exchange to estimate and execute an automatic swap."))
 	}

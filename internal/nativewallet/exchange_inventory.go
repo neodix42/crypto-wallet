@@ -40,6 +40,14 @@ func (a *App) freeReadContext(kind string) (context.Context, context.CancelFunc)
 }
 
 func (a *App) stopFreeObservationReads() {
+	if a.autoSwap != nil && a.autoSwap.withdrawal != nil {
+		r := a.autoSwap.withdrawal
+		// A cancelled backend may finish after navigation. Release only these
+		// read slots now and prevent its callbacks from changing a newer read.
+		r.serial++
+		r.addressSerial++
+		r.loading, r.addressLoading = false, false
+	}
 	if a.wizard == nil || a.wizard.free == nil {
 		return
 	}
@@ -55,6 +63,13 @@ func (a *App) stopFreeObservationReads() {
 	u.balanceSerial++
 	u.balanceChecking = false
 	if r := u.automatic; r != nil {
+		if r.checking {
+			if r.kind == "status" {
+				r.statusAt = time.Time{}
+			} else if r.kind == "deposit" {
+				r.depositAt = time.Time{}
+			}
+		}
 		r.serial++
 		r.checking, r.kind = false, ""
 	}

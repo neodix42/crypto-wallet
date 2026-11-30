@@ -46,6 +46,16 @@ func freeAutomaticDue(at time.Time, failed bool, ttl time.Duration, now time.Tim
 // It never prepares an operation, asks for approval, sends funds or activity,
 // changes a draft, or occupies the foreground work gate.
 func (a *App) nextFreeAutomaticRead() bool {
+	return a.nextFreeAutomaticReadMode(false)
+}
+
+// Automatic Swap shares connection verification with the manual pages, but
+// must not read a hidden manual deposit draft while restoring its connection.
+func (a *App) nextFreeAutomaticStatus() bool {
+	return a.nextFreeAutomaticReadMode(true)
+}
+
+func (a *App) nextFreeAutomaticReadMode(statusOnly bool) bool {
 	if a.closed || a.state.Locked || !a.state.RecoveryConfirmed || a.busy || a.background || a.active != "exchange" || a.selectedExchangeProvider().ID != "bybit" {
 		return false
 	}
@@ -55,7 +65,9 @@ func (a *App) nextFreeAutomaticRead() bool {
 		u.automatic = &freeExchangeAutomatic{}
 	}
 	r := u.automatic
-	a.ensureFreeSource()
+	if !statusOnly {
+		a.ensureFreeSource()
+	}
 	identity := a.freeAutomaticIdentity()
 	statusScope := identity
 	statusScope.account, statusScope.asset = "", ""
@@ -73,7 +85,7 @@ func (a *App) nextFreeAutomaticRead() bool {
 	account, asset, sourceOK := a.freeSource()
 	connected := identity.connectionValid && identity.connection.Provider == "bybit" && identity.connection.Connected && exchange.ValidateProviderEndpoint("bybit", identity.connection.Endpoint)
 	kind := ""
-	if (w.viewStep == 1 || w.viewStep == 0) && connected && !r.statusFailed && sourceOK {
+	if !statusOnly && (w.viewStep == 1 || w.viewStep == 0) && connected && !r.statusFailed && sourceOK {
 		// A source edit can clear a previously successful preview before the
 		// next tick, including an away-and-back edit to the same descriptor.
 		if !a.freePreviewCurrent() && !r.depositFailed {
@@ -238,6 +250,10 @@ func (a *App) freeAutomaticReadNodes() []webui.Node {
 		group.Children[0].Value, group.Children[0].Tooltip = "loading", "Refreshing the Bybit connection…"
 	} else if statusCurrent && !r.statusAt.IsZero() {
 		group.Children[0].Value, group.Children[0].Tooltip = "ready", "Bybit connection status is current."
+	}
+	if a.bybitAutomaticScreen() {
+		group.Children = group.Children[:1]
+		return []webui.Node{group}
 	}
 	if a.exchangeWizardData().viewStep > 1 {
 		return []webui.Node{group}
