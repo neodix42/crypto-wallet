@@ -62,7 +62,7 @@ class CurrentGoRouting(unittest.TestCase):
             self.assertEqual(ci.run('race'), 0)
         expected = [name for name in listed if name not in (ci.LEGACY_PACKAGE, ci.STRESS_PACKAGE)]
         self.assertEqual(execute.call_args_list, [
-            mock.call(['go', 'test', '-race', '-p', '1', '-timeout=30m', *expected], cwd=ci.ROOT, check=False),
+            mock.call(['go', 'test', '-race', '-p', '1', '-timeout=45m', *expected], cwd=ci.ROOT, check=False),
             mock.call(['go', 'test', '-race', '-p', '1', '-timeout=30m', '-count=1', ci.STRESS_PACKAGE], cwd=ci.ROOT, check=False),
         ])
         # Dynamic discovery remains the authority: no package is omitted or
@@ -105,8 +105,8 @@ class CurrentGoRouting(unittest.TestCase):
             calls = [json.loads(line) for line in (folder / 'calls.jsonl').read_text().splitlines()]
         self.assertEqual(calls[0], ['list', './...'])
         self.assertEqual(len(calls), 3, 'all race phases must execute even after exit 1')
-        for command in calls[1:]:
-            self.assertEqual(command[:5], ['test', '-race', '-p', '1', '-timeout=30m'])
+        for command, deadline in zip(calls[1:], ('45m', '30m')):
+            self.assertEqual(command[:5], ['test', '-race', '-p', '1', '-timeout='+deadline])
             self.assertFalse(any(arg in ('-run', '-skip', '-short', '-parallel') for arg in command))
         routed = [name for command in calls[1:] for name in command if name.startswith('localwallet/')]
         self.assertEqual(sorted(routed), sorted(name for name in listed if name != ci.LEGACY_PACKAGE))

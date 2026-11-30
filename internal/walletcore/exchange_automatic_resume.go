@@ -94,8 +94,12 @@ func (c *core) listAutomaticSwapsAt(epoch uint64) (automaticSwapList, error) {
 			if err != nil || account.Hidden || op.Plan.Recipient == "" {
 				continue
 			}
+			atomicValue, err := amount.Atomic(op.Plan.Amount)
+			if err != nil || atomicValue.Sign() <= 0 {
+				continue
+			}
 			value, err := amount.Format(op.Plan.Amount, asset.Decimals)
-			if err != nil || value == "0" {
+			if err != nil {
 				continue
 			}
 			used[op.Plan.ID] = true

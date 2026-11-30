@@ -33,6 +33,25 @@ requests are reconciled by original ID; they never receive another signature.
 Only a provably unsigned cancelled draft can be replaced after fresh approval.
 Later stage budgets use only the checked original credit or actual net fills.
 
+The approved slippage is a maximum. Immediately before an unsent Spot order, the
+app checks the fresh bid/ask, trading fee and withdrawal precision against the
+original minimum output. It selects the largest allowed execution percentage
+that still meets that floor, reducing the percentage when necessary. Bybit's
+[Percent tolerance](https://bybit-exchange.github.io/docs/v5/order/create-order)
+uses the current bid/ask and accepts steps of 0.01%. The saved approval's maximum,
+minimum output and input budget remain unchanged.
+
+If no positive allowed percentage can satisfy the original floor, the app stops
+with `EXCHANGE_AUTOMATIC_PRICE_LIMIT` before submitting a new Spot order. Resume
+can check those same approved limits again. An already submitted or uncertain
+order is reconciled with its original payload and ID, including its original
+execution percentage; it is never repriced or posted again.
+
+Zero-value TON deployment operations are retained in history and excluded from
+legacy deposit candidates. Saved swaps and positive deposit candidates continue
+to load alongside them. Reviewed Arbitrum USDT0 records use the exchange's USDT
+ledger label while retaining their original full asset ID and contract.
+
 ## Additional custody balance checks
 
 The app records safe available Funding and Unified balances before the deposit,
@@ -96,6 +115,15 @@ balance, the observed increase to 2,535.606, exact source-token credit matching,
 stop/restart/resume without redepositing, a 1,000 USDT trade and withdrawal of only
 the actual net APT output. Separate raw-BOC and independent local TVM tests cover
 the canonical USDT trace and notification credit behavior without funded networks.
+
+A 100 USDT-on-TON → APT fixture reproduces an ask change from 3.757 to 3.758.
+Resume starts at the saved third stage, tightens the order from the approved
+0.50% maximum to 0.47%, and completes through the actual encrypted signer process
+and framed prompt/HMAC interface. It preserves the original signed payment,
+completed Funding transfer, approved output floor and unrelated custody balances.
+Separate Buy/Sell tests check price/fee changes, percentage-grid boundaries,
+coarse precision, stopped records and pending-order reconciliation. Providers
+and balances are synthetic; no real exchange order or mainnet payment is sent.
 
 The same five-stage coordinator path is tested in both buy and sell directions
 for native Bitcoin BTC, Ethereum ETH, canonical Base ZEN and HyperEVM HYPE.

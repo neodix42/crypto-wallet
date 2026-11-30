@@ -1,0 +1,53 @@
+package walletcore
+
+import (
+	"strconv"
+
+	"localwallet/internal/amount"
+	"localwallet/internal/ipc"
+)
+
+// Bybit applies Percent tolerance to the current best bid/ask, rather than the
+// older workflow estimate. Spend only the remaining allowance: every candidate
+// retains the immutable approved output floor and never exceeds its maximum
+// percentage. Bybit accepts percentages in increments of 0.01.
+func automaticSwapExecutionSlippage(quote exchangeQuote, value, approved, minimum string, precision uint8) (string, error) {
+	text, err := amount.Parse(approved, 2)
+	if err != nil || quote.Side != "Buy" && quote.Side != "Sell" {
+		return "", errExchange
+	}
+	maximum, err := strconv.ParseInt(text, 10, 64)
+	floor, floorErr := exchangeAtomic(minimum)
+	if err != nil || maximum < 1 || maximum > 100 || floorErr != nil || floor.Sign() <= 0 {
+		return "", errExchange
+	}
+	meetsFloor := func(slippage string) (bool, error) {
+		_, worst, _, err := automaticSwapEstimate(quote, value, slippage, precision)
+		return err == nil && exchangeAtLeast(worst, minimum), err
+	}
+	if fits, err := meetsFloor(approved); err != nil {
+		return "", err
+	} else if fits {
+		return approved, nil
+	}
+	// The worst output decreases monotonically with this percentage for both
+	// sides. Find the largest representable allowance satisfying the old floor.
+	best, low, high := int64(0), int64(1), maximum-1
+	for low <= high {
+		middle := low + (high-low)/2
+		candidate, _ := amount.Format(strconv.FormatInt(middle, 10), 2)
+		fits, err := meetsFloor(candidate)
+		if err != nil {
+			return "", err
+		}
+		if fits {
+			best, low = middle, middle+1
+		} else {
+			high = middle - 1
+		}
+	}
+	if best == 0 {
+		return "", ipc.NewRequestError("EXCHANGE_AUTOMATIC_PRICE_LIMIT")
+	}
+	return amount.Format(strconv.FormatInt(best, 10), 2)
+}

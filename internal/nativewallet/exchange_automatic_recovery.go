@@ -4,6 +4,7 @@ import (
 	"strings"
 	"time"
 
+	"localwallet/internal/exchange"
 	"localwallet/internal/ipc"
 	"localwallet/internal/webui"
 )
@@ -67,12 +68,12 @@ func (a *App) validSavedAutomaticSwap(saved bybitAutomaticSwapResult) bool {
 	}
 	sourceAsset, targetAsset := false, false
 	for _, asset := range a.network(source.Network).Assets {
-		if asset.ID == saved.SourceAssetID && asset.Symbol == saved.SourceCoin && wizardPositive(saved.Amount, asset.Decimals) {
+		if asset.ID == saved.SourceAssetID && exchange.LedgerAsset(asset).Symbol == saved.SourceCoin && wizardPositive(saved.Amount, asset.Decimals) {
 			sourceAsset = true
 		}
 	}
 	for _, asset := range a.network(target.Network).Assets {
-		if asset.ID == saved.TargetAssetID && asset.Symbol == saved.TargetCoin {
+		if asset.ID == saved.TargetAssetID && exchange.LedgerAsset(asset).Symbol == saved.TargetCoin {
 			targetAsset = true
 		}
 	}
@@ -85,7 +86,7 @@ func (a *App) validAutomaticOriginalDeposit(deposit automaticSwapOriginalDeposit
 		return false
 	}
 	for _, asset := range a.network(account.Network).Assets {
-		if asset.ID == deposit.SourceAssetID && asset.Symbol == deposit.SourceCoin && wizardPositive(deposit.Amount, asset.Decimals) {
+		if asset.ID == deposit.SourceAssetID && exchange.LedgerAsset(asset).Symbol == deposit.SourceCoin && wizardPositive(deposit.Amount, asset.Decimals) {
 			return true
 		}
 	}

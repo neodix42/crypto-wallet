@@ -8,8 +8,10 @@ test-race still exercise their original complete package sets.
 Race-instrumented stress runs after the other race packages have completed. Its
 production-KDF latency budgets measure an isolated workload rather than competing
 with the signer suite for the hosted runner's two CPUs and memory bandwidth.
-Ordinary and race tests use an explicit cumulative 30-minute package deadline
-for the complete production-KDF signer suite. Race packages run one at a time.
+Ordinary tests use a cumulative 30-minute package deadline. The complete
+race-instrumented production-KDF signer suite has 45 minutes: its previous CI
+run took 28m57s before the added independent slippage/authorization regressions.
+Race packages run one at a time; the separate stress package keeps 30 minutes.
 Individual test, protocol, stress and mutation limits remain unchanged;
 expiration still fails the command.
 """
@@ -40,7 +42,7 @@ def run(action, root=ROOT):
     selected = packages(root)
     if action == 'race':
         commands = [
-            ['go', 'test', '-race', '-p', '1', '-timeout=30m'] + [name for name in selected if name != STRESS_PACKAGE],
+            ['go', 'test', '-race', '-p', '1', '-timeout=45m'] + [name for name in selected if name != STRESS_PACKAGE],
             # Keep the complete stress package and every existing budget. A
             # fresh execution is required for meaningful performance evidence.
             ['go', 'test', '-race', '-p', '1', '-timeout=30m', '-count=1', STRESS_PACKAGE],

@@ -250,7 +250,7 @@ func (e *Engine) automaticExchangeMatches(cap *automaticSwapAuthorization, opera
 		return transfer.Coin == cap.targetCoin && transfer.FromAccountType == "UNIFIED" && transfer.ToAccountType == "FUND"
 	case 3:
 		var order bybit.SpotOrder
-		return operation.Kind == "swap" && strictjson.Decode([]byte(operation.Payload), &order) == nil && order.Symbol == cap.policy.Symbol && order.Side == cap.policy.Side && order.SlippageTolerance == cap.policy.Slippage && order.IsLeverage == 0 && exchangeWithinBudget(order.Qty, cap.budget)
+		return operation.Kind == "swap" && strictjson.Decode([]byte(operation.Payload), &order) == nil && order.Symbol == cap.policy.Symbol && order.Side == cap.policy.Side && automaticSlippageWithin(order.SlippageTolerance, cap.policy.Slippage) && order.IsLeverage == 0 && exchangeWithinBudget(order.Qty, cap.budget)
 	case 5:
 		var withdrawal bybit.WithdrawalRequest
 		if operation.Kind != "withdraw" || strictjson.Decode([]byte(operation.Payload), &withdrawal) != nil || withdrawal.Address != cap.targetAddress || withdrawal.Coin != cap.targetCoin || withdrawal.AccountType != "FUND" || withdrawal.FeeType != 1 || withdrawal.ForceChain != 1 || !exchangeWithinBudget(withdrawal.Amount, cap.budget) || !automaticFeeWithin(operation.Fee, cap.policy.MaxWithdrawalFee) {
@@ -263,6 +263,20 @@ func (e *Engine) automaticExchangeMatches(cap *automaticSwapAuthorization, opera
 		return err == nil && exchangeWithdrawalNetwork(account, asset, withdrawal, operation.ChainType, operation.ContractAddress, "bybit")
 	}
 	return false
+}
+
+// The approved policy keeps its maximum tolerance. A tighter exact order may
+// preserve the original output floor after prices move, without widening that
+// approval or changing any prepared request's immutable payload and digest.
+func automaticSlippageWithin(value, maximum string) bool {
+	requested, err := amount.Parse(value, 2)
+	approved, otherErr := amount.Parse(maximum, 2)
+	if err != nil || otherErr != nil {
+		return false
+	}
+	requestedBPS, _ := amount.Atomic(requested)
+	approvedBPS, _ := amount.Atomic(approved)
+	return requestedBPS.Sign() > 0 && requestedBPS.Cmp(approvedBPS) <= 0
 }
 
 func automaticFeeWithin(value, budget string) bool {
