@@ -1,10 +1,12 @@
 package nativewallet
 
 import (
+	"strconv"
 	"strings"
 	"time"
 
 	"localwallet/internal/exchange"
+	"localwallet/internal/exchange/bybit"
 	"localwallet/internal/ipc"
 	"localwallet/internal/webui"
 )
@@ -14,12 +16,13 @@ type automaticSwapOriginalDeposit struct {
 }
 
 type automaticSwapSavedUI struct {
-	swaps    []bybitAutomaticSwapResult
-	deposits []automaticSwapOriginalDeposit
-	checked  time.Time
-	loading  bool
-	serial   uint64
-	reason   string
+	swaps       []bybitAutomaticSwapResult
+	deposits    []automaticSwapOriginalDeposit
+	checked     time.Time
+	loading     bool
+	serial      uint64
+	reason      string
+	unavailable int
 }
 
 func automaticSwapResumable(r *bybitAutomaticSwapUI) bool {
@@ -93,6 +96,29 @@ func (a *App) validAutomaticOriginalDeposit(deposit automaticSwapOriginalDeposit
 	return false
 }
 
+// A frozen historical wallet/asset definition can be unavailable in today's
+// registry without making its encrypted record corrupt. Such rows remain
+// in storage and never become selectable or executable in this session.
+func (a *App) unavailableSavedAutomaticSwap(saved bybitAutomaticSwapResult) bool {
+	if saved.ID == "" || len(saved.ID) > 128 || strings.ContainsAny(saved.ID, "/\x00\r\n") || saved.SourceAccountID == "" || saved.TargetAccountID == "" || saved.SourceAssetID == "" || saved.TargetAssetID == "" || saved.SourceCoin == "" || saved.TargetCoin == "" || saved.ReturnAddress == "" || saved.WithdrawalNetwork == "" || !strings.HasPrefix(saved.TargetAssetID, saved.WithdrawalNetwork+":") || !wizardPositive(saved.Amount, 36) {
+		return false
+	}
+	destination := wizardDestination{AccountID: saved.TargetAccountID, AssetID: saved.TargetAssetID, Address: saved.ReturnAddress, Network: saved.WithdrawalNetwork, Chain: saved.WithdrawalChain}
+	if !validAutomaticSwapResult(saved, saved.SourceAccountID, saved.SourceAssetID, saved.TargetAssetID, destination) {
+		return false
+	}
+	base, quote, pair := bybit.SpotPair(saved.Symbol)
+	if !pair || saved.Side != "Buy" && saved.Side != "Sell" || saved.Side == "Buy" && (saved.SourceCoin != quote || saved.TargetCoin != base) || saved.Side == "Sell" && (saved.SourceCoin != base || saved.TargetCoin != quote) {
+		return false
+	}
+	source, sourceOK := a.account(saved.SourceAccountID)
+	target, targetOK := a.account(saved.TargetAccountID)
+	if sourceOK && !strings.HasPrefix(saved.SourceAssetID, source.Network+":") || targetOK && (target.Address != saved.ReturnAddress || target.Network != saved.WithdrawalNetwork) || sourceOK && targetOK && source.GroupIndex() != target.GroupIndex() {
+		return false
+	}
+	return !a.validSavedAutomaticSwap(saved)
+}
+
 // Loading and opening durable records are read-only. Only an explicit Resume
 // action may ask the backend to approve remaining stages and enable driving.
 func (a *App) startAutomaticSwapSavedRead(user bool) bool {
@@ -131,16 +157,24 @@ func (a *App) startAutomaticSwapSavedRead(user bool) bool {
 				return
 			}
 			seen := map[string]bool{}
+			compatible := []bybitAutomaticSwapResult{}
+			unavailable := 0
 			if err == nil && (len(out.Swaps) > 100 || len(out.Deposits) > 64) {
 				err = ipc.NewRequestError("PROVIDER_INVALID_RESPONSE")
 			}
 			if err == nil {
 				for _, saved := range out.Swaps {
 					if seen[saved.ID] || !a.validSavedAutomaticSwap(saved) {
+						if !seen[saved.ID] && a.unavailableSavedAutomaticSwap(saved) {
+							seen[saved.ID] = true
+							unavailable++
+							continue
+						}
 						err = ipc.NewRequestError("PROVIDER_INVALID_RESPONSE")
 						break
 					}
 					seen[saved.ID] = true
+					compatible = append(compatible, saved)
 				}
 				for _, deposit := range out.Deposits {
 					if seen[deposit.ID] || !a.validAutomaticOriginalDeposit(deposit) {
@@ -157,7 +191,14 @@ func (a *App) startAutomaticSwapSavedRead(user bool) bool {
 					a.reportError("Read saved automatic swaps", err)
 				}
 			} else {
-				r.swaps, r.deposits = out.Swaps, out.Deposits
+				r.swaps, r.deposits, r.unavailable = compatible, out.Deposits, unavailable
+				if unavailable > 0 {
+					wording := " saved automatic swaps are unavailable"
+					if unavailable == 1 {
+						wording = " saved automatic swap is unavailable"
+					}
+					r.reason = strconv.Itoa(unavailable) + wording + " with the current wallets or assets. Original records are retained; unavailable swaps cannot be opened or resumed here."
+				}
 			}
 			a.render()
 		})

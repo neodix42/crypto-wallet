@@ -40,6 +40,14 @@ func (a *App) freeReadContext(kind string) (context.Context, context.CancelFunc)
 }
 
 func (a *App) stopFreeObservationReads() {
+	if a.autoSwap != nil {
+		r := &a.autoSwap.saved
+		if r.loading {
+			r.checked = time.Time{}
+		}
+		r.serial++
+		r.loading = false
+	}
 	if a.autoSwap != nil && a.autoSwap.withdrawal != nil {
 		r := a.autoSwap.withdrawal
 		// A cancelled backend may finish after navigation. Release only these

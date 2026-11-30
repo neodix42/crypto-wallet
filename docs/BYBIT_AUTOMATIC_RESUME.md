@@ -34,12 +34,21 @@ Only a provably unsigned cancelled draft can be replaced after fresh approval.
 Later stage budgets use only the checked original credit or actual net fills.
 
 The approved slippage is a maximum. Immediately before an unsent Spot order, the
-app checks the fresh bid/ask, trading fee and withdrawal precision against the
+app checks the fresh bid/ask, trading fee, whole base-asset trading lots and withdrawal precision against the
 original minimum output. It selects the largest allowed execution percentage
 that still meets that floor, reducing the percentage when necessary. Bybit's
 [Percent tolerance](https://bybit-exchange.github.io/docs/v5/order/create-order)
 uses the current bid/ask and accepts steps of 0.01%. The saved approval's maximum,
 minimum output and input budget remain unchanged.
+
+The original credited or transferred budget can have finer precision than the
+current market's allowed order increment. Only the largest permitted order
+amount within that budget is used; its remainder stays in Unified. A market buy
+also rounds the base amount down to its trading lot before applying fees and
+checking the saved minimum. These are the current
+[instrument precision and order limits](https://bybit-exchange.github.io/docs/v5/market/instrument),
+read again before a new order. Fresh previews include these trading lots; saved
+approvals retain their original minimum even when older previews did not.
 
 If no positive allowed percentage can satisfy the original floor, the app stops
 with `EXCHANGE_AUTOMATIC_PRICE_LIMIT` before submitting a new Spot order. Resume
@@ -51,6 +60,19 @@ Zero-value TON deployment operations are retained in history and excluded from
 legacy deposit candidates. Saved swaps and positive deposit candidates continue
 to load alongside them. Reviewed Arbitrum USDT0 records use the exchange's USDT
 ledger label while retaining their original full asset ID and contract.
+An encrypted historical swap can still contain an earlier wallet/asset definition,
+such as the former TON symbol for the current GRAM asset ID. It remains preserved
+and is marked unavailable for execution. A compatible saved USDT-to-APT swap can
+still be opened alongside it. Duplicate identities, malformed progress or balance
+metadata and a conflicting known destination still reject the response.
+
+Stops now distinguish approval expiry, missing Spot Trade permission, changed
+market identity, current amount limits and an original fill below its approved
+minimum. `EXCHANGE_AUTOMATIC_FILL_BELOW_MINIMUM` means the original order already
+executed; its exact proceeds and ID remain recorded. Resume cannot lower that
+immutable minimum or issue a replacement order. The separately approved
+Step-by-Step account controls remain available to review actual holdings and
+approve an independent transfer or withdrawal.
 
 ## Additional custody balance checks
 
@@ -118,11 +140,22 @@ the canonical USDT trace and notification credit behavior without funded network
 
 A 100 USDT-on-TON → APT fixture reproduces an ask change from 3.757 to 3.758.
 Resume starts at the saved third stage, tightens the order from the approved
-0.50% maximum to 0.47%, and completes through the actual encrypted signer process
+0.50% maximum to 0.45% after accounting for APT's 0.01 trading lot, and completes through the actual encrypted signer process
 and framed prompt/HMAC interface. It preserves the original signed payment,
 completed Funding transfer, approved output floor and unrelated custody balances.
 Separate Buy/Sell tests check price/fee changes, percentage-grid boundaries,
-coarse precision, stopped records and pending-order reconciliation. Providers
+coarse precision, credited amounts between order increments, retained source
+remainders, stopped records and pending-order reconciliation. The actual-signer
+fixture executes the worst valid tick permitted by the submitted tolerance. The
+previous 0.47% check could receive 26.48 APT and fail the original net floor;
+the lot-aware 0.45% check permits 26.49 APT and preserves that floor. A second
+case checks a much more favorable observed market without rewriting the saved
+policy. A separate encrypted checkpoint contains an already confirmed older
+order below its original minimum: fresh Resume reads that exact order and fills,
+reports the specific limit failure and preserves its payload, IDs and proceeds,
+with no new POST or spending signature. Actual encrypted historical and current
+swaps also round-trip through the public JSON/native UI parser with both
+deposit/transfer balance snapshots. Providers
 and balances are synthetic; no real exchange order or mainnet payment is sent.
 
 The same five-stage coordinator path is tested in both buy and sell directions

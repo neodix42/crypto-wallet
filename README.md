@@ -57,6 +57,15 @@ An unavailable price limit stops before a new order and leaves completed stages
 available for Resume. Zero-value TON deployments remain in history and are
 excluded from the list of deposits available for recovery.
 
+Automatic Swap also applies the current market's trading lots when estimating
+received assets and selecting execution slippage. A net credited amount is
+rounded down to the allowed order increment; any unspent source funds stay in
+Unified. Existing approved minimums and original operation IDs remain unchanged.
+An unavailable historical wallet/asset definition is shown as retained but
+unavailable, and no longer prevents compatible saved swaps from loading. Stage
+failures identify expired approval, permissions, market/amount limits or an
+original fill below its approved minimum instead of one generic state error.
+
 TON wallet IDs have separate receive addresses and histories. An older wallet may use the original subwallet-0 profile; open it if listed, or recover it under **Settings → Wallet → TON recovery profiles** using the original account index. The app never moves history between these accounts. [History checks and troubleshooting](docs/TON_HISTORY_REFRESH.md).
 
 Wallet balances refresh concurrently across up to four independent RPC authorities, with each result displayed as it arrives. Shared-provider rate limits still apply. TON recovery opens the selected profile and can restore an already stored hidden profile. Saved unresolved operations appear in a dialog after unlock or wallet selection; **Later** leaves their original records unchanged. [Behavior and verification checklist](docs/PARALLEL_REFRESH_AND_RECOVERY.md).

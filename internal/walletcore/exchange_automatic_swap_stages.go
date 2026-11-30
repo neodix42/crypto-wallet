@@ -219,8 +219,12 @@ func (c *core) beginAutomaticSwapAt(epoch uint64, flow *automaticSwapFlow) {
 }
 
 func (c *core) advanceAutomaticSwapAt(epoch uint64, flow *automaticSwapFlow) {
-	if !c.automaticSwapCurrent(epoch, flow) || flow.workflowID == "" || !flow.grantExpiry.After(time.Now()) {
+	if !c.automaticSwapCurrent(epoch, flow) || flow.workflowID == "" {
 		c.automaticSwapFailure(epoch, flow, ipc.NewRequestError("EXCHANGE_STATE_INVALID"))
+		return
+	}
+	if !flow.grantExpiry.After(time.Now()) {
+		c.automaticSwapFailure(epoch, flow, ipc.NewRequestError("EXCHANGE_AUTOMATIC_APPROVAL_EXPIRED"))
 		return
 	}
 	client, _, err := c.exchangeClientAt(epoch)
@@ -279,7 +283,7 @@ func (c *core) advanceAutomaticSwapAt(epoch uint64, flow *automaticSwapFlow) {
 			ID string `json:"id"`
 		}{step.OperationID}, &operation)
 		if err == nil && (operation.ID != step.OperationID || operation.Endpoint != flow.status.Endpoint || operation.CredentialID != flow.status.CredentialID) {
-			err = ipc.NewRequestError("EXCHANGE_STATE_INVALID")
+			err = ipc.NewRequestError("EXCHANGE_AUTOMATIC_ORIGINAL_MISMATCH")
 		}
 		if err == nil {
 			result, err = c.reconcileExchangeAt(epoch, client, operation)
@@ -339,7 +343,7 @@ func (c *core) advanceAutomaticSwapAt(epoch uint64, flow *automaticSwapFlow) {
 	if flow.view.Stage == 3 {
 		value, err = automaticSwapNetResult(result, flow.side, flow.target.Symbol, flow.withdrawPrecision)
 		if err == nil && !exchangeAtLeast(value, flow.minimumTradeOutput) {
-			err = ipc.NewRequestError("EXCHANGE_STATE_INVALID")
+			err = ipc.NewRequestError("EXCHANGE_AUTOMATIC_FILL_BELOW_MINIMUM")
 		}
 		if err != nil {
 			c.automaticSwapFailure(epoch, flow, err)
@@ -419,20 +423,33 @@ func (c *core) automaticTradeAt(epoch uint64, client exchangeAPI, flow *automati
 	if err != nil {
 		return exchangeResult{}, err
 	}
-	if quote.Symbol != flow.view.Symbol || quote.Side != flow.view.Side || quote.TradingUnavailable != "" || info.UTA != 1 || !exchangePermission(info, "SpotTrade") {
-		return exchangeResult{}, ipc.NewRequestError("EXCHANGE_STATE_INVALID")
+	if quote.Symbol != flow.view.Symbol || quote.Side != flow.view.Side || quote.TradingUnavailable != "" {
+		return exchangeResult{}, ipc.NewRequestError("EXCHANGE_AUTOMATIC_MARKET_UNAVAILABLE")
+	}
+	if info.UTA != 1 {
+		return exchangeResult{}, ipc.NewRequestError("EXCHANGE_UNIFIED_REQUIRED")
+	}
+	if !exchangePermission(info, "SpotTrade") {
+		return exchangeResult{}, ipc.NewRequestError("EXCHANGE_AUTOMATIC_PERMISSIONS")
 	}
 	if !exchangeAtLeast(exchangeAvailable(quote.Balances, "UNIFIED", flow.source.Symbol), flow.inputBudget) {
 		return exchangeResult{}, ipc.NewRequestError("EXCHANGE_UNIFIED_INSUFFICIENT")
 	}
-	executionSlippage, err := automaticSwapExecutionSlippage(quote, flow.inputBudget, flow.slippage, flow.minimumTradeOutput, flow.withdrawPrecision)
+	orderAmount, err := automaticSwapOrderAmount(quote, flow.inputBudget)
 	if err != nil {
 		return exchangeResult{}, err
 	}
-	if validateExchangeOrder(quote, flow.inputBudget, executionSlippage) != nil {
-		return exchangeResult{}, ipc.NewRequestError("EXCHANGE_STATE_INVALID")
+	if validateExchangeOrder(quote, orderAmount, "0.01") != nil {
+		return exchangeResult{}, ipc.NewRequestError("EXCHANGE_AUTOMATIC_ORDER_LIMIT")
 	}
-	fee, coin, err := exchangeFeeEstimate(quote, flow.inputBudget, flow.side)
+	executionSlippage, err := automaticSwapExecutionSlippage(quote, orderAmount, flow.slippage, flow.minimumTradeOutput, flow.withdrawPrecision)
+	if err != nil {
+		return exchangeResult{}, err
+	}
+	if validateExchangeOrder(quote, orderAmount, executionSlippage) != nil {
+		return exchangeResult{}, ipc.NewRequestError("EXCHANGE_AUTOMATIC_ORDER_LIMIT")
+	}
+	fee, coin, err := exchangeFeeEstimate(quote, orderAmount, flow.side)
 	if err != nil {
 		return exchangeResult{}, err
 	}
@@ -440,7 +457,7 @@ func (c *core) automaticTradeAt(epoch uint64, client exchangeAPI, flow *automati
 	if flow.side == "Buy" {
 		unit = "quoteCoin"
 	}
-	order := bybit.SpotOrder{Category: "spot", Symbol: quote.Symbol, Side: flow.side, OrderType: "Market", Qty: flow.inputBudget, MarketUnit: unit, IsLeverage: 0, SlippageToleranceType: "Percent", SlippageTolerance: executionSlippage}
+	order := bybit.SpotOrder{Category: "spot", Symbol: quote.Symbol, Side: flow.side, OrderType: "Market", Qty: orderAmount, MarketUnit: unit, IsLeverage: 0, SlippageToleranceType: "Percent", SlippageTolerance: executionSlippage}
 	return c.executeExchangeCurrentFundsAt(epoch, client, exchangeIntent{automaticID: flow.workflowID, automaticStage: 3, Kind: "swap", AccountID: accountID, AssetID: assetID, Order: &order, LastPrice: quote.LastPrice, Fee: fee, FeeCoin: coin})
 }
 

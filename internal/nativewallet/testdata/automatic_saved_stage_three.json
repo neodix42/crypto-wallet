@@ -1,0 +1,217 @@
+{
+  "accounts": [
+    {
+      "id": "aptos-mainnet:0",
+      "family": "aptos",
+      "profile": "aptos-bip39-legacy-ed25519-v1",
+      "index": 0,
+      "network": "aptos-mainnet",
+      "address": "0xeb663b681209e7087d681c5d3eed12aaa8e1915e7c87794542c3f96e94b3d3bf",
+      "publicKey": "a686f0309ab80312979606cfccc10ea2740147ae6888351488d11c46f08fbf60",
+      "parameters": {
+        "path": "m/44'/637'/0'/0'/0'",
+        "scheme": "legacy-ed25519",
+        "authenticationKey": "0xeb663b681209e7087d681c5d3eed12aaa8e1915e7c87794542c3f96e94b3d3bf",
+        "associated": false
+      }
+    },
+    {
+      "id": "ton:ton-mainnet:0:subwallet42",
+      "family": "ton",
+      "profile": "ton-bip39-slip10-v5r1-subwallet42-v2",
+      "index": 0,
+      "network": "ton-mainnet",
+      "address": "UQDjBRTf4jrMXA7dTRXCCgcZ7j4dAq8nhlCT1FTfz1oJuVxO",
+      "publicKey": "7952e94118f34607c75e23258dd9220d66ccac5a3ee074125c25068e8107bfbf",
+      "parameters": {
+        "version": "V5R1",
+        "workchain": 0,
+        "walletId": 2147483451,
+        "globalId": -239,
+        "subwallet": 42,
+        "codeHash": "20834b7b72b112147e1b2fb457b84e74d1a30f04f737d4f62a668e9552d2b72f",
+        "stateInit": "te6cckECFgEAArEAAgE0AQIBFP8A9KQT9LzyyAsDAFGAAAAAP///nbypdKCMeaMD468RksbskQazZlYtH3A6CS4Sg0dAg9/foAIBIAQFAgFIBgcBAvIQAtzQINdJwSCRW49jINcLHyCCEGV4dG69IYIQc2ludL2wkl8D4IIQZXh0brqOtIAg1yEB0HTXIfpAMPpE+Cj6RDBYvZFb4O1E0IEBQdch9AWDB/QOb6ExkTDhgEDXIXB/2zzgMSDXSYECgLmRMOBw4hIRAgEgCAkCASAKCwAZvl8PaiaECAoOuQ+gLAIBbgwNAgFIDg8AGa3OdqJoQCDrkOuF/8AAGa8d9qJoQBDrkOuFj8AAF7Ml+1E0HHXIdcLH4AARsmL7UTQ1woAgAR4g1wsfghBzaWduuvLgin8RAeaO8O2i7fshgwjXIgKDCNcjIIAg1yHTH9Mf0x/tRNDSANMfINMf0//XCgAK+QFAzPkQmiiUXwrbMeHywIffArNQB7Dy0IRRJbry4IVQNrry4Ib4I7vy0IgikvgA3gGkf8jKAMsfAc8Wye1UIJL4D95w2zzYEgP27aLt+wL0BCFukmwhjkwCIdc5MHCUIccAs44tAdcoIHYeQ2wg10nACPLgkyDXSsAC8uCTINcdBscSwgBSMLDy0InXTNc5MAGk6GwShAe78uCT10rAAPLgk+1V4tIAAcAAkVvg69csCBQgkXCWAdcsCBwS4lIQseMPINdKExQVAJYB+kAB+kT4KPpEMFi68uCR7UTQgQFB1xj0BQSdf8jKAEAEgwf0U/Lgi44UA4MH9Fvy4Iwi1woAIW4Bs7Dy0JDiyFADzxYS9ADJ7VQAcjDXLAgkji0h8uCS0gDtRNDSAFETuvLQj1RQMJExnAGBAUDXIdcKAPLgjuLIygBYzxbJ7VST8sCN4gAQk1vbMeHXTNC4NmQl"
+      }
+    }
+  ],
+  "networks": [
+    {
+      "id": "aptos-mainnet",
+      "family": "aptos",
+      "name": "Aptos mainnet",
+      "testnet": false,
+      "chainId": "1",
+      "rpc": "https://api.mainnet.aptoslabs.com/v1",
+      "assets": [
+        {
+          "id": "aptos-mainnet:native",
+          "symbol": "APT",
+          "decimals": 8
+        }
+      ],
+      "trust": "TLS RPC; provider assertion, not verified consensus"
+    },
+    {
+      "id": "ton-mainnet",
+      "family": "ton",
+      "name": "TON Mainnet",
+      "testnet": false,
+      "chainId": "-239",
+      "rpc": "https://toncenter.com/api/v2/jsonRPC",
+      "assets": [
+        {
+          "id": "ton-mainnet:TON",
+          "symbol": "GRAM",
+          "decimals": 9
+        },
+        {
+          "id": "ton-mainnet:USDT",
+          "symbol": "USDT",
+          "decimals": 6,
+          "contract": "0:b113a994b5024a16719f69139328eb759596c38a25f59028b146fecdc3621dfe"
+        }
+      ],
+      "trust": "Trusted TON Center-compatible RPC; zerostate identity checked; transaction BOCs locally interpreted; no consensus-proof claim"
+    }
+  ],
+  "result": {
+    "swaps": [
+      {
+        "balanceChecks": [
+          {
+            "stage": 1,
+            "operationId": "61149c28e81093f5d970c0a8369d8071127e65fd085cc0c0a44601c73ac7990b",
+            "coin": "USDT",
+            "beforeFunding": "1535.606",
+            "beforeUnified": "0",
+            "afterFunding": "1635.606",
+            "afterUnified": "0",
+            "state": "MATCHED",
+            "observedAt": 1796061820
+          },
+          {
+            "stage": 2,
+            "operationId": "dddddddddddddddddddddddddddddddd",
+            "coin": "USDT",
+            "beforeFunding": "1635.606",
+            "beforeUnified": "0",
+            "afterFunding": "1535.606",
+            "afterUnified": "100",
+            "state": "MATCHED",
+            "observedAt": 1796061820
+          }
+        ],
+        "id": "cccccccccccccccccccccccccccccccc",
+        "state": "STOPPED",
+        "stage": 3,
+        "sourceAccountId": "ton:ton-mainnet:0:subwallet42",
+        "sourceAssetId": "ton-mainnet:USDT",
+        "targetAccountId": "aptos-mainnet:0",
+        "targetAssetId": "aptos-mainnet:native",
+        "withdrawalNetwork": "aptos-mainnet",
+        "withdrawalChain": "APTOS",
+        "sourceCoin": "USDT",
+        "targetCoin": "APT",
+        "symbol": "APTUSDT",
+        "side": "Buy",
+        "amount": "100.000000",
+        "returnAddress": "0xeb663b681209e7087d681c5d3eed12aaa8e1915e7c87794542c3f96e94b3d3bf",
+        "estimatedOutput": "",
+        "minimumOutput": "26.44807428",
+        "depositFee": "",
+        "tradeFee": "",
+        "maximumWithdrawalFee": "0.01",
+        "expiresAt": "",
+        "steps": [
+          {
+            "number": 1,
+            "label": "Deposit to Bybit",
+            "state": "completed",
+            "operationId": "61149c28e81093f5d970c0a8369d8071127e65fd085cc0c0a44601c73ac7990b"
+          },
+          {
+            "number": 2,
+            "label": "Funding \u2192 Unified",
+            "state": "completed",
+            "operationId": "dddddddddddddddddddddddddddddddd"
+          },
+          {
+            "number": 3,
+            "label": "Swap",
+            "state": "stopped"
+          },
+          {
+            "number": 4,
+            "label": "Unified \u2192 Funding",
+            "state": "pending"
+          },
+          {
+            "number": 5,
+            "label": "Withdraw to selected wallet",
+            "state": "pending"
+          }
+        ],
+        "progress": 2,
+        "message": "Saved automatic swap. Check its original operations, then Resume with fresh approval. The original deposit and submitted stages will never be sent again.",
+        "originalDepositId": "61149c28e81093f5d970c0a8369d8071127e65fd085cc0c0a44601c73ac7990b"
+      },
+      {
+        "id": "ffffffffffffffffffffffffffffffff",
+        "state": "STOPPED",
+        "stage": 3,
+        "sourceAccountId": "ton:ton-mainnet:0:subwallet42",
+        "sourceAssetId": "ton-mainnet:TON",
+        "targetAccountId": "ton:ton-mainnet:0:subwallet42",
+        "targetAssetId": "ton-mainnet:USDT",
+        "withdrawalNetwork": "ton-mainnet",
+        "withdrawalChain": "TON",
+        "sourceCoin": "TON",
+        "targetCoin": "USDT",
+        "symbol": "TONUSDT",
+        "side": "Sell",
+        "amount": "100.000000000",
+        "returnAddress": "UQDjBRTf4jrMXA7dTRXCCgcZ7j4dAq8nhlCT1FTfz1oJuVxO",
+        "estimatedOutput": "",
+        "minimumOutput": "99.9",
+        "depositFee": "",
+        "tradeFee": "",
+        "maximumWithdrawalFee": "0.1",
+        "expiresAt": "",
+        "steps": [
+          {
+            "number": 1,
+            "label": "Deposit to Bybit",
+            "state": "completed",
+            "operationId": "d0b422f80d24d431024d9fc29033cb85333ed780ca8d4d7b75c44bbe7c59a3ca"
+          },
+          {
+            "number": 2,
+            "label": "Funding \u2192 Unified",
+            "state": "completed",
+            "operationId": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+          },
+          {
+            "number": 3,
+            "label": "Swap",
+            "state": "stopped"
+          },
+          {
+            "number": 4,
+            "label": "Unified \u2192 Funding",
+            "state": "pending"
+          },
+          {
+            "number": 5,
+            "label": "Withdraw to selected wallet",
+            "state": "pending"
+          }
+        ],
+        "progress": 2,
+        "message": "Saved automatic swap. Check its original operations, then Resume with fresh approval. The original deposit and submitted stages will never be sent again.",
+        "originalDepositId": "d0b422f80d24d431024d9fc29033cb85333ed780ca8d4d7b75c44bbe7c59a3ca"
+      }
+    ],
+    "deposits": []
+  },
+  "provenance": "Public synthetic fixture from TestAutomaticSavedStageThreeHistoricalWire: encrypted real TON-signed historical/current records, actual signer IPC, production list builder and publicJSON. No user data."
+}

@@ -469,6 +469,11 @@ func automaticSwapEstimate(quote exchangeQuote, value, slippage string, precisio
 	if quote.Side == "Buy" {
 		gross.Div(new(big.Int).Mul(qty, exchangeScale()), price)
 		worst.Div(new(big.Int).Mul(new(big.Int).Mul(qty, exchangeScale()), big.NewInt(10000)), new(big.Int).Mul(price, new(big.Int).Add(big.NewInt(10000), bps)))
+		// A market buy receives whole base-asset lots. Withdrawal precision
+		// alone can overstate the minimum by almost one trading lot.
+		if err := automaticSwapBuyLots(quote, gross, worst); err != nil {
+			return "", "", "", err
+		}
 	} else {
 		gross.Div(new(big.Int).Mul(qty, price), exchangeScale())
 		worst.Div(new(big.Int).Mul(new(big.Int).Mul(qty, price), new(big.Int).Sub(big.NewInt(10000), bps)), new(big.Int).Mul(exchangeScale(), big.NewInt(10000)))
@@ -483,15 +488,16 @@ func automaticSwapEstimate(quote exchangeQuote, value, slippage string, precisio
 	if err != nil {
 		return "", "", "", err
 	}
-	worstText, err := exchangeDecimal(worst)
-	if err != nil {
-		return "", "", "", err
-	}
 	netText, err = automaticSwapFloor(netText, precision)
 	if err != nil {
 		return "", "", "", err
 	}
-	worstText, err = automaticSwapFloor(worstText, precision)
+	// A wide tolerance can round to zero at either trading or withdrawal
+	// precision while a tighter allowed percentage still meets the minimum.
+	// Zero is a non-fitting candidate, not a reason to abort that search.
+	step := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(36-precision)), nil)
+	worst.Quo(worst, step).Mul(worst, step)
+	worstText, err := exchangeDecimal(worst)
 	if err != nil {
 		return "", "", "", err
 	}

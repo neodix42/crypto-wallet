@@ -1,11 +1,45 @@
 package walletcore
 
 import (
+	"math/big"
 	"strconv"
 
 	"localwallet/internal/amount"
 	"localwallet/internal/ipc"
 )
+
+// The credited/previously transferred budget can have finer precision than the
+// current market. Keep its remainder in Unified; it is never another debit.
+func automaticSwapOrderAmount(quote exchangeQuote, budget string) (string, error) {
+	value, err := exchangeAtomic(budget)
+	increment := quote.BasePrecision
+	if quote.Side == "Buy" {
+		increment = quote.QuotePrecision
+	}
+	step, stepErr := exchangeAtomic(increment)
+	if err != nil || stepErr != nil || value.Sign() <= 0 || step.Sign() <= 0 || quote.Side != "Buy" && quote.Side != "Sell" {
+		return "", ipc.NewRequestError("EXCHANGE_AUTOMATIC_ORDER_LIMIT")
+	}
+	value.Quo(value, step).Mul(value, step)
+	if value.Sign() <= 0 {
+		return "", ipc.NewRequestError("EXCHANGE_AUTOMATIC_ORDER_LIMIT")
+	}
+	return exchangeDecimal(value)
+}
+
+func automaticSwapBuyLots(quote exchangeQuote, gross, worst *big.Int) error {
+	step, err := exchangeAtomic(quote.BasePrecision)
+	if err != nil || step.Sign() <= 0 {
+		return ipc.NewRequestError("EXCHANGE_AUTOMATIC_ORDER_LIMIT")
+	}
+	for _, value := range []*big.Int{gross, worst} {
+		value.Quo(value, step).Mul(value, step)
+	}
+	if gross.Sign() <= 0 {
+		return ipc.NewRequestError("EXCHANGE_AUTOMATIC_ORDER_LIMIT")
+	}
+	return nil
+}
 
 // Bybit applies Percent tolerance to the current best bid/ask, rather than the
 // older workflow estimate. Spend only the remaining allowance: every candidate
