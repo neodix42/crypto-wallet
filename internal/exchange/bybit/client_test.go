@@ -299,7 +299,7 @@ func TestMissingMalformedAndForeignTypedResults(t *testing.T) {
 		"ticker":         {strings.Replace(methodFixtures()[5].result, `"lastPrice":"2345.123456789123456789"`, `"lastPrice":2345.1`, 1)},
 		"fees":           {strings.Replace(methodFixtures()[6].result, `"takerFeeRate":"0.001"`, `"takerFeeRate":"2"`, 1)},
 		"create":         {`{"orderId":"bybitOrder1","orderLinkId":"foreignOrder"}`},
-		"order":          {strings.Replace(methodFixtures()[8].result, `"marketUnit":"baseCoin"`, `"marketUnit":"quoteCoin"`, 1), strings.Replace(methodFixtures()[8].result, `"nextPageCursor":""`, `"nextPageCursor":"unexpected"`, 1)},
+		"order":          {strings.Replace(methodFixtures()[8].result, `"marketUnit":"baseCoin"`, `"marketUnit":"quoteCoin"`, 1), strings.Replace(methodFixtures()[8].result, `"nextPageCursor":""`, `"nextPageCursor":"invalid\ncursor"`, 1)},
 		"executions":     {strings.Replace(methodFixtures()[9].result, `"execFee":"0.02895"`, `"execFee":"-1"`, 1)},
 		"transfer":       {`{"transferId":"` + fixtureUUID + `","status":"made-up"}`},
 		"transferstatus": {strings.Replace(methodFixtures()[11].result, `"amount":"0.1"`, `"amount":"0"`, 1), strings.Replace(methodFixtures()[11].result, `"nextPageCursor":"eyJtaW5JRCI6MTM1ODQ2OCwibWF4SUQiOjEzNTg0Njh9"`, `"nextPageCursor":"invalid\ncursor"`, 1)},

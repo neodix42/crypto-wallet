@@ -47,7 +47,7 @@ type automaticSwapAuthorization struct {
 }
 
 func (e *Engine) automaticSwapCurrent(cap *automaticSwapAuthorization) bool {
-	if cap == nil || e.automaticSwap != cap || !e.canAuthorize() || e.data != cap.owner || e.data.Exchange != cap.exchange || cap.exchange.Selected() != "bybit" || cap.expires <= time.Now().Unix() {
+	if cap == nil || cap.record != nil && cap.record.Archived || e.automaticSwap != cap || !e.canAuthorize() || e.data != cap.owner || e.data.Exchange != cap.exchange || cap.exchange.Selected() != "bybit" || cap.expires <= time.Now().Unix() {
 		return false
 	}
 	credential := cap.exchange.Credential("bybit")
@@ -70,7 +70,7 @@ func (e *Engine) RecoverAutomaticSwap(policy AutomaticSwapPolicy) (AutomaticSwap
 }
 
 func (e *Engine) beginAutomaticSwap(policy AutomaticSwapPolicy, recovery bool) (AutomaticSwapGrant, error) {
-	if e.automaticSwap != nil || !e.canAuthorize() || !exchangeDecimal(policy.MinimumReceive, true) || !exchangeDecimal(policy.MaxWithdrawalFee, false) || policy.DepositID == "" || policy.TargetAccountID == "" || policy.TargetAssetID == "" {
+	if e.automaticSwap != nil || !e.canAuthorize() || !vault.ValidAutomaticQuotePrice(policy.QuotePrice) || !exchangeDecimal(policy.MinimumReceive, true) || !exchangeDecimal(policy.MaxWithdrawalFee, false) || policy.DepositID == "" || policy.TargetAccountID == "" || policy.TargetAssetID == "" {
 		return AutomaticSwapGrant{}, ErrDenied
 	}
 	if e.data.Exchange != nil {
@@ -162,6 +162,9 @@ func (e *Engine) beginAutomaticSwap(policy AutomaticSwapPolicy, recovery bool) (
 	}
 	summary := fmt.Sprintf("Service: Bybit\nEndpoint: %s\nSource wallet/network: %s / %s\nSource address: %s\nDeposit asset: %s\nExact deposit: %s %s (%s atomic units)\nBybit deposit destination: %s\nRequired memo: %q\nMaximum network fee/reserve: %s %s atomic units\nNonce/sequence: %s\nDeposit expiry: %d\nExact chain effects:\n%s\n\nExecute these five steps once, in order:\n1. Send this exact deposit to Bybit Funding.\n2. Move only its verified credited amount from FUND to UNIFIED.\n3. %s %s on unleveraged Spot, spending no more than the amount just moved; maximum slippage %s%%.\n4. Move only the verified received amount, after trading fees, from UNIFIED to FUND.\n5. Withdraw only those funds to %s on %s; target asset %s.\nMinimum net trade output before withdrawal fee: %s %s\nMaximum withdrawal fee: %s %s\n\nMarket prices, credit time and received amounts can change. Partial fills use only the checked actual output. A missing, ambiguous or refused result stops this workflow without resending. This consent expires in 30 minutes and ends on lock/restart. Closing a progress view does not undo already submitted operations. Only this workflow is authorized.", cap.endpoint, source.ID, source.Network, source.Address, sourceAsset.ID, depositAmount, sourceAsset.Symbol, op.Plan.Amount, op.Plan.Recipient, op.Plan.Memo, op.Plan.MaxFee, op.Plan.FeeAsset, op.Plan.Nonce, op.Plan.Expires, nativeEffects(op.Plan), policy.Side, policy.Symbol, policy.Slippage, target.Address, target.Network, targetAsset.ID, policy.MinimumReceive, targetAsset.Symbol, policy.MaxWithdrawalFee, targetAsset.Symbol)
 	summary += e.tokenApproval(op.Plan)
+	if policy.QuotePrice != "" {
+		summary += fmt.Sprintf("\nOriginal quote price: %s %s per %s; the approved maximum slippage also bounds movement from this reference.\n", policy.QuotePrice, quote, base)
+	}
 	summary += fmt.Sprintf("\nSelected withdrawal wallet: %s\nWithdrawal network: %s\nWithdrawal address: %s\n", target.ID, target.Network, target.Address)
 	if policy.WithdrawalChain != "" {
 		summary += fmt.Sprintf("Bybit withdrawal chain: %s (%s)\nWithdrawal token contract: %s\n", policy.WithdrawalChain, policy.WithdrawalChainType, policy.WithdrawalContract)
@@ -250,7 +253,7 @@ func (e *Engine) automaticExchangeMatches(cap *automaticSwapAuthorization, opera
 		return transfer.Coin == cap.targetCoin && transfer.FromAccountType == "UNIFIED" && transfer.ToAccountType == "FUND"
 	case 3:
 		var order bybit.SpotOrder
-		return operation.Kind == "swap" && strictjson.Decode([]byte(operation.Payload), &order) == nil && order.Symbol == cap.policy.Symbol && order.Side == cap.policy.Side && automaticSlippageWithin(order.SlippageTolerance, cap.policy.Slippage) && order.IsLeverage == 0 && exchangeWithinBudget(order.Qty, cap.budget)
+		return operation.Kind == "swap" && strictjson.Decode([]byte(operation.Payload), &order) == nil && order.Symbol == cap.policy.Symbol && order.Side == cap.policy.Side && automaticSlippageWithin(order.SlippageTolerance, cap.policy.Slippage) && automaticQuotePriceWithin(operation.LastPrice, cap.policy.QuotePrice, order.Side, order.SlippageTolerance, cap.policy.Slippage) && order.IsLeverage == 0 && exchangeWithinBudget(order.Qty, cap.budget)
 	case 5:
 		var withdrawal bybit.WithdrawalRequest
 		if operation.Kind != "withdraw" || strictjson.Decode([]byte(operation.Payload), &withdrawal) != nil || withdrawal.Address != cap.targetAddress || withdrawal.Coin != cap.targetCoin || withdrawal.AccountType != "FUND" || withdrawal.FeeType != 1 || withdrawal.ForceChain != 1 || !exchangeWithinBudget(withdrawal.Amount, cap.budget) || !automaticFeeWithin(operation.Fee, cap.policy.MaxWithdrawalFee) {

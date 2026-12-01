@@ -27,12 +27,16 @@ func handleExchange(e *signer.Engine, method string, raw json.RawMessage) (json.
 		if err = signer.DecodeBody(raw, &struct{}{}); err == nil {
 			out, err = e.SavedAutomaticSwaps()
 		}
-	case "exchangeAutomaticResume":
+	case "exchangeAutomaticResume", "exchangeAutomaticDelete":
 		var in struct {
 			ID strictjson.Text `json:"id"`
 		}
 		if err = signer.DecodeBody(raw, &in); err == nil {
-			out, err = e.ResumeAutomaticSwap(string(in.ID))
+			if method == "exchangeAutomaticDelete" {
+				err = e.DeleteAutomaticSwap(string(in.ID))
+			} else {
+				out, err = e.ResumeAutomaticSwap(string(in.ID))
+			}
 		}
 	case "exchangeAutomaticRecover":
 		var in struct {

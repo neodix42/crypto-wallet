@@ -511,7 +511,10 @@ func (c *Client) VenueFindOrder(ctx context.Context, symbol, linkID string) (*Or
 		if e := c.get(ctx, path, q, true, &r); e != nil {
 			return nil, e
 		}
-		if r.Category != "spot" || r.List == nil || len(r.List) > 1 || r.NextPageCursor != "" {
+		// Both endpoints can include an opaque cursor beside one exact-ID
+		// result. Validate that metadata without following it or weakening the
+		// single original order's identity and economic checks below.
+		if r.Category != "spot" || r.List == nil || len(r.List) > 1 || !validCursor(r.NextPageCursor) {
 			return nil, ErrInvalidResponse
 		}
 		if len(r.List) == 0 {

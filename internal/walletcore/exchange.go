@@ -488,7 +488,7 @@ func (c *core) exchangeProviderStatusAt(epoch uint64, status exchangePrivateStat
 }
 func (c *core) exchangeAt(message ipc.Message, epoch uint64) (any, error) {
 	switch message.Method {
-	case "exchangeAutomaticSwapList", "exchangeAutomaticSwapResume", "exchangeAutomaticSwapQuote", "exchangeAutomaticSwapExecute", "exchangeAutomaticSwapStatus", "exchangeAutomaticSwapTick", "exchangeAutomaticSwapCancel":
+	case "exchangeAutomaticSwapList", "exchangeAutomaticSwapResume", "exchangeAutomaticSwapQuote", "exchangeAutomaticSwapExecute", "exchangeAutomaticSwapStatus", "exchangeAutomaticSwapTick", "exchangeAutomaticSwapCancel", "exchangeAutomaticSwapDelete":
 		return c.exchangeAutomaticSwapAt(message, epoch)
 	case "exchangeRecentSwaps":
 		return c.exchangeRecentSwapsAt(message, epoch)

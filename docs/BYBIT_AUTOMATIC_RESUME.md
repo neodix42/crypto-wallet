@@ -191,6 +191,42 @@ HyperCore is a separate
 ledger and is not an Automatic Swap route. Wrong chains, token contracts,
 addresses, credit identities and fee currencies are rejected.
 
+### Order status cursors and quote-price bounds
+
+Bybit's [realtime order](https://bybit-exchange.github.io/docs/v5/order/open-order)
+and [order history](https://bybit-exchange.github.io/docs/v5/order/order-list)
+examples include an opaque nonempty `nextPageCursor` with a single order. An
+exact filtered lookup accepts bounded cursor metadata without following it;
+the single result must still match the original symbol, request ID, order type,
+unit and unleveraged spot policy. Previously the cursor alone caused
+`EXCHANGE_READ_ORDER_STATUS__PROVIDER_INVALID_RESPONSE`. Raw HTTP regressions
+cover both endpoints and directions, malformed cursors and foreign records.
+An actual-signer recovery test preserves an acknowledged order through an invalid
+status read and completes it after fresh Resume with one order POST total.
+
+New workflows show and retain the executable ask (Buy) or bid (Sell) above
+Estimated received. This optional encrypted policy field binds the original
+reference price independently of rounded asset lots. Before a new order, fresh
+ask/bid and its submitted Percent allowance must fit both the reference-price
+maximum and the original fee-adjusted minimum. Private signer authorization
+checks that same reference. Favorable movement can retain the full allowance;
+adverse movement consumes it. Bybit's minimum representable allowance is 0.01%,
+so an exhausted allowance stops safely before an order. Price observations are
+snapshots; fills and fees still require independent exact-original verification.
+Old records without a captured reference retain their original policy and do
+not acquire an invented price. Reconciliation of an already submitted order
+never applies a new quote or places a replacement order.
+
+### Delete a pending workflow
+
+The **Delete pending swap** button asks for confirmation of that exact saved
+workflow. It revokes further automation and archives the encrypted workflow,
+removing it from the saved list. It preserves all original IDs, signed bytes,
+payloads, budgets and exchange operations. The deposit remains marked as used;
+it cannot reappear as an unused legacy recovery deposit. An archived workflow
+cannot be resumed after restart. Submitted requests may still complete; deletion
+does not cancel an exchange order, reverse a transfer or refund a payment.
+
 These coordinator tests use synthetic exchange and signing fixtures. Independent
 Bitcoin transaction vectors and owned local EVM execution cover chain signing,
 recipient effects and gas separately, including the pinned ZEN runtime. They do

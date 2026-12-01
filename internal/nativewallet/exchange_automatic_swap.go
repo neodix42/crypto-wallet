@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"localwallet/internal/amount"
+	"localwallet/internal/exchange/bybit"
 	"localwallet/internal/ipc"
 	"localwallet/internal/model"
 	"localwallet/internal/vault"
@@ -26,6 +27,7 @@ type bybitAutomaticSwapResult struct {
 	SourceAccountID, SourceAssetID, TargetAssetID        string
 	TargetAccountID, WithdrawalNetwork, WithdrawalChain  string
 	SourceCoin, TargetCoin, Amount, ReturnAddress        string
+	QuotePrice                                           string
 	EstimatedOutput, MinimumOutput, DepositFee, TradeFee string
 	MaximumWithdrawalFee, ExpiresAt, Code, Message       string
 	Steps                                                []bybitAutomaticSwapStep
@@ -277,6 +279,18 @@ func (a *App) bybitAutomaticSwapPage() []webui.Node {
 	if r.starting {
 		nodes = append(nodes, label("Awaiting approval / starting deposit…"))
 	}
+	if result.QuotePrice != "" {
+		base, quote, valid := bybit.SpotPair(result.Symbol)
+		if valid {
+			side := "bid"
+			if result.Side == "Buy" {
+				side = "ask"
+			}
+			price := node("label", "autoSwapQuotePrice", "Quote price ("+side+"): "+result.QuotePrice+" "+quote+" per "+base, "")
+			price.Tooltip = "Original quote reference. Execution uses fresh market observations within the approved bounds."
+			nodes = append(nodes, price)
+		}
+	}
 	if result.EstimatedOutput != "" {
 		nodes = append(nodes, label("Estimated received: "+result.EstimatedOutput+" "+result.TargetCoin))
 	}
@@ -334,11 +348,14 @@ func (a *App) bybitAutomaticSwapPage() []webui.Node {
 	if automaticSwapActive(r) {
 		nodes = append(nodes, a.button("autoSwapCancel", "Stop automatic swap", a.busy), label("Stopping prevents future stages. Submitted original operations remain recorded and may still complete."))
 	}
+	if automaticSwapDeletable(*result) {
+		nodes = append(nodes, a.button("autoSwapDelete/"+result.ID, "Delete pending swap", a.busy || r.checking || r.starting))
+	}
 	return nodes
 }
 
 func validAutomaticSwapResult(result bybitAutomaticSwapResult, account, source, target string, destination wizardDestination) bool {
-	if result.ID == "" || result.SourceAccountID != account || result.SourceAssetID != source || result.TargetAssetID != target || result.TargetAccountID != destination.AccountID || result.ReturnAddress != destination.Address || result.WithdrawalNetwork != destination.Network || result.WithdrawalChain != destination.Chain || result.Stage < 1 || result.Stage > 5 || result.Progress < 0 || result.Progress > 5 || len(result.Steps) != 5 {
+	if result.ID == "" || !vault.ValidAutomaticQuotePrice(result.QuotePrice) || result.SourceAccountID != account || result.SourceAssetID != source || result.TargetAssetID != target || result.TargetAccountID != destination.AccountID || result.ReturnAddress != destination.Address || result.WithdrawalNetwork != destination.Network || result.WithdrawalChain != destination.Chain || result.Stage < 1 || result.Stage > 5 || result.Progress < 0 || result.Progress > 5 || len(result.Steps) != 5 {
 		return false
 	}
 	switch result.State {
@@ -372,6 +389,10 @@ func (a *App) bybitAutomaticSwapAction(id string) bool {
 		return true
 	}
 	r := a.bybitAutomaticData()
+	if strings.HasPrefix(id, "autoSwapDelete/") {
+		a.deletePendingAutomaticSwap(strings.TrimPrefix(id, "autoSwapDelete/"))
+		return true
+	}
 	if id == "autoSwapRefreshSaved" {
 		a.startAutomaticSwapSavedRead(true)
 		return true

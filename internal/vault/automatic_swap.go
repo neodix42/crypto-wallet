@@ -46,6 +46,7 @@ type AutomaticSwapPolicy struct {
 	Symbol              string `json:"symbol"`
 	Side                string `json:"side"`
 	Slippage            string `json:"slippage"`
+	QuotePrice          string `json:"quotePrice,omitempty"`
 	MaxWithdrawalFee    string `json:"maxWithdrawalFee"`
 	MinimumReceive      string `json:"minimumReceive"`
 }
@@ -53,6 +54,7 @@ type AutomaticSwapPolicy struct {
 // A recovery record is encrypted metadata, never a persistent signing grant.
 // Every new session must obtain fresh exact consent before progressing it.
 type AutomaticSwapRecord struct {
+	Archived      bool                    `json:"archived,omitempty"`
 	BalanceChecks []AutomaticBalanceCheck `json:"balanceChecks,omitempty"`
 	ID            string                  `json:"id"`
 	Policy        AutomaticSwapPolicy     `json:"policy"`
@@ -118,7 +120,7 @@ func (d *Data) validateAutomaticSwaps() error {
 			}
 		}
 		base, quote, pair := bybit.SpotPair(r.Policy.Symbol)
-		if !pair || r.Policy.Side != "Buy" && r.Policy.Side != "Sell" || r.Policy.Side == "Buy" && (r.SourceAsset.Symbol != quote || r.TargetAsset.Symbol != base) || r.Policy.Side == "Sell" && (r.SourceAsset.Symbol != base || r.TargetAsset.Symbol != quote) {
+		if !pair || !ValidAutomaticQuotePrice(r.Policy.QuotePrice) || r.Policy.Side != "Buy" && r.Policy.Side != "Sell" || r.Policy.Side == "Buy" && (r.SourceAsset.Symbol != quote || r.TargetAsset.Symbol != base) || r.Policy.Side == "Sell" && (r.SourceAsset.Symbol != base || r.TargetAsset.Symbol != quote) {
 			return ErrFormat
 		}
 		slip, err := amount.Parse(r.Policy.Slippage, 2)
@@ -181,4 +183,10 @@ func (d *Data) validateAutomaticSwaps() error {
 		seen[r.ID], deposits[r.Policy.DepositID] = true, true
 	}
 	return nil
+}
+
+// Older workflows have no captured price. A new reference is a positive exact
+// decimal, in quote currency per base coin, and stays in the approved policy.
+func ValidAutomaticQuotePrice(value string) bool {
+	return value == "" || automaticDecimal(value, true)
 }

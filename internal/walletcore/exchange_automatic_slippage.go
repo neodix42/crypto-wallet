@@ -44,10 +44,13 @@ func automaticSwapBuyLots(quote exchangeQuote, gross, worst *big.Int) error {
 // Bybit applies Percent tolerance to the current best bid/ask, rather than the
 // older workflow estimate. Spend only the remaining allowance: every candidate
 // retains the immutable approved output floor and never exceeds its maximum
-// percentage. Bybit accepts percentages in increments of 0.01.
-func automaticSwapExecutionSlippage(quote exchangeQuote, value, approved, minimum string, precision uint8) (string, error) {
+// percentage. New approvals additionally bind the original executable quote
+// price, so rounding a received lot cannot conceal excess adverse price drift.
+// Missing reference metadata keeps older saved approvals' original semantics.
+// Bybit accepts percentages in increments of 0.01.
+func automaticSwapExecutionSlippage(quote exchangeQuote, value, approved, minimum string, precision uint8, referencePrice ...string) (string, error) {
 	text, err := amount.Parse(approved, 2)
-	if err != nil || quote.Side != "Buy" && quote.Side != "Sell" {
+	if err != nil || quote.Side != "Buy" && quote.Side != "Sell" || len(referencePrice) > 1 {
 		return "", errExchange
 	}
 	maximum, err := strconv.ParseInt(text, 10, 64)
@@ -55,7 +58,40 @@ func automaticSwapExecutionSlippage(quote exchangeQuote, value, approved, minimu
 	if err != nil || maximum < 1 || maximum > 100 || floorErr != nil || floor.Sign() <= 0 {
 		return "", errExchange
 	}
+	var current, priceLimit *big.Int
+	if len(referencePrice) == 1 && referencePrice[0] != "" {
+		reference, referenceErr := exchangeAtomic(referencePrice[0])
+		priceText := quote.BidPrice
+		factor := int64(10000) - maximum
+		if quote.Side == "Buy" {
+			priceText, factor = quote.AskPrice, 10000+maximum
+		}
+		var priceErr error
+		current, priceErr = exchangeAtomic(priceText)
+		if referenceErr != nil || priceErr != nil || reference.Sign() <= 0 || current.Sign() <= 0 {
+			return "", errExchange
+		}
+		priceLimit = new(big.Int).Mul(reference, big.NewInt(factor))
+	}
 	meetsFloor := func(slippage string) (bool, error) {
+		if priceLimit != nil {
+			candidate, err := amount.Parse(slippage, 2)
+			if err != nil {
+				return false, errExchange
+			}
+			basisPoints, err := strconv.ParseInt(candidate, 10, 64)
+			if err != nil {
+				return false, errExchange
+			}
+			factor := int64(10000) - basisPoints
+			if quote.Side == "Buy" {
+				factor = 10000 + basisPoints
+			}
+			worstPrice := new(big.Int).Mul(current, big.NewInt(factor))
+			if quote.Side == "Buy" && worstPrice.Cmp(priceLimit) > 0 || quote.Side == "Sell" && worstPrice.Cmp(priceLimit) < 0 {
+				return false, nil
+			}
+		}
 		_, worst, _, err := automaticSwapEstimate(quote, value, slippage, precision)
 		return err == nil && exchangeAtLeast(worst, minimum), err
 	}

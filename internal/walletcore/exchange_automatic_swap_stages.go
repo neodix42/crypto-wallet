@@ -180,7 +180,8 @@ func (c *core) beginAutomaticSwapAt(epoch uint64, flow *automaticSwapFlow) {
 		Slippage            string `json:"slippage"`
 		MaxWithdrawalFee    string `json:"maxWithdrawalFee"`
 		MinimumReceive      string `json:"minimumReceive"`
-	}{flow.plan.ID, flow.view.TargetAccountID, flow.target.ID, flow.withdrawChain.Chain, flow.withdrawChain.ChainType, flow.withdrawChain.ContractAddress, base + flow.quoteCoin, flow.side, flow.slippage, flow.view.MaximumWithdrawalFee, flow.minimumTradeOutput}
+		QuotePrice          string `json:"quotePrice,omitempty"`
+	}{flow.plan.ID, flow.view.TargetAccountID, flow.target.ID, flow.withdrawChain.Chain, flow.withdrawChain.ChainType, flow.withdrawChain.ContractAddress, base + flow.quoteCoin, flow.side, flow.slippage, flow.view.MaximumWithdrawalFee, flow.minimumTradeOutput, flow.view.QuotePrice}
 	if err = c.childCallAt(epoch, "exchangeAutomaticBegin", policy, &grant); err != nil {
 		c.automaticSwapFailure(epoch, flow, err)
 		return
@@ -442,7 +443,7 @@ func (c *core) automaticTradeAt(epoch uint64, client exchangeAPI, flow *automati
 	if validateExchangeOrder(quote, orderAmount, "0.01") != nil {
 		return exchangeResult{}, ipc.NewRequestError("EXCHANGE_AUTOMATIC_ORDER_LIMIT")
 	}
-	executionSlippage, err := automaticSwapExecutionSlippage(quote, orderAmount, flow.slippage, flow.minimumTradeOutput, flow.withdrawPrecision)
+	executionSlippage, err := automaticSwapExecutionSlippage(quote, orderAmount, flow.slippage, flow.minimumTradeOutput, flow.withdrawPrecision, flow.view.QuotePrice)
 	if err != nil {
 		return exchangeResult{}, err
 	}
@@ -458,7 +459,14 @@ func (c *core) automaticTradeAt(epoch uint64, client exchangeAPI, flow *automati
 		unit = "quoteCoin"
 	}
 	order := bybit.SpotOrder{Category: "spot", Symbol: quote.Symbol, Side: flow.side, OrderType: "Market", Qty: orderAmount, MarketUnit: unit, IsLeverage: 0, SlippageToleranceType: "Percent", SlippageTolerance: executionSlippage}
-	return c.executeExchangeCurrentFundsAt(epoch, client, exchangeIntent{automaticID: flow.workflowID, automaticStage: 3, Kind: "swap", AccountID: accountID, AssetID: assetID, Order: &order, LastPrice: quote.LastPrice, Fee: fee, FeeCoin: coin})
+	price := quote.LastPrice
+	if flow.view.QuotePrice != "" {
+		price = quote.BidPrice
+		if flow.side == "Buy" {
+			price = quote.AskPrice
+		}
+	}
+	return c.executeExchangeCurrentFundsAt(epoch, client, exchangeIntent{automaticID: flow.workflowID, automaticStage: 3, Kind: "swap", AccountID: accountID, AssetID: assetID, Order: &order, LastPrice: price, Fee: fee, FeeCoin: coin})
 }
 
 func automaticSwapNetResult(result exchangeResult, side, target string, precision uint8) (string, error) {

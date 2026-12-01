@@ -125,7 +125,9 @@ func (e *Engine) SavedAutomaticSwaps() ([]vault.AutomaticSwapRecord, error) {
 		copy.DepositPlan.Payload = bytes.Clone(r.DepositPlan.Payload)
 		copy.BalanceChecks = append([]vault.AutomaticBalanceCheck(nil), r.BalanceChecks...)
 		copy.Beneficiary = nil // Private input is never a public recovery DTO.
-		e.normalizeUnsignedAutomaticStage(&copy)
+		if !copy.Archived {
+			e.normalizeUnsignedAutomaticStage(&copy)
+		}
 		result = append(result, copy)
 	}
 	return result, nil
@@ -168,7 +170,7 @@ func (e *Engine) ResumeAutomaticSwap(id string) (AutomaticSwapGrant, error) {
 			break
 		}
 	}
-	if record == nil || record.NextStage >= 6 {
+	if record == nil || record.Archived || record.NextStage >= 6 {
 		return AutomaticSwapGrant{}, ErrDenied
 	}
 	op, err := e.automaticOriginalDeposit(record.Policy.DepositID)
@@ -192,6 +194,10 @@ func (e *Engine) ResumeAutomaticSwap(id string) (AutomaticSwapGrant, error) {
 		return AutomaticSwapGrant{}, ErrDenied
 	}
 	summary := fmt.Sprintf("Resume the saved Bybit workflow %s at stage %d.\nService endpoint: %s\nOriginal deposit: %s\nOriginal deposit transaction: %s\nSource wallet/network/address: %s / %s / %s\nWithdrawal wallet/network/address: %s / %s / %s\nExact assets: %s → %s\nSpot market and side: %s %s\nMaximum slippage: %s%%\nRemaining stage budget: %s\nMinimum net trade output: %s %s\nMaximum withdrawal fee: %s %s\nBybit withdrawal chain/type/contract: %s / %s / %s\nOriginal stage IDs: %v\n\nNo new deposit will be signed or sent. Reconcile original submitted requests before any later stage. Never replay a submitted POST or spend more than the verified original credited/fill proceeds and these saved bounds. Fresh authority expires in 30 minutes and ends on lock/restart.", copy.ID, copy.NextStage, copy.Endpoint, copy.Policy.DepositID, op.Signed.Identity, copy.SourceAccount.ID, copy.SourceAccount.Network, copy.SourceAccount.Address, copy.TargetAccount.ID, copy.TargetAccount.Network, copy.TargetAccount.Address, copy.SourceAsset.ID, copy.TargetAsset.ID, copy.Policy.Side, copy.Policy.Symbol, copy.Policy.Slippage, copy.Budget, copy.Policy.MinimumReceive, copy.TargetAsset.Symbol, copy.Policy.MaxWithdrawalFee, copy.TargetAsset.Symbol, copy.Policy.WithdrawalChain, copy.Policy.WithdrawalChainType, copy.Policy.WithdrawalContract, record.StageIDs)
+	if copy.Policy.QuotePrice != "" {
+		base, quote, _ := bybit.SpotPair(copy.Policy.Symbol)
+		summary += fmt.Sprintf("\nOriginal quote price: %s %s per %s; the approved maximum slippage also bounds movement from this reference.\n", copy.Policy.QuotePrice, quote, base)
+	}
 	summary += exchangeBeneficiarySummary(record.Beneficiary)
 	owner, generation := e.data, e.data.Generation
 	if !e.UI.Confirm("Resume automatic Bybit swap", summary) || !e.canAuthorize() || e.data != owner || e.data.Generation != generation || e.data.Exchange != c.exchange {

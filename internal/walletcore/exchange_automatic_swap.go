@@ -43,6 +43,7 @@ type automaticSwapView struct {
 	Symbol               string                        `json:"symbol"`
 	Side                 string                        `json:"side"`
 	Amount               string                        `json:"amount"`
+	QuotePrice           string                        `json:"quotePrice,omitempty"`
 	ReturnAddress        string                        `json:"returnAddress"`
 	EstimatedOutput      string                        `json:"estimatedOutput"`
 	MinimumOutput        string                        `json:"minimumOutput"`
@@ -64,6 +65,7 @@ type automaticSwapFlow struct {
 	active                                        atomic.Bool
 	cancelled                                     atomic.Bool
 	cancelSequence                                atomic.Uint64
+	deleted                                       bool // guarded by mu; invalidates already queued calls
 	view                                          automaticSwapView
 	epoch                                         uint64
 	status                                        exchangePrivateStatus
@@ -127,6 +129,9 @@ func (c *core) exchangeAutomaticSwapAt(message ipc.Message, epoch uint64) (any, 
 	if strictjson.Decode(message.Body, &request) != nil || len(request.ID) != 32 || !lowerHex(string(request.ID)) {
 		return nil, ipc.NewRequestError("INVALID_ARGUMENT")
 	}
+	if message.Method == "exchangeAutomaticSwapDelete" {
+		return c.deleteAutomaticSwapAt(epoch, string(request.ID))
+	}
 	c.mu.Lock()
 	flow := c.automaticSwap
 	valid := c.active && c.epoch == epoch && flow != nil && flow.epoch == epoch && flow.view.ID == string(request.ID)
@@ -150,6 +155,9 @@ func (c *core) exchangeAutomaticSwapAt(message ipc.Message, epoch uint64) (any, 
 	}
 	flow.mu.Lock()
 	defer flow.mu.Unlock()
+	if flow.deleted {
+		return nil, ipc.NewRequestError("EXCHANGE_STATE_INVALID")
+	}
 	if message.Method == "exchangeAutomaticSwapStatus" {
 		return cloneAutomaticSwapView(flow.view), nil
 	}
@@ -403,6 +411,10 @@ func (c *core) quoteAutomaticSwapAt(epoch uint64, request automaticSwapQuoteRequ
 	flow := &automaticSwapFlow{epoch: epoch, status: status, plan: plan, source: source, target: target, side: side, quoteCoin: quoteCoin, slippage: string(request.Slippage), minimumTradeOutput: minimum, withdrawChain: chain, withdrawPrecision: uint8(precision), quoteExpiry: quoteExpiry}
 	flow.view = automaticSwapView{ID: id, State: "QUOTED", Stage: 1, SourceAccountID: accountID, SourceAssetID: sourceID, TargetAccountID: targetAccountID, TargetAssetID: targetID, WithdrawalNetwork: targetAccount.Network, WithdrawalChain: chain.Chain, SourceCoin: source.Symbol, TargetCoin: target.Symbol, Amount: value, ReturnAddress: targetAccount.Address, EstimatedOutput: estimatedOutput, MinimumOutput: minimumOutput, DepositFee: feeText, TradeFee: tradeFee + " " + target.Symbol, MaximumWithdrawalFee: withdrawFee, ExpiresAt: quoteExpiry.UTC().Format(time.RFC3339), Message: "Review this complete workflow and selected withdrawal wallet/network before Execute. Quote creates no payment or reservation. Locking or restarting stops automation; original operations remain in history."}
 	flow.view.Symbol, flow.view.Side = selectedSymbol, side
+	flow.view.QuotePrice = quote.BidPrice
+	if side == "Buy" {
+		flow.view.QuotePrice = quote.AskPrice
+	}
 	if original != nil {
 		flow.recoverDeposit = true
 		flow.view.OriginalDepositID = plan.ID

@@ -44,7 +44,7 @@ func automaticViewFromRecord(record vault.AutomaticSwapRecord) automaticSwapView
 	view := automaticSwapView{ID: record.ID, State: state, Stage: stage, Progress: record.NextStage - 1,
 		SourceAccountID: record.SourceAccount.ID, SourceAssetID: record.SourceAsset.ID, TargetAccountID: record.TargetAccount.ID, TargetAssetID: record.TargetAsset.ID,
 		WithdrawalNetwork: record.TargetAccount.Network, WithdrawalChain: record.Policy.WithdrawalChain, SourceCoin: record.SourceAsset.Symbol, TargetCoin: record.TargetAsset.Symbol,
-		Symbol: record.Policy.Symbol, Side: record.Policy.Side, Amount: value, ReturnAddress: record.TargetAccount.Address, MinimumOutput: minimum, MaximumWithdrawalFee: record.Policy.MaxWithdrawalFee,
+		Symbol: record.Policy.Symbol, Side: record.Policy.Side, QuotePrice: record.Policy.QuotePrice, Amount: value, ReturnAddress: record.TargetAccount.Address, MinimumOutput: minimum, MaximumWithdrawalFee: record.Policy.MaxWithdrawalFee,
 		OriginalDepositID: record.Policy.DepositID, Message: "Saved automatic swap. Check its original operations, then Resume with fresh approval. The original deposit and submitted stages will never be sent again."}
 	view.BalanceChecks = append([]vault.AutomaticBalanceCheck(nil), record.BalanceChecks...)
 	for index, label := range []string{"Deposit to Bybit", "Funding → Unified", "Swap", "Unified → Funding", "Withdraw to selected wallet"} {
@@ -68,6 +68,9 @@ func (c *core) listAutomaticSwapsAt(epoch uint64) (automaticSwapList, error) {
 	used := map[string]bool{}
 	for _, record := range records {
 		used[record.Policy.DepositID] = true
+		if record.Archived {
+			continue
+		}
 		result.Swaps = append(result.Swaps, automaticViewFromRecord(record))
 	}
 	// Older releases retained every payment but no automatic policy. Offer
@@ -122,7 +125,7 @@ func (c *core) restoreAutomaticSwapAt(epoch uint64, id string) (*automaticSwapFl
 		return nil, err
 	}
 	for _, record := range records {
-		if record.ID != id {
+		if record.ID != id || record.Archived {
 			continue
 		}
 		flow := &automaticSwapFlow{epoch: epoch, plan: record.DepositPlan, source: record.SourceAsset, target: record.TargetAsset, side: record.Policy.Side, slippage: record.Policy.Slippage,
@@ -158,7 +161,7 @@ func (c *core) restoreAutomaticSwapAt(epoch uint64, id string) (*automaticSwapFl
 func automaticPolicy(flow *automaticSwapFlow) vault.AutomaticSwapPolicy {
 	return vault.AutomaticSwapPolicy{DepositID: flow.plan.ID, TargetAccountID: flow.view.TargetAccountID, TargetAssetID: flow.target.ID,
 		WithdrawalChain: flow.withdrawChain.Chain, WithdrawalChainType: flow.withdrawChain.ChainType, WithdrawalContract: flow.withdrawChain.ContractAddress,
-		Symbol: flow.view.Symbol, Side: flow.side, Slippage: flow.slippage, MaxWithdrawalFee: flow.view.MaximumWithdrawalFee, MinimumReceive: flow.minimumTradeOutput}
+		Symbol: flow.view.Symbol, Side: flow.side, Slippage: flow.slippage, QuotePrice: flow.view.QuotePrice, MaxWithdrawalFee: flow.view.MaximumWithdrawalFee, MinimumReceive: flow.minimumTradeOutput}
 }
 
 // Fresh approval restores only authority for future stages. Original pending
@@ -187,7 +190,7 @@ func (c *core) resumeAutomaticSwapAt(epoch uint64, flow *automaticSwapFlow, canc
 	}
 	found := false
 	for _, record := range records {
-		if record.ID != flow.workflowID {
+		if record.ID != flow.workflowID || record.Archived {
 			continue
 		}
 		if record.Policy != automaticPolicy(flow) || record.DepositDigest != journal.Digest(flow.plan) {

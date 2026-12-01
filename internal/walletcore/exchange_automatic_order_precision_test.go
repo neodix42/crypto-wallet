@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"localwallet/internal/exchange/bybit"
+	"localwallet/internal/ipc"
 )
 
 // The venue's order increments and the wallet's on-chain decimals are separate
@@ -172,7 +173,7 @@ func TestAutomaticOrderPrecisionUsesOnlyLegalCreditedLotsAndReservesDust(t *test
 					}
 					expectedGrid := 0
 					for grid := 50; grid > 0; grid-- {
-						if automaticOrderPrecisionWorst(t, api, spend, price, grid, c.automaticSwap.withdrawPrecision).Cmp(automaticSlipRat(t, minimum)) >= 0 {
+						if automaticSlipPriceWithin(t, side, c.automaticSwap.view.QuotePrice, price, grid, 50) && automaticOrderPrecisionWorst(t, api, spend, price, grid, c.automaticSwap.withdrawPrecision).Cmp(automaticSlipRat(t, minimum)) >= 0 {
 							expectedGrid = grid
 							break
 						}
@@ -308,12 +309,165 @@ func TestAutomaticOrderPrecisionTightensToleranceWhenWorstDropsBelowOneBaseLot(t
 		t.Fatal("fixture does not straddle the exact positive base-lot boundary")
 	}
 	traded := automaticCall(t, c, "exchangeAutomaticSwapTick", ready.ID)
-	if traded.State == "STOPPED" || traded.Stage != 4 || api.posts != 2 || api.order.SlippageTolerance != "0.49" || api.order.Qty != "100" || api.netOutput != minimum || c.automaticSwap.minimumTradeOutput != minimum || c.automaticSwap.slippage != "0.50" || traded.Steps[0].OperationID != ready.Steps[0].OperationID || traded.Steps[1].OperationID != ready.Steps[1].OperationID || adapter.submits != 1 {
+	if traded.State == "STOPPED" || traded.Stage != 4 || api.posts != 2 || api.order.SlippageTolerance != "0.48" || api.order.Qty != "100" || api.netOutput != minimum || c.automaticSwap.minimumTradeOutput != minimum || c.automaticSwap.slippage != "0.50" || traded.Steps[0].OperationID != ready.Steps[0].OperationID || traded.Steps[1].OperationID != ready.Steps[1].OperationID || adapter.submits != 1 {
 		t.Fatal("zero worst at the old cap prevented a tighter valid one-lot order", traded, api.order)
 	}
 	final := automaticCall(t, c, "exchangeAutomaticSwapTick", ready.ID)
 	final = automaticCall(t, c, "exchangeAutomaticSwapTick", ready.ID)
 	if final.State != "COMPLETED" || api.posts != 4 || api.withdrawal.Amount != minimum || adapter.submits != 1 || len(api.moves) != 2 {
 		t.Fatal("one-lot execution did not complete from only its actual net fill", final)
+	}
+}
+
+func TestAutomaticOrderPrecisionOriginalQuoteCapsTotalAdverseMovement(t *testing.T) {
+	for _, side := range []string{"Buy", "Sell"} {
+		for _, movement := range []string{"unchanged", "favorable", "adverse-inside", "adverse-at-cap", "adverse-outside"} {
+			t.Run(side+"/"+movement, func(t *testing.T) {
+				c, api, adapter, path, request := automaticOrderPrecisionCoordinator(t, side, "0")
+				ready := automaticOrderPrecisionReachTrade(t, c, api, request)
+				minimum, reference := c.automaticSwap.minimumTradeOutput, c.automaticSwap.view.QuotePrice
+				if reference != "3.757" {
+					t.Fatal("workflow did not bind its original executable quote", reference)
+				}
+				price := reference
+				switch movement {
+				case "favorable":
+					price = map[string]string{"Buy": "3.71943", "Sell": "3.79457"}[side]
+				case "adverse-inside":
+					price = map[string]string{"Buy": "3.772028", "Sell": "3.741972"}[side]
+				case "adverse-at-cap":
+					price = map[string]string{"Buy": "3.775785", "Sell": "3.738215"}[side]
+				case "adverse-outside":
+					price = map[string]string{"Buy": "3.776", "Sell": "3.738"}[side]
+				}
+				input := c.automaticSwap.inputBudget
+				automaticOrderPrecisionFill(t, api, input, price)
+				// A last-traded price is not the executable ask/bid. Persist the
+				// latter for the private cumulative-price policy check.
+				api.ticker.LastPrice = "3.75"
+				expected := 0
+				for grid := 50; grid > 0; grid-- {
+					if automaticSlipPriceWithin(t, side, reference, price, grid, 50) && automaticOrderPrecisionWorst(t, api, input, price, grid, c.automaticSwap.withdrawPrecision).Cmp(automaticSlipRat(t, minimum)) >= 0 {
+						expected = grid
+						break
+					}
+				}
+				traded := automaticCall(t, c, "exchangeAutomaticSwapTick", ready.ID)
+				if expected == 0 {
+					if traded.State != "STOPPED" || traded.Code != "EXCHANGE_AUTOMATIC_PRICE_LIMIT" || traded.Stage != 3 || api.posts != 1 || traded.Steps[2].OperationID != "" || independentExchangeOperationCount(t, path) != 1 {
+						t.Fatal("exhausted original price allowance created an order", traded)
+					}
+				} else {
+					if traded.State == "STOPPED" || traded.Stage != 4 || api.posts != 2 || automaticSlipRat(t, api.order.SlippageTolerance).Cmp(big.NewRat(int64(expected), 100)) != 0 {
+						t.Fatal("live execution did not retain the largest remaining allowed percentage", traded, api.order, expected)
+					}
+					operation := readPublicState(t, path)["exchangeOps"].([]any)[1].(map[string]any)
+					if operation["lastPrice"] != price || operation["lastPrice"] == api.ticker.LastPrice {
+						t.Fatal("private price policy received last-traded price instead of executable bid/ask", operation)
+					}
+				}
+				policy := readPublicState(t, path)["automaticPolicy"].(map[string]any)
+				if policy["quotePrice"] != reference || policy["minimumReceive"] != minimum || policy["slippage"] != "0.50" || c.automaticSwap.view.QuotePrice != reference || c.automaticSwap.minimumTradeOutput != minimum || adapter.submits != 1 || traded.Steps[0].OperationID != ready.Steps[0].OperationID || traded.Steps[1].OperationID != ready.Steps[1].OperationID {
+					t.Fatal("market movement rewrote approval or replayed original funded stages", traded, policy)
+				}
+			})
+		}
+	}
+}
+
+func TestAutomaticOrderPrecisionCoarseLotsCannotHideNewPriceLimitAndLegacyRemainsUnchanged(t *testing.T) {
+	for _, side := range []string{"Buy", "Sell"} {
+		for _, legacy := range []bool{false, true} {
+			name := "quoted-reference"
+			if legacy {
+				name = "legacy-without-reference"
+			}
+			t.Run(side+"/"+name, func(t *testing.T) {
+				c, api, adapter, path, request := automaticOrderPrecisionCoordinator(t, side, "0")
+				live := "3.8"
+				if side == "Buy" {
+					api.instrument.LotSizeFilter.BasePrecision = "1"
+				} else {
+					request["amount"], api.originalAmount, live = "1", "1", "99.6"
+					api.coins["USDT"].Chains[0].MinAccuracy = "0"
+					api.ticker.LastPrice, api.ticker.Bid1Price, api.ticker.Ask1Price = "100.25", "100.25", "100.25"
+				}
+				ready := automaticOrderPrecisionReachTrade(t, c, api, request)
+				minimum := c.automaticSwap.minimumTradeOutput
+				record := saveAutomaticFixtureRecord(t, c, path)
+				record.StageAmounts[1] = c.automaticSwap.inputBudget
+				if legacy {
+					// The old encrypted record format did not approve/store a
+					// reference price. Recovery must not invent one retroactively.
+					record.Policy.QuotePrice = ""
+				}
+				state := readPublicState(t, path)
+				state["automaticRecords"] = []any{record}
+				writePublicState(t, path, state)
+				automaticCall(t, c, "exchangeAutomaticSwapCancel", ready.ID)
+				c.automaticSwap = nil
+				automaticCall(t, c, "exchangeAutomaticSwapStatus", record.ID)
+				automaticCall(t, c, "exchangeAutomaticSwapResume", record.ID)
+				if c.automaticSwap.view.QuotePrice != record.Policy.QuotePrice {
+					t.Fatal("saved workflow's original reference metadata was changed during recovery")
+				}
+				input := c.automaticSwap.inputBudget
+				automaticOrderPrecisionFill(t, api, input, live)
+				if automaticOrderPrecisionWorst(t, api, input, live, 50, c.automaticSwap.withdrawPrecision).Cmp(automaticSlipRat(t, minimum)) < 0 {
+					t.Fatal("coarse-lot fixture does not expose the original minimum's rounded slack")
+				}
+				if automaticSlipPriceWithin(t, side, record.Policy.QuotePrice, live, 1, 50) && !legacy {
+					t.Fatal("coarse-lot fixture is still inside the original price limit")
+				}
+				traded := automaticCall(t, c, "exchangeAutomaticSwapTick", record.ID)
+				if legacy {
+					if traded.State == "STOPPED" || traded.Stage != 4 || api.posts != 2 || api.order.SlippageTolerance != "0.50" {
+						t.Fatal("legacy recovery silently acquired a new unapproved price constraint", traded)
+					}
+				} else if traded.State != "STOPPED" || traded.Code != "EXCHANGE_AUTOMATIC_PRICE_LIMIT" || api.posts != 1 || traded.Steps[2].OperationID != "" {
+					t.Fatal("rounded output minimum concealed excessive adverse price drift", traded)
+				}
+				if adapter.prepares != 1 || adapter.submits != 1 || len(api.moves) != 1 || c.automaticSwap.minimumTradeOutput != minimum || traded.Steps[0].OperationID != ready.Steps[0].OperationID || traded.Steps[1].OperationID != ready.Steps[1].OperationID {
+					t.Fatal("price-policy recovery replayed original deposit/transfer or changed the frozen floor", traded)
+				}
+			})
+		}
+	}
+}
+
+func TestAutomaticSlippageReferenceUsesExactAtomicBoundaryAndOptionalLegacySemantics(t *testing.T) {
+	for _, side := range []string{"Buy", "Sell"} {
+		t.Run(side, func(t *testing.T) {
+			factor := big.NewRat(10001, 10000)
+			limit := big.NewRat(201, 2)
+			if side == "Sell" {
+				factor, limit = big.NewRat(9999, 10000), big.NewRat(199, 2)
+			}
+			boundary := automaticSlipRound(new(big.Rat).Quo(limit, factor), 36, side == "Sell")
+			atomic := new(big.Rat).SetFrac(big.NewInt(1), new(big.Int).Exp(big.NewInt(10), big.NewInt(36), nil))
+			outside := new(big.Rat).Add(boundary, atomic)
+			if side == "Sell" {
+				outside.Sub(boundary, atomic)
+			}
+			quote := exchangeQuote{Side: side, BidPrice: boundary.FloatString(36), AskPrice: boundary.FloatString(36), FeeRate: "0.001", BasePrecision: "0.00000001"}
+			actual, err := automaticSwapExecutionSlippage(quote, "10000", "0.50", "1", 8, "100")
+			if err != nil || actual != "0.01" {
+				t.Fatal("last positive exact price allowance was lost", actual, err)
+			}
+			quote.BidPrice, quote.AskPrice = outside.FloatString(36), outside.FloatString(36)
+			if _, err = automaticSwapExecutionSlippage(quote, "10000", "0.50", "1", 8, "100"); ipc.PublicErrorCode(err) != "EXCHANGE_AUTOMATIC_PRICE_LIMIT" {
+				t.Fatal("one atomic price tick outside the original limit was accepted", err)
+			}
+			for _, reference := range [][]string{nil, {""}} {
+				if actual, err := automaticSwapExecutionSlippage(quote, "10000", "0.50", "1", 8, reference...); err != nil || actual != "0.50" {
+					t.Fatal("legacy absent/empty reference changed its previously approved semantics", actual, err)
+				}
+			}
+			for _, reference := range [][]string{{"0"}, {"-1"}, {"not-a-price"}, {"100", "100"}} {
+				if _, err := automaticSwapExecutionSlippage(quote, "10000", "0.50", "1", 8, reference...); err == nil {
+					t.Fatal("invalid new reference metadata was accepted", reference)
+				}
+			}
+		})
 	}
 }

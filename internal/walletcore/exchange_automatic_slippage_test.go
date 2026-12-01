@@ -49,11 +49,31 @@ func automaticSlipWorst(t *testing.T, side, input, price, rate string, basisPoin
 	return automaticSlipRound(quantity, precision, false)
 }
 
-func automaticSlipExpectedGrid(t *testing.T, side, input, price, rate, minimum string, precision uint8) int {
+func automaticSlipPriceWithin(t *testing.T, side, reference, current string, basisPoints, approved int) bool {
+	t.Helper()
+	if reference == "" {
+		return true
+	}
+	limit, worst := automaticSlipRat(t, reference), automaticSlipRat(t, current)
+	if side == "Buy" {
+		limit.Mul(limit, big.NewRat(int64(10000+approved), 10000))
+		worst.Mul(worst, big.NewRat(int64(10000+basisPoints), 10000))
+		return worst.Cmp(limit) <= 0
+	}
+	limit.Mul(limit, big.NewRat(int64(10000-approved), 10000))
+	worst.Mul(worst, big.NewRat(int64(10000-basisPoints), 10000))
+	return worst.Cmp(limit) >= 0
+}
+
+func automaticSlipExpectedGrid(t *testing.T, side, input, price, rate, minimum string, precision uint8, reference ...string) int {
 	t.Helper()
 	floor := automaticSlipRat(t, minimum)
+	quotedPrice := ""
+	if len(reference) > 0 {
+		quotedPrice = reference[0]
+	}
 	for basisPoints := 50; basisPoints >= 1; basisPoints-- {
-		if automaticSlipWorst(t, side, input, price, rate, basisPoints, precision).Cmp(floor) >= 0 {
+		if automaticSlipPriceWithin(t, side, quotedPrice, price, basisPoints, 50) && automaticSlipWorst(t, side, input, price, rate, basisPoints, precision).Cmp(floor) >= 0 {
 			return basisPoints
 		}
 	}
@@ -170,7 +190,7 @@ func TestAutomaticTradeSmallPriceMovesPreserveAbsoluteFloorWithBoundedSlippage(t
 				}
 				automaticSlipFreshFill(t, api, price, rate)
 				outputPrecision := c.automaticSwap.withdrawPrecision
-				expected := automaticSlipExpectedGrid(t, side, api.originalAmount, price, rate, minimum, outputPrecision)
+				expected := automaticSlipExpectedGrid(t, side, api.originalAmount, price, rate, minimum, outputPrecision, c.automaticSwap.view.QuotePrice)
 				if expected == 0 {
 					t.Fatal("positive control does not fit its original absolute floor")
 				}

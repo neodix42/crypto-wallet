@@ -73,6 +73,20 @@ network cause. An unacknowledged order remains attached to its original request
 ID until its exact result is verified. Funding and Unified balance checks are
 collapsed by default and expand into a compact comparison table.
 
+Bybit's exact order-status response may include a pagination cursor even for
+one matching order. Automatic Swap accepts bounded cursor metadata while still
+checking the original order and execution identities; Resume never submits a
+second order. The original ask (Buy) or bid (Sell) quote price appears above
+Estimated received. New approvals retain that reference and check the fresh
+execution-side price plus its remaining slippage against the approved maximum,
+including markets whose trading lots can conceal price changes in rounded
+output estimates. Older saved approvals retain their existing minimums.
+
+**Delete pending swap** removes a workflow from the saved list after confirmation
+and stops future automatic stages. Its encrypted record and original payments,
+transfers, orders and withdrawals remain preserved; submitted requests can still
+complete. Deleting a workflow does not cancel an exchange order or refund funds.
+
 TON wallet IDs have separate receive addresses and histories. An older wallet may use the original subwallet-0 profile; open it if listed, or recover it under **Settings → Wallet → TON recovery profiles** using the original account index. The app never moves history between these accounts. [History checks and troubleshooting](docs/TON_HISTORY_REFRESH.md).
 
 Wallet balances refresh concurrently across up to four independent RPC authorities, with each result displayed as it arrives. Shared-provider rate limits still apply. TON recovery opens the selected profile and can restore an already stored hidden profile. Saved unresolved operations appear in a dialog after unlock or wallet selection; **Later** leaves their original records unchanged. [Behavior and verification checklist](docs/PARALLEL_REFRESH_AND_RECOVERY.md).

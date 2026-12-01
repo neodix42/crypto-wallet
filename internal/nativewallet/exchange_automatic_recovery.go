@@ -16,13 +16,14 @@ type automaticSwapOriginalDeposit struct {
 }
 
 type automaticSwapSavedUI struct {
-	swaps       []bybitAutomaticSwapResult
-	deposits    []automaticSwapOriginalDeposit
-	checked     time.Time
-	loading     bool
-	serial      uint64
-	reason      string
-	unavailable int
+	swaps            []bybitAutomaticSwapResult
+	unavailableSwaps []bybitAutomaticSwapResult
+	deposits         []automaticSwapOriginalDeposit
+	checked          time.Time
+	loading          bool
+	serial           uint64
+	reason           string
+	unavailable      int
 }
 
 func automaticSwapResumable(r *bybitAutomaticSwapUI) bool {
@@ -38,7 +39,21 @@ func (a *App) automaticSwapSavedNodes(locked bool) []webui.Node {
 		nodes = append(nodes, label(r.reason))
 	}
 	for _, saved := range r.swaps {
-		nodes = append(nodes, row(label(saved.Symbol+" · "+saved.Amount+" "+saved.SourceCoin+" · "+saved.State), a.button("autoSwapOpen/"+saved.ID, "Open saved swap", locked)))
+		controls := []webui.Node{label(saved.Symbol + " · " + saved.Amount + " " + saved.SourceCoin + " · " + saved.State), a.button("autoSwapOpen/"+saved.ID, "Open saved swap", locked)}
+		if automaticSwapDeletable(saved) && (a.autoSwap == nil || a.autoSwap.result == nil || a.autoSwap.result.ID != saved.ID) {
+			controls = append(controls, a.button("autoSwapDelete/"+saved.ID, "Delete pending swap", locked || automaticSwapActive(a.autoSwap)))
+		}
+		nodes = append(nodes, row(controls...))
+	}
+	for _, saved := range r.unavailableSwaps {
+		if !a.unavailableSavedAutomaticSwap(saved) {
+			continue
+		}
+		controls := []webui.Node{label(saved.Symbol + " · " + saved.Amount + " " + saved.SourceCoin + " · unavailable with current wallets or assets")}
+		if a.deletableAutomaticSwap(saved) {
+			controls = append(controls, a.button("autoSwapDelete/"+saved.ID, "Delete pending swap", locked || automaticSwapActive(a.autoSwap)))
+		}
+		nodes = append(nodes, row(controls...))
 	}
 	if len(r.deposits) > 0 {
 		options := []webui.Option{{ID: "new", Text: "Send a new deposit"}}
@@ -57,6 +72,19 @@ func (a *App) automaticSwapSavedNodes(locked bool) []webui.Node {
 		nodes = append(nodes, label("Using the selected original deposit. Its source and amount stay fixed. Estimate and Execute review the remaining swap and withdrawal without sending another deposit."))
 	}
 	return nodes
+}
+
+func (r *automaticSwapSavedUI) updateUnavailableReason() {
+	r.unavailable = len(r.unavailableSwaps)
+	r.reason = ""
+	if r.unavailable == 0 {
+		return
+	}
+	wording := " saved automatic swaps are unavailable"
+	if r.unavailable == 1 {
+		wording = " saved automatic swap is unavailable"
+	}
+	r.reason = strconv.Itoa(r.unavailable) + wording + " with the current wallets or assets. Original records are retained; unavailable swaps cannot be opened or resumed here."
 }
 
 func (a *App) validSavedAutomaticSwap(saved bybitAutomaticSwapResult) bool {
@@ -158,7 +186,7 @@ func (a *App) startAutomaticSwapSavedRead(user bool) bool {
 			}
 			seen := map[string]bool{}
 			compatible := []bybitAutomaticSwapResult{}
-			unavailable := 0
+			unavailable := []bybitAutomaticSwapResult{}
 			if err == nil && (len(out.Swaps) > 100 || len(out.Deposits) > 64) {
 				err = ipc.NewRequestError("PROVIDER_INVALID_RESPONSE")
 			}
@@ -167,7 +195,7 @@ func (a *App) startAutomaticSwapSavedRead(user bool) bool {
 					if seen[saved.ID] || !a.validSavedAutomaticSwap(saved) {
 						if !seen[saved.ID] && a.unavailableSavedAutomaticSwap(saved) {
 							seen[saved.ID] = true
-							unavailable++
+							unavailable = append(unavailable, saved)
 							continue
 						}
 						err = ipc.NewRequestError("PROVIDER_INVALID_RESPONSE")
@@ -191,14 +219,8 @@ func (a *App) startAutomaticSwapSavedRead(user bool) bool {
 					a.reportError("Read saved automatic swaps", err)
 				}
 			} else {
-				r.swaps, r.deposits, r.unavailable = compatible, out.Deposits, unavailable
-				if unavailable > 0 {
-					wording := " saved automatic swaps are unavailable"
-					if unavailable == 1 {
-						wording = " saved automatic swap is unavailable"
-					}
-					r.reason = strconv.Itoa(unavailable) + wording + " with the current wallets or assets. Original records are retained; unavailable swaps cannot be opened or resumed here."
-				}
+				r.swaps, r.deposits, r.unavailableSwaps = compatible, out.Deposits, unavailable
+				r.updateUnavailableReason()
 			}
 			a.render()
 		})
