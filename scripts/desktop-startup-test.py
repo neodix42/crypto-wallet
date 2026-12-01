@@ -3108,8 +3108,21 @@ class WailsExactPhraseObservation(unittest.TestCase):
     def test_public_narrow_word_glyph_is_read_exactly_without_fuzzy_correction(self):
         self.assertTrue(self.scope['exact_phrase_cell'](self.glyph(),self.cell,b'ill'))
         self.assertFalse(self.scope['exact_phrase_cell'](self.glyph(),self.cell,b'all'))
+    def test_public_dictionary_word_native_size_supplies_missing_independent_observation(self):
+        picture=self.glyph('zoo');original=picture.tobytes()
+        executable=ROOT/'.tools/ocr-ubuntu24/bin/tesseract'
+        calls=[]
+        def decode(command,**options):
+            if executable.exists():command=[str(executable),*command[1:]]
+            with Image.open(io.BytesIO(options['input'])) as image:calls.append((command[command.index('--psm')+1],image.size))
+            return subprocess.check_output(command,**options)
+        self.scope['subprocess']=SimpleNamespace(check_output=decode,DEVNULL=subprocess.DEVNULL)
+        self.assertTrue(self.scope['exact_phrase_cell'](picture,self.cell,b'zoo'))
+        self.assertEqual(picture.tobytes(),original)
+        self.assertLessEqual(len(calls),5)
+        self.assertFalse(self.scope['exact_phrase_cell'](picture,self.cell,b'all'))
     def test_ambiguous_missing_single_observation_and_cross_word_cannot_pass(self):
-        for observations in ([b'ill']*4,[b'ill',b'ill',b'all',b'ill'],[b'bl']*4,[b'ill',b'bl',b'bl',b'bl'],[b'all']*4):
+        for observations in ([b'ill']*4,[b'ill',b'ill',b'all',b'ill'],[b'bl']*5,[b'ill',b'bl',b'bl',b'bl',b'bl'],[b'all']*4):
             decoder=mock.Mock(side_effect=observations)
             self.scope['subprocess']=SimpleNamespace(check_output=decoder,DEVNULL=subprocess.DEVNULL)
             self.assertEqual(self.scope['exact_phrase_cell'](self.glyph(),self.cell,b'ill'),observations==[b'ill']*4)
@@ -3119,6 +3132,34 @@ class WailsExactPhraseObservation(unittest.TestCase):
                 self.assertNotIn('ill',command)
                 self.assertEqual(call.kwargs['timeout'],10)
                 self.assertTrue(call.kwargs['input'].startswith(b'\x89PNG'))
+    def test_native_size_fallback_preserves_competing_single_invalid_and_wrong_copy_rejections(self):
+        for values,accepted in (([b'zo',b'z',b'z',b'zoo',b'zoo'],True),
+                                ([b'zo',b'z',b'z',b'zoo',b'zone'],False),
+                                ([b'zo',b'z',b'z',b'zoo',b'zz'],False),
+                                ([b'zo',b'z',b'z',b'zz',b'zoo'],False),
+                                ([b'zoo',b'zoo',b'zone',b'zoo'],False)):
+            calls=[]
+            def decode(command,**options):
+                self.assertNotIn('zoo',command);self.assertNotIn('zone',command)
+                with Image.open(io.BytesIO(options['input'])) as image:calls.append(image.size)
+                return values[len(calls)-1]
+            self.scope['subprocess']=SimpleNamespace(check_output=decode,DEVNULL=subprocess.DEVNULL)
+            self.assertEqual(self.scope['exact_phrase_cell'](self.glyph('zoo'),self.cell,b'zoo'),accepted)
+            self.assertEqual(len(calls),len(values))
+            if len(calls)==5:self.assertEqual(calls[-1],(70,50))
+    def test_native_size_fallback_uses_the_original_shared_forty_second_budget(self):
+        for seconds,accepted in ((9,True),(10,False)):
+            now=[100];self.scope['time']=SimpleNamespace(monotonic=lambda:now[0])
+            timeouts=[];values=[b'zo',b'z',b'z',b'zoo',b'zoo']
+            def decode(command,**options):
+                timeouts.append(options['timeout'])
+                delay=3 if len(timeouts)==5 else seconds
+                self.assertLessEqual(delay,options['timeout']);now[0]+=delay
+                return values[len(timeouts)-1]
+            self.scope['subprocess']=SimpleNamespace(check_output=decode,DEVNULL=subprocess.DEVNULL)
+            self.assertEqual(self.scope['exact_phrase_cell'](self.glyph('zoo'),self.cell,b'zoo'),accepted)
+            self.assertEqual(timeouts,[10,10,10,10,4] if accepted else [10,10,10,10])
+            self.assertEqual(now[0]-100,39 if accepted else 40)
     def test_unknown_word_clipped_cell_and_blank_pixels_never_request_ocr(self):
         decoder=mock.Mock();self.scope['subprocess']=SimpleNamespace(check_output=decoder,DEVNULL=subprocess.DEVNULL)
         for picture,cell,word in ((self.glyph(),self.cell,b'notabip39word'),(self.glyph(),(-1,0,220,30),b'ill'),(Image.new('RGB',(220,30),'white'),self.cell,b'ill')):

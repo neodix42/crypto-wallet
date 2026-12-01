@@ -663,11 +663,25 @@ def exact_phrase_cell(picture,cell,expected):
     # becomes `bl`). Remove only empty margins, then decode independent modes.
     tight=crop.crop(ink)
     observations=[]
-    for scale,threshold,psm in ((4,False,7),(3,True,7),(4,True,8),(4,False,13)):
+    deadline=time.monotonic()+40 # Original four ten-second decoder limits.
+    def observe(scale,threshold,psm):
         image=tight.point(lambda value:0 if value<160 else 255) if threshold else tight
         image=ImageOps.expand(image.resize((image.width*scale,image.height*scale),Image.Resampling.LANCZOS),border=20,fill=255)
         data=io.BytesIO();image.save(data,format="PNG")
-        value=subprocess.check_output(["tesseract","stdin","stdout","--psm",str(psm),"--user-words",str(wordlist_path),"-c","load_system_dawg=0","-c","load_freq_dawg=0","-c","tessedit_char_whitelist=abcdefghijklmnopqrstuvwxyz"],input=data.getvalue(),stderr=subprocess.DEVNULL,timeout=10).strip()
+        remaining=deadline-time.monotonic()
+        if remaining<=0:return None
+        return subprocess.check_output(["tesseract","stdin","stdout","--psm",str(psm),"--user-words",str(wordlist_path),"-c","load_system_dawg=0","-c","load_freq_dawg=0","-c","tessedit_char_whitelist=abcdefghijklmnopqrstuvwxyz"],input=data.getvalue(),stderr=subprocess.DEVNULL,timeout=min(10,remaining)).strip()
+    for scale,threshold,psm in ((4,False,7),(3,True,7),(4,True,8),(4,False,13)):
+        value=observe(scale,threshold,psm)
+        if value is None:return False
+        if value in word_indices:observations.append(value)
+    if len(observations)<2 and len(set(observations))<=1:
+        # Enlarged glyph segmentation can yield only one dictionary reading
+        # (the public `zoo` fixture). Decode the SAME immutable glyphs once at
+        # native size. Retain every prior valid reading; neither the expected
+        # word nor a checksum chooses, repairs or discards any observation.
+        value=observe(1,False,7)
+        if value is None:return False
         if value in word_indices:observations.append(value)
     # At least two independent observations must match; any competing valid
     # dictionary word is ambiguous and cannot be repaired using the checksum.
