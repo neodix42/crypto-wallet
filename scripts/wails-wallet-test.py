@@ -512,12 +512,28 @@ def public_rows(contrast=False, with_picture=False, with_geometry=False, ocr_sca
     if with_geometry:return rows,captured,geometry
     return (rows,captured) if with_picture else rows
 
-def private_rows(prefix):
+def private_rows(prefix,with_picture=False):
     window,_=desktop.wait(prefix,30)
     desktop.focus(window)
-    x,y,w,h=desktop.prompt_geometry(prefix)
+    if with_picture:
+        # Keep the exact owned dialog identity, pixels and OCR bounds together.
+        # A later line decode may reuse this frame only in RAM; it never takes
+        # a replacement picture or publishes any dialog image or OCR text.
+        desktop.grab_server()
+        try:
+            observed=desktop.dialog_capture()
+            if (not observed or observed[0]!=window
+                or not dialog_heading_matches(observed[1],observed[2],prefix)):
+                raise RuntimeError("Application dialog changed before its immutable OCR capture")
+            desktop.assert_dialog_owner(window)
+            _,captured,geometry=observed
+        finally:desktop.ungrab_server()
+        x,y,w,h=geometry
+        picture=captured.crop((x,y,x+w,y+h)).convert("L")
+    else:
+        x,y,w,h=desktop.prompt_geometry(prefix)
+        picture=desktop.image().crop((x,y,x+w,y+h)).convert("L")
     from PIL import ImageOps
-    picture=desktop.image().crop((x,y,x+w,y+h)).convert("L")
     if appearance["theme"]=="dark":picture=ImageOps.invert(picture)
     data=io.BytesIO()
     picture.resize((w*3,h*3),Image.Resampling.LANCZOS).save(data,format="PNG")
@@ -528,7 +544,7 @@ def private_rows(prefix):
         if len(fields)==12 and fields[11].strip():
             for position in (6,7,8,9):fields[position]=str(int(fields[position])//3)
             rows.append(fields)
-    return rows
+    return (rows,captured,geometry,window) if with_picture else rows
 
 def observed_error_code(rows, expected_codes, operation, reason_fragments):
     # Decode only the code's measured row between its exact Code/Reason
@@ -1448,7 +1464,7 @@ def x11_selection_state():
     return {"focusWindow":focus.value,"selectionOwners":owners}
 
 def address_selection_single_line(context,rows,geometry,diagnostics,picture):
-    # PSM11 occasionally emits overlapping boxes over one rendered address.
+    # PSM6/11 occasionally emit overlapping boxes over one rendered address.
     # Decode only this already guard-checked, immutable public capture again
     # as a single line. No expected clipboard value, glyph repair, fresh
     # screen capture or ignored locator assertion enters this retry.
@@ -1457,11 +1473,12 @@ def address_selection_single_line(context,rows,geometry,diagnostics,picture):
     def fail(code,message):
         retry["failureCode"]=code
         raise RuntimeError(message)
-    if context not in ("overview","wallet"):
+    receive_window=diagnostics.get("receiveCaptureWindow")
+    if context not in ("overview","wallet") and not (context=="receive" and type(receive_window) is int and receive_window>0):
         fail("private_context","Single-line address retry requires a public context")
     if diagnostics.get("window")!=list(geometry):
         fail("window_changed","Single-line address retry window changed")
-    if desktop.secret_window():
+    if context!="receive" and desktop.secret_window():
         fail("private_window","Single-line address retry requires an unchanged public window")
     x,y,w,h=geometry
     column=diagnostics.get("column",[]);center=diagnostics.get("rowCenter")
@@ -1469,6 +1486,18 @@ def address_selection_single_line(context,rows,geometry,diagnostics,picture):
         or not x<column[0]<column[1]<x+w or column[1]-column[0]<80
         or not y<center-20<center+20<y+h or not 0<=x<x+w<=picture.width or not 0<=y<y+h<=picture.height):
         fail("invalid_column","Single-line address retry bounds were invalid")
+    if context=="receive":
+        # Receive is a public address inside the otherwise private modal path.
+        # Classify the immutable source frame and the current exact dialog;
+        # passwords, phrases, stale/foreign windows and arbitrary modal text
+        # never become eligible for the public-address retry or diagnostics.
+        desktop.assert_dialog_owner(receive_window)
+        observed=desktop.dialog_capture()
+        if (not observed or observed[0]!=receive_window or observed[2]!=geometry
+            or not dialog_heading_matches(picture,geometry,"Verify receive address")
+            or not dialog_heading_matches(observed[1],observed[2],"Verify receive address")):
+            fail("receive_changed","Single-line address retry requires the unchanged verified Receive dialog")
+        receive_address_label(rows,geometry)
     boxes=diagnostics.get("eligibleBoxes",[])
     retry["column"]=list(column)
     retry["eligibleBoxCount"]=len(boxes)
@@ -1568,16 +1597,15 @@ def selected_address_copy(context,expected_address):
             raise RuntimeError("Public receive selection lost its exact verified window")
         window,_=desktop.wait("Verify receive address",30)
         private_primary("Verify receive address")
-        geometry=desktop.prompt_geometry("Verify receive address")
+        rows,captured,geometry,window=private_rows("Verify receive address",with_picture=True)
         x,y,_,_=geometry
-        rows=private_rows("Verify receive address")
         rows=[list(row) for row in rows]
         for row in rows:
             row[6]=str(int(row[6])+x);row[7]=str(int(row[7])+y)
     else:
         rows,captured,geometry=public_rows(with_picture=True,with_geometry=True)
         window,_=desktop.wait("CryptoWallet")
-    locator={}
+    locator={"receiveCaptureWindow":window} if context=="receive" else {}
     if context=="overview":
         point=main_row_copy_target(rows,captured,geometry)
         if point is None:
@@ -1594,7 +1622,7 @@ def selected_address_copy(context,expected_address):
     try:
         try:point=address_selection_target(context,rows,geometry,locator)
         except RuntimeError as error:
-            if context=="receive" or str(error)!="Overlapping public address OCR chunks were ambiguous":raise
+            if str(error)!="Overlapping public address OCR chunks were ambiguous":raise
             rows=address_selection_single_line(context,rows,geometry,locator,captured)
             point=address_selection_target(context,rows,geometry,locator)
     except Exception:

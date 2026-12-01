@@ -926,7 +926,7 @@ class WailsMainRowCopy(unittest.TestCase):
 class WailsPublicKeyboardCopy(unittest.TestCase):
     def setUp(self):
         tree=ast.parse((ROOT/'scripts/wails-wallet-test.py').read_text())
-        names=('address_phrase_bounds','receive_address_label','address_selection_target','address_selection_single_line','native_copy_shortcut','public_words_position','wallet_page_visible','account_overview_headers','account_overview_visible')
+        names=('address_phrase_bounds','receive_address_label','address_selection_target','address_selection_single_line','private_rows','native_copy_shortcut','public_words_position','wallet_page_visible','account_overview_headers','account_overview_visible')
         functions=[node for node in tree.body if isinstance(node,ast.FunctionDef) and node.name in names]
         self.desktop=SimpleNamespace(d=object(),secret_window=mock.Mock(return_value=False))
         self.clock=SimpleNamespace(sleep=mock.Mock())
@@ -1113,6 +1113,101 @@ class WailsPublicKeyboardCopy(unittest.TestCase):
         self.assertEqual(self.target('overview',retried,self.geometry),point)
         self.assertEqual(diagnostic['singleLineRetry']['psm'],7)
         self.assertEqual(rows[-1][11],self.address)
+
+    def test_verified_receive_retry_redecodes_the_reported_overlapping_boxes(self):
+        from PIL import ImageFont
+        geometry=(280,194,1040,712)
+        picture=Image.new('RGB',(1600,1100),'white');draw=ImageDraw.Draw(picture)
+        font=ImageFont.truetype('/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf',18)
+        draw.text((320,567),self.address,font=font,fill=(23,35,53))
+        rows=[self.word('Receive',308,521,75),self.word('address',391,521,57),
+              self.word(self.address,320,571,460),self.word('111l11',708,569,73)]
+        rows[-2][9]='14';rows[-1][9]='21'
+        diagnostic={'receiveCaptureWindow':17}
+        with self.assertRaisesRegex(RuntimeError,'Overlapping public address'):
+            self.target('receive',rows,geometry,diagnostic)
+        self.assertEqual(diagnostic['eligibleBoxes'],[[320,571,460,14],[708,569,73,21]])
+        self.desktop.dialog_capture=mock.Mock(return_value=(17,picture,geometry))
+        self.desktop.assert_dialog_owner=mock.Mock()
+        self.desktop.image=mock.Mock(side_effect=AssertionError('retry must reuse the original frame'))
+        self.scope.update(io=io,Image=Image,subprocess=subprocess,
+                          dialog_heading_matches=mock.Mock(return_value=True))
+        retried=self.scope['address_selection_single_line']('receive',rows,geometry,diagnostic,picture)
+        self.assertEqual(diagnostic['singleLineRetry']['glyphEnvelope'],[320,569,781,590])
+        point=self.target('receive',retried,geometry,diagnostic)
+        self.assertTrue(320<=point[0]<=781);self.assertTrue(569<=point[1]<=590)
+        self.desktop.assert_dialog_owner.assert_called_once_with(17)
+        self.desktop.image.assert_not_called()
+        self.assertNotIn(self.address,json.dumps(diagnostic))
+
+    def test_receive_retry_rejects_unverified_stale_foreign_and_private_dialogs_before_ocr(self):
+        rows,_=self.fixture('receive');base={'receiveCaptureWindow':17}
+        self.target('receive',rows,self.geometry,base)
+        picture=Image.new('RGB',(1600,1100),'white')
+        decoder=mock.Mock(side_effect=AssertionError('invalid dialog must not reach OCR'))
+        heading=mock.Mock(return_value=True)
+        self.desktop.assert_dialog_owner=mock.Mock()
+        self.desktop.dialog_capture=mock.Mock()
+        self.scope.update(io=io,Image=Image,dialog_heading_matches=heading,
+                          subprocess=SimpleNamespace(check_output=decoder,DEVNULL=subprocess.DEVNULL))
+        variants=[('missing_identity',{},(17,picture,self.geometry),[True,True]),
+                  ('missing_dialog',base,None,[True,True]),
+                  ('foreign_window',base,(18,picture,self.geometry),[True,True]),
+                  ('moved_dialog',base,(17,picture,(81,100,1440,900)),[True,True]),
+                  ('private_source',base,(17,picture,self.geometry),[False,True]),
+                  ('private_current',base,(17,picture,self.geometry),[True,False])]
+        for kind,source,observed,matches in variants:
+            diagnostic=dict(base);diagnostic.update(source)
+            if kind=='missing_identity':diagnostic.pop('receiveCaptureWindow')
+            self.desktop.dialog_capture.return_value=observed;heading.side_effect=matches
+            with self.subTest(kind=kind),self.assertRaisesRegex(RuntimeError,'public context|verified Receive'):
+                self.scope['address_selection_single_line']('receive',rows,self.geometry,diagnostic,picture)
+        decoder.assert_not_called()
+
+    def test_receive_retry_rejects_wrong_body_label_and_separate_glyph_runs(self):
+        rows,_=self.fixture('receive');picture=Image.new('RGB',(1600,1100),'white')
+        self.desktop.dialog_capture=mock.Mock(return_value=(17,picture,self.geometry))
+        self.desktop.assert_dialog_owner=mock.Mock()
+        decoder=mock.Mock(side_effect=AssertionError('foreign run must not reach OCR'))
+        self.scope.update(io=io,Image=Image,dialog_heading_matches=mock.Mock(return_value=True),
+                          subprocess=SimpleNamespace(check_output=decoder,DEVNULL=subprocess.DEVNULL))
+        base={'receiveCaptureWindow':17};self.target('receive',rows,self.geometry,base)
+        wrong=[row for row in rows if row[11] not in ('Receive','address')]
+        with self.assertRaisesRegex(RuntimeError,'body label'):
+            self.scope['address_selection_single_line']('receive',wrong,self.geometry,dict(base),picture)
+        diagnostic=dict(base);diagnostic['eligibleBoxes']=[*base['eligibleBoxes'],[1300,550,40,18]]
+        with self.assertRaisesRegex(RuntimeError,'unique address run'):
+            self.scope['address_selection_single_line']('receive',rows,self.geometry,diagnostic,picture)
+        self.desktop.assert_dialog_owner.side_effect=RuntimeError('foreign application process')
+        with self.assertRaisesRegex(RuntimeError,'foreign application'):
+            self.scope['address_selection_single_line']('receive',rows,self.geometry,dict(base),picture)
+        decoder.assert_not_called()
+
+    def test_immutable_private_rows_binds_pixels_geometry_and_owned_dialog_in_one_capture(self):
+        picture=Image.new('RGB',(1600,1100),'white')
+        self.desktop.wait=mock.Mock(return_value=(17,'CryptoWallet'))
+        self.desktop.focus=mock.Mock();self.desktop.grab_server=mock.Mock();self.desktop.ungrab_server=mock.Mock()
+        self.desktop.dialog_capture=mock.Mock(return_value=(17,picture,self.geometry))
+        self.desktop.assert_dialog_owner=mock.Mock()
+        self.desktop.image=mock.Mock(side_effect=AssertionError('OCR must not capture a later frame'))
+        decoder=mock.Mock(return_value=b'header\n5\t1\t1\t1\t1\t1\t24\t33\t2100\t54\t99\t0x11111111\n')
+        heading=mock.Mock(return_value=True)
+        self.scope.update(io=io,Image=Image,appearance={'theme':'light'},dialog_heading_matches=heading,
+                          subprocess=SimpleNamespace(check_output=decoder,DEVNULL=subprocess.DEVNULL))
+        rows,captured,geometry,window=self.scope['private_rows']('Verify receive address',with_picture=True)
+        self.assertIs(captured,picture);self.assertEqual(geometry,self.geometry);self.assertEqual(window,17)
+        self.assertEqual(rows[0][6:10],['8','11','700','18'])
+        heading.assert_called_once_with(picture,self.geometry,'Verify receive address')
+        self.desktop.assert_dialog_owner.assert_called_once_with(17)
+        self.desktop.grab_server.assert_called_once();self.desktop.ungrab_server.assert_called_once()
+        self.desktop.image.assert_not_called();decoder.assert_called_once()
+        for kind,observed,matches in [('absent',None,True),('foreign',(18,picture,self.geometry),True),
+                                     ('private',(17,picture,self.geometry),False)]:
+            self.desktop.dialog_capture.return_value=observed;heading.return_value=matches
+            decoder.reset_mock();self.desktop.ungrab_server.reset_mock()
+            with self.subTest(kind=kind),self.assertRaisesRegex(RuntimeError,'immutable OCR capture'):
+                self.scope['private_rows']('Verify receive address',with_picture=True)
+            decoder.assert_not_called();self.desktop.ungrab_server.assert_called_once()
     def test_retry_uses_the_whole_eligible_glyph_union_and_excludes_the_field_border(self):
         from PIL import ImageFont
         picture=Image.new('RGB',(1600,1100),'white');draw=ImageDraw.Draw(picture)
