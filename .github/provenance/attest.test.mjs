@@ -5,6 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import {createHash, generateKeyPairSync, sign, verify} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
+import {createServer} from 'node:http';
+import {createRequire} from 'node:module';
 import {signRelease} from './attest.mjs';
 
 // Transport stubs are not publisher signatures. Existing Python regressions
@@ -162,4 +164,76 @@ test('pinned Sigstore core keeps DSSE UTF-8 types bound through the actual bundl
   const signature = sign('sha256', plain, privateKey);
   assert.ok(verify('sha256', plain, publicKey, signature));
   assert.equal(verify('sha256', unicode, publicKey, signature), false);
+});
+
+async function localSigningTransport(t, handler) {
+  // Resolve the real transport from the pinned signer, including the scoped
+  // cache override. All requests stay on this disposable loopback server;
+  // no OIDC, certificate, timestamp, token or publishing service is used.
+  const require = createRequire(import.meta.url);
+  const signingRequire = createRequire(require.resolve('@sigstore/sign'));
+  const fetch = signingRequire('make-fetch-happen');
+  const cachePath = await fs.mkdtemp(path.join(os.tmpdir(), 'wallet-provenance-cache-'));
+  t.after(() => fs.rm(cachePath, {recursive: true, force: true}));
+  const server = createServer(handler);
+  await new Promise((resolve, reject) => {server.once('error', reject); server.listen(0, '127.0.0.1', resolve);});
+  t.after(() => new Promise((resolve, reject) => {
+    server.close(error => error ? reject(error) : resolve());
+    server.closeAllConnections();
+  }));
+  return {fetch: fetch.defaults({cachePath, retry: 0}), url: `http://127.0.0.1:${server.address().port}`};
+}
+
+test('actual signing transport preserves cache miss, hit and conditional revalidation', {timeout: 10000}, async t => {
+  let freshReads = 0; let validationReads = 0; let conditionalReads = 0;
+  const {fetch, url} = await localSigningTransport(t, (request, response) => {
+    if (request.url === '/fresh') {
+      freshReads++;
+      response.writeHead(200, {'cache-control': 'public, max-age=3600'});
+      response.end('public cache fixture');
+    } else if (request.url === '/revalidate') {
+      validationReads++;
+      if (request.headers['if-none-match'] === '"public-version-1"') {
+        conditionalReads++;
+        response.writeHead(304, {etag: '"public-version-1"', 'cache-control': 'public, max-age=0'});
+        response.end();
+      } else {
+        response.writeHead(200, {etag: '"public-version-1"', 'cache-control': 'public, max-age=0'});
+        response.end('public revalidated fixture');
+      }
+    } else {response.writeHead(404); response.end();}
+  });
+  assert.equal(await (await fetch(`${url}/fresh`)).text(), 'public cache fixture');
+  assert.equal(freshReads, 1);
+  assert.equal(await (await fetch(`${url}/fresh`, {cache: 'only-if-cached'})).text(), 'public cache fixture');
+  assert.equal(freshReads, 1, 'a cache hit must not make another HTTP request');
+  assert.equal(await (await fetch(`${url}/revalidate`)).text(), 'public revalidated fixture');
+  const validated = await fetch(`${url}/revalidate`, {cache: 'no-cache'});
+  assert.equal(validated.status, 200);
+  assert.equal(await validated.text(), 'public revalidated fixture');
+  assert.equal(validationReads, 2); assert.equal(conditionalReads, 1);
+});
+
+test('actual signing transport keeps retries bounded, times out and never retries POST', {timeout: 10000}, async t => {
+  let getReads = 0; let postReads = 0; let stalledReads = 0;
+  const {fetch, url} = await localSigningTransport(t, (request, response) => {
+    if (request.url === '/retry') {
+      getReads++;
+      response.writeHead(getReads === 1 ? 503 : 200, {'cache-control': 'no-store'});
+      response.end(getReads === 1 ? 'public temporary failure' : 'public retry success');
+    } else if (request.url === '/post') {
+      postReads++; request.resume(); response.writeHead(503); response.end('public POST failure');
+    } else if (request.url === '/stall') {
+      stalledReads++; // Deliberately send no headers; the finite client timeout must reject.
+    } else {response.writeHead(404); response.end();}
+  });
+  const retry = {retries: 1, minTimeout: 1, maxTimeout: 1, factor: 1};
+  const retried = await fetch(`${url}/retry`, {cache: 'no-store', retry});
+  assert.equal(retried.status, 200); assert.equal(await retried.text(), 'public retry success');
+  assert.equal(getReads, 2);
+  const post = await fetch(`${url}/post`, {method: 'POST', body: 'public POST body', retry});
+  assert.equal(post.status, 503); await post.text(); assert.equal(postReads, 1);
+  await assert.rejects(fetch(`${url}/stall`, {cache: 'no-store', timeout: 100, retry: 0}), error =>
+    error.name === 'FetchError' && (error.type === 'request-timeout' || error.code === 'ERESPONSETIMEOUT'));
+  assert.equal(stalledReads, 1);
 });
