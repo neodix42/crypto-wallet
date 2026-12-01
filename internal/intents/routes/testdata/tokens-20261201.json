@@ -1,0 +1,176 @@
+[
+  {
+    "assetId": "nep141:eth.omft.near",
+    "decimals": 18,
+    "blockchain": "eth",
+    "symbol": "ETH",
+    "price": 1,
+    "priceUpdatedAt": "2000-01-01T00:00:00Z"
+  },
+  {
+    "assetId": "nep141:eth-0xdac17f958d2ee523a2206206994597c13d831ec7.omft.near",
+    "decimals": 6,
+    "blockchain": "eth",
+    "symbol": "USDT",
+    "contractAddress": "0xdAC17F958D2ee523a2206206994597C13D831ec7",
+    "price": 1,
+    "priceUpdatedAt": "2000-01-01T00:00:00Z"
+  },
+  {
+    "assetId": "nep141:eth-0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48.omft.near",
+    "decimals": 6,
+    "blockchain": "eth",
+    "symbol": "USDC",
+    "contractAddress": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+    "price": 1,
+    "priceUpdatedAt": "2000-01-01T00:00:00Z"
+  },
+  {
+    "assetId": "nep141:arb.omft.near",
+    "decimals": 18,
+    "blockchain": "arb",
+    "symbol": "ETH",
+    "price": 1,
+    "priceUpdatedAt": "2000-01-01T00:00:00Z"
+  },
+  {
+    "assetId": "nep141:arb-0x912ce59144191c1204e64559fe8253a0e49e6548.omft.near",
+    "decimals": 18,
+    "blockchain": "arb",
+    "symbol": "ARB",
+    "contractAddress": "0x912CE59144191C1204E64559FE8253a0e49E6548",
+    "price": 1,
+    "priceUpdatedAt": "2000-01-01T00:00:00Z"
+  },
+  {
+    "assetId": "nep141:arb-0xaf88d065e77c8cc2239327c5edb3a432268e5831.omft.near",
+    "decimals": 6,
+    "blockchain": "arb",
+    "symbol": "USDC",
+    "contractAddress": "0xaf88d065e77c8cC2239327C5EDb3A432268e5831",
+    "price": 1,
+    "priceUpdatedAt": "2000-01-01T00:00:00Z"
+  },
+  {
+    "assetId": "nep141:arb-0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9.omft.near",
+    "decimals": 6,
+    "blockchain": "arb",
+    "symbol": "USDT0",
+    "contractAddress": "0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9",
+    "price": 1,
+    "priceUpdatedAt": "2000-01-01T00:00:00Z"
+  },
+  {
+    "assetId": "nep141:base.omft.near",
+    "decimals": 18,
+    "blockchain": "base",
+    "symbol": "ETH",
+    "price": 1,
+    "priceUpdatedAt": "2000-01-01T00:00:00Z"
+  },
+  {
+    "assetId": "nep141:base-0x833589fcd6edb6e08f4c7c32d4f71b54bda02913.omft.near",
+    "decimals": 6,
+    "blockchain": "base",
+    "symbol": "USDC",
+    "contractAddress": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+    "price": 1,
+    "priceUpdatedAt": "2000-01-01T00:00:00Z"
+  },
+  {
+    "assetId": "nep141:wrap.near",
+    "decimals": 24,
+    "blockchain": "near",
+    "symbol": "NEAR",
+    "contractAddress": "wrap.near",
+    "price": 1,
+    "priceUpdatedAt": "2000-01-01T00:00:00Z"
+  },
+  {
+    "assetId": "nep141:17208628f84f5d6ad33f0da3bbbeb27ffcb398eac501a31bd6ad2011e36133a1",
+    "decimals": 6,
+    "blockchain": "near",
+    "symbol": "USDC",
+    "contractAddress": "17208628f84f5d6ad33f0da3bbbeb27ffcb398eac501a31bd6ad2011e36133a1",
+    "price": 1,
+    "priceUpdatedAt": "2000-01-01T00:00:00Z"
+  },
+  {
+    "assetId": "nep141:usdt.tether-token.near",
+    "decimals": 6,
+    "blockchain": "near",
+    "symbol": "USDt",
+    "contractAddress": "usdt.tether-token.near",
+    "price": 1,
+    "priceUpdatedAt": "2000-01-01T00:00:00Z"
+  },
+  {
+    "assetId": "nep245:v2_1.omni.hot.tg:1117_",
+    "decimals": 9,
+    "blockchain": "ton",
+    "symbol": "GRAM",
+    "price": 1,
+    "priceUpdatedAt": "2000-01-01T00:00:00Z"
+  },
+  {
+    "assetId": "nep245:v2_1.omni.hot.tg:1117_3tsdfyziyc7EJbP2aULWSKU4toBaAcN4FdTgfm5W1mC4ouR",
+    "decimals": 6,
+    "blockchain": "ton",
+    "symbol": "USDT",
+    "contractAddress": "0:b113a994b5024a16719f69139328eb759596c38a25f59028b146fecdc3621dfe",
+    "price": 1,
+    "priceUpdatedAt": "2000-01-01T00:00:00Z"
+  },
+  {
+    "assetId": "nep141:btc.omft.near",
+    "decimals": 8,
+    "blockchain": "btc",
+    "symbol": "BTC",
+    "price": 1,
+    "priceUpdatedAt": "2000-01-01T00:00:00Z"
+  },
+  {
+    "assetId": "nep141:aptos.omft.near",
+    "decimals": 8,
+    "blockchain": "aptos",
+    "symbol": "APT",
+    "price": 1,
+    "priceUpdatedAt": "2000-01-01T00:00:00Z"
+  },
+  {
+    "assetId": "1cs_v1:hypercore:hip1:0x6d1e7cde53ba9467b783cb7c530ce054",
+    "decimals": 8,
+    "blockchain": "hypercore",
+    "symbol": "USDC",
+    "contractAddress": "0x6d1e7cde53ba9467b783cb7c530ce054",
+    "price": 1,
+    "priceUpdatedAt": "2000-01-01T00:00:00Z"
+  },
+  {
+    "assetId": "1cs_v1:hypercore:erc20:0xb88339CB7199b77E23DB6E890353E22632Ba630f",
+    "decimals": 6,
+    "blockchain": "hypercore",
+    "symbol": "USDC",
+    "contractAddress": "0xb88339CB7199b77E23DB6E890353E22632Ba630f",
+    "price": 1,
+    "priceUpdatedAt": "2000-01-01T00:00:00Z"
+  },
+  {
+    "assetId": "nep141:eth.bridge.near",
+    "decimals": 18,
+    "blockchain": "near",
+    "symbol": "ETH",
+    "contractAddress": "eth.bridge.near",
+    "price": 1,
+    "priceUpdatedAt": "2000-01-01T00:00:00Z"
+  },
+  {
+    "assetId": "nep141:nbtc.bridge.near",
+    "decimals": 8,
+    "blockchain": "near",
+    "symbol": "BTC",
+    "contractAddress": "nbtc.bridge.near",
+    "price": 1,
+    "priceUpdatedAt": "2000-01-01T00:00:00Z"
+  }
+]

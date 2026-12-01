@@ -25,6 +25,8 @@ import (
 	"localwallet/internal/chains/near"
 	"localwallet/internal/chains/ton"
 	"localwallet/internal/derivation"
+	"localwallet/internal/intents"
+	"localwallet/internal/intents/oneclick"
 	"localwallet/internal/journal"
 	"localwallet/internal/model"
 	"localwallet/internal/qr"
@@ -58,6 +60,8 @@ type Engine struct {
 	automaticSwap            *automaticSwapAuthorization
 	automaticDepositSigning  *automaticSwapAuthorization
 	automaticPreparing       *automaticSwapAuthorization
+	intentsVerify            func([]byte) (oneclick.QuoteResponse, error) // trusted Go test seam; never IPC-configurable
+	intentsNow               func() time.Time
 }
 type Snapshot struct {
 	Locked             bool                      `json:"locked"`
@@ -73,7 +77,7 @@ type Snapshot struct {
 }
 
 func New(f *vault.Files, ui UI, adapters []model.Adapter) *Engine {
-	return &Engine{Files: f, UI: ui, Adapters: adapters, parameters: vault.Default}
+	return NewWithServices(f, ui, adapters, Services{})
 }
 func ID() string {
 	var b [16]byte
@@ -739,6 +743,10 @@ func (e *Engine) ChangePassword() error {
 	return e.persist()
 }
 func (e *Engine) Prepare(p model.Plan) error {
+	return e.prepareWithIntents(p, nil)
+}
+
+func (e *Engine) prepareWithIntents(p model.Plan, intent *vault.IntentsSwap) error {
 	encoded, err := json.Marshal(p)
 	if err != nil {
 		return ErrDenied
@@ -771,6 +779,9 @@ func (e *Engine) Prepare(p model.Plan) error {
 		}
 	}
 	e.data.Operations = append(e.data.Operations, journal.Operation{Plan: p, Digest: journal.Digest(p), State: "PREPARED", CreatedAt: time.Now().Unix()})
+	if intent != nil {
+		e.data.Intents = append(e.data.Intents, *intent)
+	}
 	return e.persist()
 }
 
@@ -783,6 +794,14 @@ func (e *Engine) canAuthorize() bool {
 func (e *Engine) Sign(id string) (model.Signed, error) {
 	if !e.canAuthorize() {
 		return model.Signed{}, ErrDenied
+	}
+	intent, intentQuote, intentErr := e.intentsSigning(id)
+	if intentErr != nil {
+		return model.Signed{}, intentErr
+	}
+	var approvedIntent []byte
+	if intent != nil {
+		approvedIntent, _ = json.Marshal(intent.Binding)
 	}
 	deposit := e.bybitDepositSigning
 	if deposit != nil {
@@ -847,6 +866,11 @@ func (e *Engine) Sign(id string) (model.Signed, error) {
 		summary := fmt.Sprintf("Network: %s\nSource: %s\nDestination: %s\nAsset identity: %s\n%s: %s\n%s: %s %s\nNonce/sequence: %s\nExpiry (Unix): %d\nMemo: %q\nExact chain effects:\n%s", p.Account.Network, p.Account.Address, p.Recipient, p.Asset, amountLabel, p.Amount, feeLabel, p.MaxFee, p.FeeAsset, p.Nonce, p.Expires, p.Memo, nativeEffects(p))
 		summary += e.tokenApproval(p)
 		summary += e.nearTokenApproval(p)
+		if intent != nil {
+			approvalTitle = "Authorize exact Near intents swap — Go signer"
+			summary += intentsApproval(intent, intentQuote)
+			summary += "\n" + intents.EndUserTerms
+		}
 		if deposit != nil {
 			approvalTitle = "Authorize exact Bybit deposit — Go signer"
 			summary = "Deposit to Bybit Funding\nBybit endpoint: " + deposit.endpoint + "\n" + summary
@@ -886,6 +910,16 @@ func (e *Engine) Sign(id string) (model.Signed, error) {
 		}
 		if p.Expires <= time.Now().Unix() || !e.canAuthorize() || journal.Digest(p) != o.Digest || journal.Digest(o.Plan) != o.Digest {
 			return model.Signed{}, e.cancelOperation(o)
+		}
+		if intent != nil {
+			current, _, checkErr := e.intentsSigning(id)
+			var currentBinding []byte
+			if current != nil {
+				currentBinding, _ = json.Marshal(current.Binding)
+			}
+			if checkErr != nil || current == nil || !bytes.Equal(approvedIntent, currentBinding) {
+				return model.Signed{}, e.cancelOperation(o)
+			}
 		}
 		adapter, err = e.adapter(p.Account.Network)
 		if err != nil || adapter.ValidatePlan(p) != nil {

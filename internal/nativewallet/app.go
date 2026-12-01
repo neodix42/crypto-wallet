@@ -78,6 +78,7 @@ type App struct {
 	state                                 snapshot
 	wizard                                *exchangeWizardUI
 	autoSwap                              *bybitAutomaticSwapUI
+	intents                               *intentsUI
 	networks                              []model.Network
 	marketPrices                          marketdata.Snapshot
 	marketPricesLoading                   bool
@@ -287,6 +288,7 @@ func (a *App) privatePrompt(raw json.RawMessage) error {
 	return nil
 }
 func (a *App) close() {
+	a.stopIntentsReads()
 	a.stopFreeObservationReads()
 	a.stopBalanceRefresh(false)
 	a.clearStakingPortfolio()
@@ -305,6 +307,7 @@ func (a *App) close() {
 	a.ui.Close()
 }
 func (a *App) lock() {
+	a.stopIntentsReads()
 	a.stopFreeObservationReads()
 	a.errorQueue = nil
 	a.stopBalanceRefresh(false)
@@ -339,6 +342,7 @@ func (a *App) lock() {
 	a.exchange = nil
 	a.wizard = nil
 	a.autoSwap = nil
+	a.intents = nil
 	a.clearAddressBook()
 	a.quote = nil
 	a.chain = model.HistoryPage{}
@@ -351,7 +355,7 @@ func (a *App) lock() {
 	a.active = "group/0"
 	for key := range a.fields {
 		lower := strings.ToLower(key)
-		if strings.Contains(lower, "recipient") || strings.Contains(lower, "amount") || strings.Contains(lower, "memo") || strings.HasPrefix(key, "wizard") || strings.HasPrefix(key, "free") || strings.HasPrefix(key, "autoSwap") || key == "bybitScreen" || key == "exchangeMode" || strings.HasPrefix(key, "stakingAmount/") {
+		if strings.Contains(lower, "recipient") || strings.Contains(lower, "amount") || strings.Contains(lower, "memo") || strings.HasPrefix(key, "wizard") || strings.HasPrefix(key, "free") || strings.HasPrefix(key, "autoSwap") || strings.HasPrefix(key, "intents") || key == "bybitScreen" || key == "exchangeMode" || strings.HasPrefix(key, "stakingAmount/") {
 			delete(a.fields, key)
 		}
 	}
@@ -377,10 +381,15 @@ func (a *App) tick() {
 		a.render()
 	}
 	a.refreshMarketPrices()
+	a.purgeIntentsReadMetadata()
 	if a.busy || a.background || len(a.errorQueue) > 0 {
 		return
 	}
 	if a.nextBybitAutomaticSwap() {
+		return
+	}
+	if a.active == "intents" {
+		a.nextIntentsRead()
 		return
 	}
 	if a.bybitAutomaticScreen() && a.active == "exchange" {
@@ -450,6 +459,20 @@ func safeError(err error) string {
 		return message
 	}
 	switch code {
+	case "INTENTS_MAINNET_REQUIRED":
+		return "Near intents requires the mainnet wallet profile. No swap payment was prepared."
+	case "INTENTS_STORAGE_REQUIRED":
+		return "The selected NEAR token wallet needs storage registration. Use the separate paying or receiving token registration button and approve its exact native operation, then request a fresh swap quote. No swap deposit was sent."
+	case "INTENTS_ROUTE_UNAVAILABLE":
+		return "The selected asset, network, receiving route or refund route is unavailable or does not match its reviewed identity. Choose a supported route and refresh the public assets list."
+	case "INTENTS_SIGNATURE_INVALID":
+		return "The 1Click quote signature could not be verified. Do not approve a replacement payment to work around this result. Existing original operations remain available for status checks."
+	case "INTENTS_QUOTE_EXPIRED":
+		return "This Near intents quote expired. Get a fresh dry quote before a new explicit review. Check any existing original payment before starting another."
+	case "INTENTS_QUOTE_CHANGED":
+		return "The fresh executable quote no longer meets the reviewed amount or minimum. Get a fresh dry quote and review its terms before approving a new payment."
+	case "INTENTS_STATE_INVALID":
+		return "The Near intents workflow could not be matched to its exact owned wallets, quote or original payment. Open its saved record and check the original state before another payment."
 	case "PASSWORD_POLICY":
 		return "Use an app password of 12–4096 UTF-8 bytes. The password protects this installation and is handled locally."
 	case "PASSWORD_MISMATCH":
@@ -504,6 +527,7 @@ func (a *App) workWithFeedback(title string, fn func(uint64) (func(), error), fe
 		return
 	}
 	a.pausePendingPayments()
+	a.stopIntentsReads()
 	a.stopFreeObservationReads()
 	a.stopStakingPortfolio(true)
 	a.stopBalanceRefresh(true)
@@ -646,6 +670,15 @@ func readAccounts(core backend, g uint64) (snapshot, error) {
 	return first, nil
 }
 func (a *App) applySnapshot(state snapshot, networks []model.Network) {
+	if state.Locked {
+		a.stopIntentsReads()
+		a.intents = nil
+		for key := range a.fields {
+			if strings.HasPrefix(key, "intents") {
+				delete(a.fields, key)
+			}
+		}
+	}
 	a.pausePendingPayments()
 	if state.Locked {
 		a.clearPendingInbox()
@@ -1084,6 +1117,7 @@ func (a *App) event(e webui.Event) {
 		return
 	}
 	if e.ID == "tab" {
+		a.stopIntentsReads()
 		a.stopFreeObservationReads()
 		a.invalidatePaymentQuote()
 		if e.Value == "settings" && strings.HasPrefix(a.active, "wallet/") {
@@ -1131,6 +1165,9 @@ func (a *App) event(e webui.Event) {
 	}
 	if strings.HasPrefix(e.ID, "field/") {
 		key := strings.TrimPrefix(e.ID, "field/")
+		if a.intentsField(key, e.Value) {
+			return
+		}
 		if strings.HasPrefix(key, "stakingPoolPreset/") {
 			account, ok := a.account(strings.TrimPrefix(key, "stakingPoolPreset/"))
 			if !ok || account.Family != "near" || account.Network != "near-mainnet" || e.Value != "" && e.Value != astroStakersMainnet && e.Value != atomicNodesMainnet {
@@ -1230,6 +1267,9 @@ func (a *App) event(e webui.Event) {
 		return
 	}
 	if a.busy {
+		return
+	}
+	if a.intentsAction(e.ID, e.Value) {
 		return
 	}
 	if a.bybitAutomaticSwapAction(e.ID) {
@@ -1885,7 +1925,7 @@ func (a *App) view() webui.View {
 			view.Pages = append(view.Pages, a.walletPage(account))
 		}
 	}
-	view.Pages = append(view.Pages, webui.Page{ID: "exchange", Title: "Exchange", Nodes: a.exchangePage()}, webui.Page{ID: "addressbook", Title: "Address book", Nodes: a.addressBookPage()}, webui.Page{ID: "settings", Title: "Settings", Nodes: a.settingsPage()})
+	view.Pages = append(view.Pages, webui.Page{ID: "intents", Title: "Near intents", Nodes: a.intentsPage()}, webui.Page{ID: "exchange", Title: "Exchange", Nodes: a.exchangePage()}, webui.Page{ID: "addressbook", Title: "Address book", Nodes: a.addressBookPage()}, webui.Page{ID: "settings", Title: "Settings", Nodes: a.settingsPage()})
 	found := false
 	for _, page := range view.Pages {
 		found = found || page.ID == view.Active

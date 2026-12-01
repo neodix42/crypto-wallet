@@ -39,6 +39,7 @@ mode.add_argument("--history-layout-only", action="store_true", help="Actual off
 mode.add_argument("--arbitrum-copy-only", action="store_true", help="Targeted repeated Arbitrum receive-copy diagnostics after disposable public-fixture import; no spending or public RPC")
 mode.add_argument("--appearance-only", action="store_true", help="Targeted actual appearance persistence, Enter unlock and private Bybit credential layout; cancels custody confirmation without connecting")
 mode.add_argument("--exchange-only", action="store_true", help="Actual disconnected Bybit compact balances on five steps, default-hidden network catalogue and explicit Load control, zero-balance filter, selectable-asset guards and amount validation; no credentials or funds")
+mode.add_argument("--near-intents-only", action="store_true", help="Actual isolated Near intents header/navigation/owned form and lock checks; no successful provider response, quote or payment")
 mode.add_argument("--automatic-swap-only", action="store_true", help="Focused actual disconnected Automatic Swap form, five manual steps, lazy inventory Load controls and recent swaps; existing deadlines, no credentials or funds")
 mode.add_argument("--recovery-layout-only", action="store_true", help="Targeted actual 24-word authenticated backup, initial Copy phrase visibility and small-workarea layout after public-fixture import")
 mode.add_argument("--main-row-copy-only", action="store_true", help="Targeted actual main-account Ethereum row icon and direct address copy using a public disposable phrase; no wallet opening, RPC service or payment")
@@ -80,6 +81,9 @@ if args.exchange_only:
 if args.automatic_swap_only:
     report["scope"]="Focused actual uninstrumented offline X11 Bybit Automatic Swap on a disposable public phrase: default five-step manual navigation, default-hidden assets/networks catalogue and owned explicit Load controls on Deposit/Withdraw, disconnected Recent swaps, owned source selectors, searchable Spot markets with explicit empty-catalogue state, independent Buy/Sell direction, original return-address field, decimal precision guards, inert disconnected Estimate and return to all five manual steps. Existing time bounds are unchanged. This focused mode omits the separate legacy draft/Buy/Sell matrix and three wallet-return roundtrips. No API credential, provider response, successful balance, quote or funds are fabricated."
     report["notRun"].extend(["Authenticated automatic swap quote, approval and funded execution", "Legacy full Exchange draft/Buy/Sell matrix and three wallet-return roundtrips (separate --exchange-only scope)", "Generated-root all-wallet recovery (targeted Automatic Swap mode)"])
+if args.near_intents_only:
+    report["scope"]="Actual uninstrumented offline X11 Near intents navigation on an isolated disposable public phrase: one exact top-right header button alongside Import, owned input/output wallet and asset controls, receiving/refund addresses, maximum slippage, repeated pointer/keyboard opening without duplicate pages or Exchange, root return, ordinary lock/unlock and public unavailable-read state. No provider success, quote, approval or payment is fabricated."
+    report["notRun"].extend(["Live 1Click asset availability and funded cross-chain execution", "Generated-root all-wallet recovery (targeted Near intents mode)"])
 if args.main_row_copy_only:
     report["scope"]="Targeted actual Ethereum main-account copy icon, measured public button geometry and direct native copying of the displayed public address using the disposable abandon/about phrase. The Copy icon must keep the account overview open, avoid wallet confirmation and copy the exact independent fixture address. Its separate QR icon opens the Go-owned address dialog; one Close action and Escape both dismiss without errors or clipboard changes. No RPC response, private phrase or transaction is mocked."
     report["notRun"].append("Generated-root setup, backup and exact nine-wallet address comparison (main-row-copy-only mode)")
@@ -791,7 +795,12 @@ def click(words, top=False, last=False, button=1):
             actual = [r[11].lower().strip("·.,:") for r in segment]
             if actual != wanted or not all(r[1:5] == row[1:5] for r in segment):
                 continue
-            _, main_y, _, _ = desktop.geometry(desktop.wait("CryptoWallet")[0])
+            main_x, main_y, main_w, main_h = desktop.geometry(desktop.wait("CryptoWallet")[0])
+            if words in ("Ethereum","Base","HyperEVM","HyperCore","NEAR","Aptos","Arbitrum","TON","Bitcoin"):
+                xx,yy,width,height=(int(row[index]) for index in (6,7,8,9))
+                # Network navigation belongs to an owned wallet row or tab.
+                # The Near token in the Near intents header is another action.
+                if not main_x<xx<xx+width<main_x+main_w or not main_y+77<yy<yy+height<main_y+main_h-31:continue
             if top and int(row[7]) > main_y + 260:
                 continue
             matches.append(row)
@@ -3457,6 +3466,138 @@ def exchange_automatic_swap_campaign():
     report["automaticSwapDisconnectedUI"]={"sourceNetworkAndAssetSelectors":True,"searchableSpotMarket":True,"emptyUnverifiedCatalogueExplicit":True,"localMarketSearch":"BTC","directionChoices":["Buy","Sell"],"withdrawalNetworkAndWalletControls":{label:[list(box) for box in boxes] for label,boxes in destination_controls.items()},"destinationOrEligibilityFabricated":False,"amountPrecisionRejected":True,"disconnectedEstimateInert":True,"estimateOrProviderBalanceFabricated":False,"manualFiveStepsRestored":True,"liveExecution":"NOT_RUN"}
     passed("Automatic Swap searches Spot markets and selects Buy/Sell, offers withdrawal network/wallet controls, rejects invalid precision, keeps disconnected Estimate inert and restores five manual steps")
 
+def intents_header_target(rows,bounds):
+    x,y,w,h=bounds
+    if min(x,y)<0 or w<300 or h<200:raise RuntimeError("Near intents header exceeds owned bounds")
+    boxes=lambda label:[box for box in address_phrase_bounds(label,rows) if x<box[0]<box[2]<x+w and y<box[1]<box[3]<y+77]
+    intents,imports=boxes("Near intents"),boxes("Import")
+    if len(intents)!=1 or len(imports)!=1 or not imports[0][2]<intents[0][0] or abs((imports[0][1]+imports[0][3])//2-(intents[0][1]+intents[0][3])//2)>8:
+        raise RuntimeError("Near intents and Import were not one ordered pair in the public header")
+    box=intents[0]
+    return (box[0]+box[2])//2,(box[1]+box[3])//2
+
+def intents_header_ocr_rows(picture,bounds,contrast=False):
+    x,y,w,h=bounds
+    if picture.mode!="RGB" or min(x,y)<0 or w<300 or h<200 or x+w>picture.width or y+h>picture.height:
+        raise RuntimeError("Near intents header crop exceeds owned public capture")
+    left,top,right,bottom=x+12,y+6,x+w-12,y+71
+    crop=picture.crop((left,top,right,bottom)).convert("L")
+    if appearance["theme"]=="dark":crop=ImageOps.invert(crop)
+    if contrast:crop=ImageOps.autocontrast(crop).point(lambda value:0 if value<160 else 255)
+    data=io.BytesIO()
+    ImageOps.expand(crop.resize((crop.width*4,crop.height*4),Image.Resampling.LANCZOS),border=12,fill=255).save(data,format="PNG")
+    raw=subprocess.check_output(["tesseract","stdin","stdout","--psm","11" if contrast else "6","tsv"],input=data.getvalue(),stderr=subprocess.DEVNULL,timeout=20)
+    rows=[]
+    for line in raw.decode().splitlines()[1:]:
+        fields=line.split("\t")
+        if len(fields)!=12 or not fields[11].strip():continue
+        xx,yy,width,height=(int(fields[index]) for index in (6,7,8,9))
+        fields[6:10]=[str(left+(xx-12)//4),str(top+(yy-12)//4),str((width+3)//4),str((height+3)//4)]
+        rows.append(fields)
+    return rows
+
+def observe_intents_header():
+    rows,picture,bounds=public_rows(with_picture=True,with_geometry=True)
+    verify_public_tab_frame(bounds)
+    try:
+        point=intents_header_target(rows,bounds)
+    except RuntimeError:
+        point=None
+        for contrast in (False,True):
+            retry=intents_header_ocr_rows(picture,bounds,contrast)
+            try:point=intents_header_target(retry,bounds)
+            except RuntimeError:continue
+            break
+        report.setdefault("nearIntentsHeaderOCR",[]).append({"capturedPixelsOnly":True,"window":list(bounds),"matched":point is not None})
+        if point is None:
+            verify_public_tab_frame(bounds)
+            x,y,w,h=bounds
+            path=REPORTS/(args.report_name+"-public-header.png")
+            temporary=path.with_suffix(".png.tmp")
+            try:
+                picture.crop((x,y,x+w,y+77)).save(temporary,format="PNG")
+                verify_public_tab_frame(bounds)
+                temporary.replace(path)
+            finally:temporary.unlink(missing_ok=True)
+            report["nearIntentsPublicHeaderFailureImage"]=path.name
+            raise RuntimeError("Near intents header lacked one exact ordered Import/Near intents pair in its own captured pixels")
+    verify_public_tab_frame(bounds)
+    return point,bounds,rows
+
+def intents_public_form(rows,bounds):
+    x,y,w,h=bounds
+    headings=[box for box in address_phrase_bounds("Near intents",rows) if x<box[0]<box[2]<x+w and y+140<box[1]<box[3]<y+215]
+    if len(headings)!=1:return False
+    boxes=lambda label,low,high:[box for box in address_phrase_bounds(label,rows) if x<box[0]<box[2]<x+w and low<box[1]<box[3]<high]
+    slippage=boxes("Maximum slippage",headings[0][3],y+h-31)
+    if len(slippage)!=1:return False
+    # The same wallet words legitimately appear again in unavailable-route
+    # explanations below the form. Require the two actual selectors in order
+    # above the final slippage row, and the two owned address labels below it.
+    paying=boxes("Paying wallet",headings[0][3],slippage[0][1])
+    receiving=boxes("Receiving wallet",headings[0][3],slippage[0][1])
+    recipient=boxes("Receiving address",slippage[0][3],y+h-31)
+    refund=boxes("Refund address",slippage[0][3],y+h-31)
+    return (len(paying)==len(receiving)==len(recipient)==len(refund)==1
+            and paying[0][3]<receiving[0][1]<slippage[0][1]
+            and recipient[0][3]<refund[0][1])
+
+def intents_form_markers(rows,bounds):
+    # Bounded diagnostics include only authored static labels. Wallet addresses,
+    # typed drafts, provider messages, raw OCR and pixels are never retained.
+    x,y,w,h=bounds
+    result=[]
+    for label in ("Import","Near intents","Paying wallet","Receiving wallet","Maximum slippage","Receiving address","Refund address"):
+        for box in address_phrase_bounds(label,rows):
+            if x<box[0]<box[2]<x+w and y<box[1]<box[3]<y+h-31:
+                result.append({"label":label,"box":list(box)})
+    return result[:64]
+
+def blur_intents_header_focus():
+    # A keyboard focus outline can cause OCR to discard the text inside its
+    # double rectangle. Confirm the form first, then click its observed inert
+    # heading to return to pointer input before reading the header again.
+    rows,_,bounds=public_rows(with_geometry=True)
+    x,y,w,h=bounds
+    headings=[box for box in address_phrase_bounds("Near intents",rows) if x<box[0]<box[2]<x+w and y+140<box[1]<box[3]<y+215]
+    if len(headings)!=1:raise RuntimeError("Near intents body heading was not unique before inert focus reset")
+    verify_public_tab_frame(bounds)
+    box=headings[0];desktop.click((box[0]+box[2])//2,(box[1]+box[3])//2);desktop.park_pointer();time.sleep(.15)
+
+def near_intents_campaign(secret):
+    stage("Open exact Near intents header action independently of Exchange")
+    point,bounds,rows=observe_intents_header()
+    desktop.focus(desktop.wait("CryptoWallet")[0]);desktop.click(*point);desktop.park_pointer()
+    def form_visible():
+        rows,_,bounds=public_rows(with_geometry=True)
+        report["nearIntentsFormPublicLabels"]=intents_form_markers(rows,bounds)
+        return intents_public_form(rows,bounds)
+    wait(form_visible)
+    if desktop.secret_window():raise PrivateWindowVisible("Near intents navigation requested payment authority")
+    # Actual button focus retains normal keyboard activation. Its repeat opens
+    # the same Go-owned page without a secondary window or economic action.
+    desktop.key("Return");desktop.key("Return");wait(form_visible)
+    blur_intents_header_focus()
+    if len([window for window,title in desktop.windows() if title.startswith("CryptoWallet")])!=1:
+        raise RuntimeError("Near intents created a duplicate wallet window")
+    _,bounds,rows=observe_intents_header()
+    if public_tab_point("Exchange","root",rows,bounds):raise RuntimeError("Near intents opened Exchange")
+    click("Main wallet",top=True);click("Account 0",top=True);wait(account_overview_visible)
+    point,bounds,_=observe_intents_header();desktop.click(*point)
+    wait(form_visible)
+    click("Lock wallet",top=True)
+    wait(lambda:"Unlock local wallet" in text())
+    rows,_,bounds=public_rows(with_geometry=True)
+    header=[box for box in address_phrase_bounds("Near intents",rows) if bounds[1]<box[1]<box[3]<bounds[1]+77]
+    if header:raise RuntimeError("Locked page retained Near intents authority")
+    unlock_with_enter(secret)
+    point,bounds,_=observe_intents_header();desktop.click(*point)
+    wait(form_visible)
+    if desktop.secret_window():raise PrivateWindowVisible("Reopening Near intents requested approval")
+    report["nearIntentsNavigation"]={"exactHeader":"Near intents","alongsideImport":True,"exchangeOpened":False,"ownedReceiveAndRefundControls":True,"repeatedKeyboardSinglePage":True,"rootReturn":True,"lockUnlock":True,"providerSuccessOrQuoteFabricated":False,"fundedExecution":"NOT_RUN"}
+    passed("Near intents opens from its unique header button, retains one owned form through keyboard repeats/root return and requires ordinary unlock")
+    click("Main wallet",top=True);click("Account 0",top=True);wait(account_overview_visible)
+
 def exchange_automatic_swap_focused_campaign():
     stage("Verify default five-step navigation and lazy Deposit inventory")
     click("Exchange",top=True);scroll_public(4,35)
@@ -4649,7 +4790,7 @@ try:
         xvfb = subprocess.Popen([server, display, "-screen", "0", "1600x1100x24", "-nolisten", "tcp"], env=base_environment, stdout=display_log, stderr=display_log)
         wait(lambda: pathlib.Path("/tmp/.X11-unix/X"+display[1:]).exists(), 10)
         desktop = Desktop(display.encode())
-        if args.quick_import or args.staking_only or args.tokens_only or args.near_tokens_only or args.ton_only or args.history_layout_only or args.arbitrum_copy_only or args.appearance_only or args.exchange_only or args.automatic_swap_only or args.main_row_copy_only or args.recovery_layout_only or args.clipboard_only or args.account_layout_only or args.recovery_errors_only:
+        if args.quick_import or args.staking_only or args.tokens_only or args.near_tokens_only or args.ton_only or args.history_layout_only or args.arbitrum_copy_only or args.appearance_only or args.exchange_only or args.automatic_swap_only or args.near_intents_only or args.main_row_copy_only or args.recovery_layout_only or args.clipboard_only or args.account_layout_only or args.recovery_errors_only:
             recorded=b" ".join([b"abandon"]*23+[b"art"]) if args.recovery_layout_only else b"abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
             home=folder/"machine-a/home"
             launch(installations[0],home)
@@ -4687,6 +4828,8 @@ try:
                 exchange_input_campaign()
             if args.automatic_swap_only:
                 exchange_automatic_swap_focused_campaign()
+            if args.near_intents_only:
+                near_intents_campaign(different_password)
             if args.main_row_copy_only:
                 observed=main_row_copy("0x9858EfFD232B4033E47d90003D41EC34EcaEda94")
                 receive_qr_campaign(observed,overview=True)
@@ -4738,6 +4881,7 @@ try:
             show_account_zero_overview()
             passed("Single Go executable generates a random phrase after masked app-password entry and verifies recorded words in dialogs inside the same main application window")
             overview_layout()
+            near_intents_campaign(password)
             staking_page()
             main_row_address=main_row_copy()
             clipboard_campaign(main_row_address,password)

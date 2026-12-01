@@ -73,3 +73,26 @@ func TestImportHeaderActionWorksAcrossWalletPagesWithoutBackgroundAuthority(t *t
 		t.Fatal("active wallet main-page recovery was denied")
 	}
 }
+
+func TestNearIntentsHeaderActionIsExactAndModalBound(t *testing.T) {
+	v := rootLayoutFixture()
+	v.HeaderActions = append(v.HeaderActions, Node{Kind: "button", ID: "nearIntents", Text: "Near intents"})
+	v.Pages = append(v.Pages, Page{ID: "intents", Title: "Near intents"})
+	if !validateView(v) {
+		t.Fatal("dedicated intents page rejected")
+	}
+	for _, page := range v.Pages {
+		v.Active = page.ID
+		if !validEvent(v, Event{ID: "nearIntents"}, false) || validEvent(v, Event{ID: "nearIntents"}, true) || validEvent(v, Event{ID: "nearIntents", Value: "arbitrary request"}, false) {
+			t.Fatal("header action lost exact foreground authority", page.ID)
+		}
+	}
+	v.HeaderActions[1].Disabled = true
+	if validEvent(v, Event{ID: "nearIntents"}, false) {
+		t.Fatal("locked/recovery-disabled header remained authorized")
+	}
+	v.HeaderActions[1].Text = "Near Intents"
+	if validateView(v) {
+		t.Fatal("unique exact header label changed")
+	}
+}

@@ -118,7 +118,7 @@ func validateView(v View) bool {
 	}
 	headerIDs := map[string]bool{}
 	for _, action := range v.HeaderActions {
-		if action.Kind != "button" || action.ID == "" || headerIDs[action.ID] || action.Value != "" || len(action.Children) != 0 || len(action.Options) != 0 {
+		if action.Kind != "button" || action.ID == "" || headerIDs[action.ID] || action.ID == "nearIntents" && action.Text != "Near intents" || action.Value != "" || len(action.Children) != 0 || len(action.Options) != 0 {
 			return false
 		}
 		headerIDs[action.ID] = true

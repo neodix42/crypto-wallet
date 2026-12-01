@@ -24,7 +24,8 @@ TARGETS = [('uiprompt', 'FuzzPromptProtocol'), ('vault', 'FuzzTP012Envelope'),
     ('chains/aptos', 'FuzzAPTNativeHistoryInterpretation'),
     ('chains/decred', 'FuzzAddressesScriptsOutpoints'), ('chains/ton', 'FuzzAddressAndBOC'),
     ('chains/ton', 'FuzzUSDTTransferCreditBOC'), ('chains/hypercore', 'FuzzTP012CoreHistoryCursor'),
-    ('exchange/bybit', 'FuzzBybitAuthRequest'), ('exchange/bybit', 'FuzzBybitExecutionExtraFees')]
+    ('exchange/bybit', 'FuzzBybitAuthRequest'), ('exchange/bybit', 'FuzzBybitExecutionExtraFees'),
+    ('intents/oneclick', 'FuzzQuoteSignatureParser')]
 
 
 def executed_fuzz(log):

@@ -35,6 +35,9 @@ type historicalObservation struct {
 	Signer   string
 	Receiver string
 	Receipts map[string]historicalReceipt
+	// Internal evidence retained independently of the inert History row state.
+	// Set only after the FINAL execution and complete receipt graph pass.
+	VerifiedFinal bool
 }
 
 // HistoryPagesOverlap advertises source-independent whole-transaction rows.
@@ -86,6 +89,7 @@ func (a *Adapter) historicalTransaction(ctx context.Context, ac model.Account, h
 		if err != nil || checked.State != "CONFIRMED" {
 			return observed, errors.New("NEAR historical receipt graph is incomplete or failed")
 		}
+		observed.VerifiedFinal = true
 		base.State = "OBSERVED"
 	} else if !a.historicalFailedGraph(ac, result) {
 		return observed, errors.New("NEAR failed historical execution has an incomplete receipt graph")
@@ -273,6 +277,12 @@ func validateHistoricalObservation(c historicalCandidate, phase string, observat
 		}
 	case "ft-txns":
 		return checkHistoricalCandidateEffect(c, phase, observation.Row)
+	case "incoming":
+		// This phase is internal to exact known-hash incoming verification. It
+		// is never a public history cursor or a provider-selected continuation.
+		if c.Hash != observation.Row.Identity || c.Signer != observation.Signer {
+			return errInvalid
+		}
 	default:
 		return errInvalid
 	}

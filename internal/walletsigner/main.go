@@ -19,18 +19,25 @@ import (
 )
 
 // Main preserves the legacy signer with its process-wide network filter.
-func Main() { run(false) }
+func Main() { run(false, nil) }
 
 // MainPortable serves the same signer engine through inherited private pipes.
 // The portable application deliberately installs no syscall sandbox. It still
 // disables core dumps and process dumpability before opening wallet storage.
 // The caller removes its internal role argument before entering this method.
-func MainPortable() { run(true) }
+func MainPortable() { run(true, nil) }
+
+// EngineFactory supplies trusted Go wiring before the private service starts.
+// Released entry points use the default signer constructor. No request, profile
+// setting, CLI flag or environment variable can select a different factory.
+type EngineFactory func(*vault.Files, signer.UI, []model.Adapter) *signer.Engine
+
+func MainPortableWithEngineFactory(factory EngineFactory) { run(true, factory) }
 
 // Preserve the command-level test entry point inside the moved package.
 func main() { Main() }
 
-func run(portable bool) {
+func run(portable bool, factory EngineFactory) {
 	if len(os.Args) == 2 && os.Args[1] == "--version" {
 		fmt.Println(buildinfo.Version)
 		return
@@ -56,7 +63,13 @@ func run(portable bool) {
 		os.Exit(5)
 	}
 	defer files.Close()
-	engine := signer.New(files, &uiprompt.UI{}, chains.All())
+	if factory == nil {
+		factory = signer.New
+	}
+	engine := factory(files, &uiprompt.UI{}, chains.All())
+	if engine == nil {
+		return
+	}
 	engine.Environment = *environment
 	defer engine.Lock()
 	c := ipc.Channel{R: os.Stdin, W: os.Stdout}
@@ -146,6 +159,8 @@ func handle(e *signer.Engine, m ipc.Message, environment string) (json.RawMessag
 		}
 	}
 	switch m.Method {
+	case "intentsSaved", "intentsPrepare", "intentsObserve":
+		return handleIntents(e, m.Method, m.Body)
 	case "addressBook", "saveAddress", "removeAddress":
 		return handleAddressBook(e, m.Method, m.Body)
 	case "exchangeStatus", "exchangeConnect", "exchangeSelect", "exchangeDisconnect", "exchangePrepare", "exchangePrepareCurrentFunds", "exchangePrepareVenue", "exchangeAuthorize", "exchangeOperation", "exchangeCancel", "exchangeCancelConfirmed", "exchangeAuth", "exchangeUpdate", "exchangeReject", "exchangeWizardSave", "exchangeWizardCancel", "exchangeWizardDepositConfirmed", "exchangeAutomaticBegin", "exchangeAutomaticPrepare", "exchangeAutomaticAuthorize", "exchangeAutomaticAdvance", "exchangeAutomaticCancel", "exchangeAutomaticSaved", "exchangeAutomaticResume", "exchangeAutomaticDelete", "exchangeAutomaticRecover", "exchangeAutomaticBalanceCheck":

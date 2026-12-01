@@ -14,8 +14,8 @@ SPEC.loader.exec_module(campaign)
 
 class PaymentQuoteMutationControls(unittest.TestCase):
     def test_unique_guards_create_only_disposable_overlays_and_keep_live_bytes(self):
-        self.assertEqual(len(campaign.MUTANTS), 3)
-        self.assertEqual(len({item['id'] for item in campaign.MUTANTS}), 3)
+        self.assertEqual(len(campaign.MUTANTS), 9)
+        self.assertEqual(len({item['id'] for item in campaign.MUTANTS}), 9)
         with tempfile.TemporaryDirectory() as directory:
             temporary = pathlib.Path(directory)
             snapshot = temporary / 'source'

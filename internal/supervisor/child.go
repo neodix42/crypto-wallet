@@ -232,7 +232,7 @@ func (c *Child) CallPaymentQuoteAt(ctx context.Context, generation uint64, body,
 }
 
 func cancellableReadMethod(method string) bool {
-	return method == "chainHistory" || method == "quotePayment" || method == "max" || method == "balanceBatch" || method == "nearStakingPortfolio" || exchangeReadMethod(method)
+	return method == "chainHistory" || method == "quotePayment" || method == "max" || method == "balanceBatch" || method == "nearStakingPortfolio" || exchangeReadMethod(method) || intentsReadMethod(method)
 }
 
 func (c *Child) call(expected *uint64, method string, body any, out any) error {
@@ -343,7 +343,7 @@ func (c *Child) callStreamContext(expected *uint64, method string, body any, out
 			}
 			continue
 		}
-		if (method == "balanceBatch" || method == "nearStakingPortfolio" || exchangeReadMethod(method)) && (r.Method == "prompt" || r.Method == "activity") {
+		if (method == "balanceBatch" || method == "nearStakingPortfolio" || exchangeReadMethod(method) || intentsReadMethod(method)) && (r.Method == "prompt" || r.Method == "activity") {
 			c.Kill()
 			return errors.New("provider observations cannot request approval or activity")
 		}

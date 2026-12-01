@@ -49,7 +49,7 @@ func TestMain(m *testing.M) {
 			if channel.Accept(message) != nil {
 				return
 			}
-			if message.Method == "nearStakingPortfolio" || exchangeReadMethod(message.Method) {
+			if message.Method == "nearStakingPortfolio" || exchangeReadMethod(message.Method) || intentsReadMethod(message.Method) {
 				var request struct{ UnexpectedFrame string }
 				_ = json.Unmarshal(message.Body, &request)
 				if request.UnexpectedFrame != "" {

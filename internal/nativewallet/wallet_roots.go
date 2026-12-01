@@ -163,7 +163,7 @@ func (a *App) appendRootPages(view *webui.View) {
 	a.fields["root"], a.fields["group"] = rootKey(root), rootKey(group)
 	a.fields["group/"+rootKey(root)] = rootKey(group)
 	view.AccountGroupID = "group/" + rootKey(group)
-	view.HeaderActions = []webui.Node{a.button("importWallet", "Import", !a.state.RecoveryConfirmed)}
+	view.HeaderActions = []webui.Node{a.button("importWallet", "Import", !a.state.RecoveryConfirmed), a.button("nearIntents", "Near intents", !a.state.RecoveryConfirmed)}
 	for _, current := range rootList {
 		view.Pages = append(view.Pages, a.rootPage(current))
 	}

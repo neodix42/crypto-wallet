@@ -48,7 +48,7 @@ export function validView(value: unknown): value is View {
     if (!list(value.HeaderActions, 16) || !nodes(value.HeaderActions, 0)) return false;
     const headerIDs = new Set<string>();
     for (const action of value.HeaderActions || []) {
-      if (!object(action) || action.Kind !== 'button' || !boundedText(action.ID, 256, false) || headerIDs.has(action.ID) || action.Value !== '' || (action.Children as unknown[] | null)?.length || (action.Options as unknown[] | null)?.length) return false;
+      if (!object(action) || action.Kind !== 'button' || !boundedText(action.ID, 256, false) || headerIDs.has(action.ID) || action.ID === 'nearIntents' && action.Text !== 'Near intents' || action.Value !== '' || (action.Children as unknown[] | null)?.length || (action.Options as unknown[] | null)?.length) return false;
       headerIDs.add(action.ID);
     }
   }

@@ -95,7 +95,7 @@ func newTokenRPC(t *testing.T) *tokenRPCFixture {
 			if f.mode == "gas-spike" {
 				price = "3000000000"
 			}
-			return map[string]string{"gas_price": price}, nil
+			return map[string]any{"gas_price": price}, nil
 		case "query":
 			var kind, account, view string
 			_ = json.Unmarshal(params["request_type"], &kind)

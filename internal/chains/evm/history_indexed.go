@@ -470,6 +470,18 @@ type indexedHistoryLog struct {
 }
 
 func (a *Adapter) checkedIndexedReceipt(ctx context.Context, n model.Network, account model.Account, id string, head, final *big.Int, policies map[string]model.Asset) (*model.Receipt, error) {
+	return a.checkedIndexedReceiptEnvelope(ctx, n, account, id, head, final, policies, nil)
+}
+
+type checkedIncomingEnvelope struct {
+	Transaction historyTx
+	BlockNumber string
+}
+
+// A known-hash incoming check also needs the checked root transaction when its
+// owned native effects occur inside a contract. Ordinary history retains its
+// existing policy and never promotes an unowned candidate into an entry.
+func (a *Adapter) checkedIndexedReceiptEnvelope(ctx context.Context, n model.Network, account model.Account, id string, head, final *big.Int, policies map[string]model.Asset, envelope *checkedIncomingEnvelope) (*model.Receipt, error) {
 	var tx *struct {
 		historyTx
 		BlockHash   string `json:"blockHash"`
@@ -597,8 +609,15 @@ func (a *Adapter) checkedIndexedReceipt(ctx context.Context, n model.Network, ac
 	if bn.Cmp(head) > 0 {
 		return nil, errHistoryAfterSnapshot
 	}
+	if envelope != nil {
+		envelope.Transaction = tx.historyTx
+		envelope.BlockNumber = tx.BlockNumber
+	}
 	if len(r.Transfers) == 0 {
 		if !ownedNative {
+			if envelope != nil {
+				return r, nil
+			}
 			return nil, nil
 		}
 		if tx.To != nil {

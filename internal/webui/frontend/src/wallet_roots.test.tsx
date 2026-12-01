@@ -158,3 +158,55 @@ describe('wallet roots and deterministic account tabs', () => {
     expect(validView({ ...state, HeaderActions: Array(17).fill(node('button', 'importWallet', 'Import')) })).toBe(false);
   });
 });
+
+function intentsLayout(): View {
+  const state = layout();
+  state.HeaderActions!.push(node('button', 'nearIntents', 'Near intents'));
+  state.Pages!.push({ ID: 'intents', Title: 'Near intents', Nodes: [node('heading', '', 'Near intents'), node('entry', 'field/intentsAmount', 'Amount to pay'), node('button', 'intentsQuote', 'Get quote')] });
+  return state;
+}
+
+describe('Near intents header navigation', () => {
+  it.each([
+    ['Main wallet', 'group/1', 'wallet/main-near-1'],
+    ['Imported 1', 'group/2147483668', 'wallet/imported-btc-1'],
+  ])('opens independently of Exchange while retaining the %s selection', async (title, groupID, walletID) => {
+    const state = intentsLayout(), emit = vi.fn();
+    state.AccountGroupID = groupID; state.Active = walletID;
+    expect(validView(state)).toBe(true); await render(state, emit);
+    const button = host.querySelector<HTMLButtonElement>('.utility-navigation [data-action="nearIntents"]')!;
+    expect(button.tagName).toBe('BUTTON'); expect(button.type).toBe('button'); expect(button.textContent).toBe('Near intents');
+    expect(host.querySelectorAll('[data-action="nearIntents"]')).toHaveLength(1);
+    expect(host.querySelector('.utility-navigation [data-action="importWallet"]')).not.toBeNull();
+    button.focus(); expect(document.activeElement).toBe(button);
+    await click(button); expect(emit.mock.calls).toEqual([['nearIntents']]);
+    state.Active = 'intents'; await render(state, emit);
+    expect(host.querySelector('main')!.getAttribute('aria-label')).toBe('Near intents');
+    expect(host.querySelectorAll('main h1,main h2,main h3')).toHaveLength(1);
+    expect(host.querySelector('.exchange-tab')).toBeNull();
+    expect(host.querySelector('.account-tabs')).toBeNull(); expect(host.querySelector('.wallet-subtabs')).toBeNull();
+    expect(host.querySelector('.root-tabs [aria-selected="true"]')!.textContent).toBe(title);
+    await click(host.querySelector('.utility-navigation [data-action="nearIntents"]'));
+    expect(emit.mock.calls).toEqual([['nearIntents'], ['nearIntents']]);
+    expect(host.querySelectorAll('main')).toHaveLength(1);
+    const rootID = state.Pages!.find(page => page.ID === groupID)!.ParentID!;
+    await click([...host.querySelectorAll('.root-tabs [role="tab"]')].find(tab => tab.textContent === title)!);
+    expect(emit.mock.calls.at(-1)).toEqual(['tab', rootID]);
+    state.Active = groupID; await render(state, emit);
+    expect(host.querySelector('.account-tabs [aria-selected="true"]')!.textContent).toBe('Account 1');
+    expect(host.querySelector('.wallet-subtabs [aria-selected="true"]')).toBeNull();
+  });
+
+  it('retains the exact global button on utility pages and rejects disabled or malformed actions', async () => {
+    const state = intentsLayout(), emit = vi.fn();
+    for (const Active of ['root/0', 'group/2147483668', 'settings', 'exchange', 'intents']) {
+      state.Active = Active; await render(state, emit);
+      expect(host.querySelectorAll('[data-action="nearIntents"]')).toHaveLength(1);
+      expect(host.querySelector('main [data-action="nearIntents"]')).toBeNull();
+    }
+    state.HeaderActions![1].Disabled = true; await render(state, emit);
+    await click(host.querySelector('[data-action="nearIntents"]')); expect(emit).not.toHaveBeenCalled();
+    const bad = structuredClone(state); bad.HeaderActions![1].Text = 'Near Intents'; expect(validView(bad)).toBe(false);
+    bad.HeaderActions![1].Text = 'Near intents'; bad.HeaderActions!.push(bad.HeaderActions![1]); expect(validView(bad)).toBe(false);
+  });
+});

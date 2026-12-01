@@ -13,7 +13,13 @@ mutants=[
  ('native-confirmation','internal/signer/engine.go','accepted = e.UI.Confirm(approvalTitle, summary)','accepted = e.UI.Confirm(approvalTitle, summary) || true','./internal/signer'),
  ('changed-recipient','internal/chains/evm/adapter.go','x.To != p.Recipient || x.Value != p.Amount','false || x.Value != p.Amount','./internal/chains/evm'),
  ('foreign-change','internal/chains/decred/decred.go','if e != nil || change != x.ChangeAddress {','if e != nil || len(change)==0 {','./internal/chains/decred'),
- ('locked-signing','internal/signer/engine.go','func (e *Engine) Sign(id string) (model.Signed, error) {\n\tif !e.canAuthorize() {','func (e *Engine) Sign(id string) (model.Signed, error) {\n\tif false {','./internal/signer'),
+ # Locked-state denial is redundant: Sign's authorization header and the
+ # Intents lookup both reject nil wallet data. Bypass BOTH for this explicit
+ # compound policy mutant; deleting just one remains correctly denied.
+ ('locked-signing','internal/signer/engine.go',
+  'func (e *Engine) Sign(id string) (model.Signed, error) {\n\tif !e.canAuthorize() {\n\t\treturn model.Signed{}, ErrDenied\n\t}\n\tintent, intentQuote, intentErr := e.intentsSigning(id)',
+  'func (e *Engine) Sign(id string) (model.Signed, error) {\n\tif false {\n\t\treturn model.Signed{}, ErrDenied\n\t}\n\tintent, intentQuote, intentErr := func() (*vault.IntentsSwap, oneclick.QuoteResponse, error) {\n\t\tif e.data == nil {\n\t\t\treturn nil, oneclick.QuoteResponse{}, nil\n\t\t}\n\t\treturn e.intentsSigning(id)\n\t}()',
+  './internal/signer'),
  ('recovery-authorization','internal/signer/engine.go','return e.data != nil && !e.persistFailed && e.data.RecoveryConfirmed','return e.data != nil && !e.persistFailed','./internal/signer'),
  ('recorded-phrase-confirmation','internal/signer/engine.go','if !ui.Recovery("Record recovery phrase — Go signer", phrase) {','if false && !ui.Recovery("Record recovery phrase — Go signer", phrase) {','./internal/signer'),
  ('unlock-recovery-durability','internal/signer/engine.go','if changed {\n\t\t// Recovery transitions must be durable','if false && changed {\n\t\t// Recovery transitions must be durable','./internal/signer'),

@@ -35,6 +35,12 @@ func TestMain(m *testing.M) {
 		}
 		os.Args = append(os.Args[:1], os.Args[2:]...)
 		flag.CommandLine = flag.NewFlagSet("actual-test-signer", flag.ContinueOnError)
+		// Only this Go test image recognizes the disposable integration profile.
+		// Production internal-signer dispatch has no fixture key or selector.
+		if filepath.Base(os.Args[2]) == intentsRealSignerProfile {
+			walletsigner.MainPortableWithEngineFactory(intentsRealSignerFactory)
+			return
+		}
 		walletsigner.MainPortable()
 		return
 	}

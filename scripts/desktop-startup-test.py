@@ -4477,11 +4477,92 @@ class WailsOperationalErrorDialogs(unittest.TestCase):
         desktop.accept.assert_not_called()
 
 
+class WailsNearIntentsNavigation(unittest.TestCase):
+    def setUp(self):
+        tree=ast.parse((ROOT/'scripts/wails-wallet-test.py').read_text())
+        names=('address_phrase_bounds','intents_header_target','intents_public_form','intents_form_markers','intents_header_ocr_rows','observe_intents_header','blur_intents_header_focus','click')
+        self.scope={}
+        exec(compile(ast.Module(body=[n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name in names],type_ignores=[]),'public-intents-navigation','exec'),self.scope)
+        self.bounds=(20,30,1200,900)
+    def row(self,text,x,y,width=100,height=20):return ['5','1','1','1','1','1',str(x),str(y),str(width),str(height),'99',text]
+    def header(self):return [self.row('Import',700,60,60),self.row('Near',790,60,45),self.row('intents',845,60,65)]
+    def test_exact_unique_ordered_header_can_ignore_body_heading(self):
+        rows=self.header()+[self.row('Near intents',50,210,130,28)]
+        self.assertEqual(self.scope['intents_header_target'](rows,self.bounds),(850,70))
+    def test_missing_duplicate_clipped_wrong_row_and_reversed_header_are_rejected(self):
+        cases=[self.header()[1:],self.header()+self.header()[1:],self.header()+[self.row('Import',640,60,45)], [self.row('Import',950,60,60)]+self.header()[1:], [self.row('Import',700,60,60),self.row('Near intents',790,150,130)], [self.row('Import',700,60,60),self.row('Near intents',1190,60,130)]]
+        for rows in cases:
+            with self.assertRaises(RuntimeError):self.scope['intents_header_target'](rows,self.bounds)
+    def form(self):
+        return self.header()+[self.row('Near intents',50,210,130,28)]+[self.row(label,50,280+i*70,200) for i,label in enumerate(('Paying wallet','Receiving wallet','Maximum slippage','Receiving address','Refund address'))]
+    def test_form_needs_one_body_heading_and_every_owned_selector_address_label(self):
+        rows=self.form();self.assertTrue(self.scope['intents_public_form'](rows,self.bounds))
+        for index in range(3,len(rows)):
+            self.assertFalse(self.scope['intents_public_form'](rows[:index]+rows[index+1:],self.bounds))
+        self.assertFalse(self.scope['intents_public_form'](rows+[self.row('Refund address',50,700,200)],self.bounds))
+    def test_selector_region_excludes_lower_explanations_but_not_duplicate_controls(self):
+        rows=self.form()+[self.row('Paying wallet',50,700,200),self.row('Receiving wallet',50,750,200)]
+        self.assertTrue(self.scope['intents_public_form'](rows,self.bounds))
+        self.assertFalse(self.scope['intents_public_form'](rows+[self.row('Paying wallet',50,320,200)],self.bounds))
+        wrong=self.form();wrong[4],wrong[5]=self.row('Receiving wallet',50,280,200),self.row('Paying wallet',50,350,200)
+        self.assertFalse(self.scope['intents_public_form'](wrong,self.bounds))
+    def test_form_diagnostics_retain_only_bounded_authored_labels(self):
+        observed=self.scope['intents_form_markers'](self.form()+[self.row('PUBLIC_ADDRESS_CANARY',50,650,200),self.row('Refund address',-10,700,100)],self.bounds)
+        self.assertNotIn('PUBLIC_ADDRESS_CANARY',json.dumps(observed))
+        self.assertTrue(all(set(item)=={'label','box'} and item['box'][0]>self.bounds[0] for item in observed))
+        self.assertIn('Refund address',[item['label'] for item in observed])
+    def test_header_retry_keeps_same_frame_exact_pair_and_lifecycle_guards(self):
+        picture=Image.new('RGB',(1600,1100),'white');checks=[]
+        self.scope.update(public_rows=lambda **kw:([],picture,self.bounds),verify_public_tab_frame=lambda bounds:checks.append(bounds),report={},intents_header_ocr_rows=mock.Mock(return_value=self.header()))
+        point,bounds,rows=self.scope['observe_intents_header']()
+        self.assertEqual(point,(850,70));self.assertEqual(checks,[self.bounds,self.bounds]);self.assertIs(self.scope['intents_header_ocr_rows'].call_args.args[0],picture)
+        self.assertTrue(self.scope['report']['nearIntentsHeaderOCR'][0]['capturedPixelsOnly'])
+        self.scope['intents_header_ocr_rows']=mock.Mock(return_value=[])
+        with tempfile.TemporaryDirectory() as folder:
+            self.scope.update(REPORTS=pathlib.Path(folder),args=SimpleNamespace(report_name='public-intents-fixture'))
+            with self.assertRaisesRegex(RuntimeError,'exact ordered'):self.scope['observe_intents_header']()
+            with Image.open(pathlib.Path(folder)/'public-intents-fixture-public-header.png') as stored:
+                self.assertEqual(stored.size,(self.bounds[2],77))
+        self.assertEqual(self.scope['intents_header_ocr_rows'].call_count,2)
+    def test_header_retry_rejects_clipped_frame_before_ocr(self):
+        self.scope.update(Image=Image,ImageOps=ImageOps,io=io,subprocess=SimpleNamespace(check_output=mock.Mock()),appearance={'theme':'light'})
+        with self.assertRaisesRegex(RuntimeError,'exceeds owned'):
+            self.scope['intents_header_ocr_rows'](Image.new('RGB',(300,200),'white'),self.bounds)
+        self.scope['subprocess'].check_output.assert_not_called()
+    def test_keyboard_focus_reset_clicks_only_observed_inert_body_heading(self):
+        desktop=SimpleNamespace(click=mock.Mock(),park_pointer=mock.Mock())
+        guard=mock.Mock()
+        self.scope.update(public_rows=lambda **kw:(self.form(),None,self.bounds),verify_public_tab_frame=guard,desktop=desktop,time=SimpleNamespace(sleep=mock.Mock()))
+        self.scope['blur_intents_header_focus']()
+        desktop.click.assert_called_once_with(115,224);guard.assert_called_once_with(self.bounds)
+        self.scope['public_rows']=lambda **kw:(self.header(),None,self.bounds)
+        with self.assertRaisesRegex(RuntimeError,'body heading was not unique'):self.scope['blur_intents_header_focus']()
+        desktop.click.assert_called_once()
+    def test_network_near_click_never_selects_near_intents_header_word(self):
+        rows=[self.row('Near',1100,60,45),self.row('intents',1155,60,65),self.row('NEAR',350,550,50)]
+        desktop=SimpleNamespace(wait=lambda *args:(1,'CryptoWallet'),geometry=lambda window:self.bounds,focus=mock.Mock(),click=mock.Mock())
+        self.scope.update(desktop=desktop,public_rows=lambda:rows,time=SimpleNamespace(sleep=mock.Mock(),monotonic=lambda:1))
+        self.scope['click']('NEAR')
+        desktop.click.assert_called_once_with(375,560,button=1)
+    def test_campaign_retains_public_guards_and_never_requests_a_quote_or_approval(self):
+        tree=ast.parse((ROOT/'scripts/wails-wallet-test.py').read_text())
+        campaign=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=='near_intents_campaign')
+        source=ast.unparse(campaign)
+        for guard in ('observe_intents_header','secret_window','intents_public_form','Lock wallet','unlock_with_enter'):
+            self.assertIn(guard,source)
+        for forbidden in ('intentsReview','intentsQuote','desktop.accept','picture.save','subprocess'):
+            self.assertNotIn(forbidden,source)
+        whole=(ROOT/'scripts/wails-wallet-test.py').read_text()
+        self.assertIn('overview_layout()\n            near_intents_campaign(password)\n            staking_page()',whole)
+        calls=[n for n in ast.walk(campaign) if isinstance(n,ast.Call) and isinstance(n.func,ast.Name) and n.func.id=='click']
+        self.assertEqual([call.args[0].value for call in calls[-2:]],['Main wallet','Account 0'])
+
+
 def load_tests(loader, tests, pattern):
     if not CURRENT_UI:
         return tests
     current = unittest.TestSuite()
-    for case in (WailsDisplayStartup, WailsInWindowDialogs, WailsPrivateStartup, WailsMainRowCopy, WailsPublicKeyboardCopy, WailsAddressRetryPublication, WailsReceiveQR, WailsNearTokenPresentation, WailsNearNavigation, WailsPublicContractOCR, WailsAppearanceCapture, WailsOwnedServerGuard, WailsPrivateCopyNavigation, WailsEVMAssetSelector, WailsEVMContractTooltip, WailsEVMContractDecoder, WailsHostedFontFamilies, WailsAddressBookPublicObservation, WailsPrivatePhraseGrid, WailsSendAmountGeometry, WailsTONProfileRecovery, WailsExactPhraseObservation, WailsIconControls, WailsExchangeStepNavigation, WailsAccountLayout, WailsOperationalErrorDialogs):
+    for case in (WailsDisplayStartup, WailsInWindowDialogs, WailsPrivateStartup, WailsMainRowCopy, WailsPublicKeyboardCopy, WailsAddressRetryPublication, WailsReceiveQR, WailsNearTokenPresentation, WailsNearNavigation, WailsPublicContractOCR, WailsAppearanceCapture, WailsOwnedServerGuard, WailsPrivateCopyNavigation, WailsEVMAssetSelector, WailsEVMContractTooltip, WailsEVMContractDecoder, WailsHostedFontFamilies, WailsAddressBookPublicObservation, WailsPrivatePhraseGrid, WailsSendAmountGeometry, WailsTONProfileRecovery, WailsExactPhraseObservation, WailsIconControls, WailsExchangeStepNavigation, WailsAccountLayout, WailsOperationalErrorDialogs, WailsNearIntentsNavigation):
         current.addTests(loader.loadTestsFromTestCase(case))
     return current
 

@@ -549,7 +549,8 @@ func TestLargeGroupsAndHiddenWalletsStayAccessibleAndBounded(t *testing.T) {
 	}
 	a.active = "group/17"
 	view := a.view()
-	if len(view.Pages) > 10 || !strings.Contains(viewText(view), "Account 18") {
+	// The bounded account window is unchanged; Near intents adds one dedicated page.
+	if len(view.Pages) > 11 || !strings.Contains(viewText(view), "Account 18") {
 		t.Fatal("deterministic group page window incorrect")
 	}
 	a.state.Accounts[0].Hidden = true

@@ -21,6 +21,15 @@ for an unrelated network does not block valid Ethereum or TON routes. The select
 route still needs its exact full token contract, current deposit availability,
 checked destination and exact TON memo. [Deposit metadata validation](docs/BYBIT_DEPOSIT_METADATA.md).
 
+**Near intents** in the top-right header opens a separate wallet-to-wallet 1Click
+swap page beside Import. It uses existing owned paying/receiving/refund wallets,
+signed executable quotes, native approval, original-payment recovery and checked
+destination/refund receipts; Exchange credentials and a NEAR account for swaps
+between other networks are unnecessary. Exact route availability and source gas
+are checked before funding. Some listed Hyperliquid rails deliver to perps and
+remain blocked for this wallet's spot/EVM balances; observed invalid BTC quote
+signatures are rejected. [Coverage, recovery and test evidence](docs/NEAR_INTENTS.md).
+
 Automatic Swap loads Bybit's full public Spot market list even when API credentials
 are missing or their verification fails. Opening the selector shows every market;
 enter text to filter it. Estimates and execution still verify the selected account

@@ -41,6 +41,7 @@ type Data struct {
 	NEP141Tokens             []model.NEP141Token       `json:"nep141Tokens,omitempty"`
 	AddressBook              []model.AddressBookEntry  `json:"addressBook,omitempty"`
 	ImportedSeeds            []ImportedSeed            `json:"importedSeeds,omitempty"`
+	Intents                  []IntentsSwap             `json:"intents,omitempty"`
 }
 
 func (d *Data) Destroy() {
@@ -60,6 +61,7 @@ func (d *Data) Destroy() {
 	d.ERC20Tokens = nil
 	d.NEP141Tokens = nil
 	d.AddressBook = nil
+	d.Intents = nil
 	if d.Exchange != nil {
 		d.Exchange.Destroy()
 		d.Exchange = nil
@@ -136,6 +138,9 @@ func (d *Data) Validate() error {
 	if err := d.validateAutomaticSwaps(); err != nil {
 		return err
 	}
+	if err := d.validateIntents(); err != nil {
+		return err
+	}
 	if err := d.validateAddressBook(); err != nil {
 		return err
 	}
@@ -165,6 +170,11 @@ func (d *Data) Validate() error {
 
 // VerifyRecovery compares encrypted recovery identities, not only write success.
 func VerifyRecovery(a, b *Data) error {
+	xi, _ := json.Marshal(a.Intents)
+	yi, _ := json.Marshal(b.Intents)
+	if !bytes.Equal(xi, yi) {
+		return errors.New("backup swap recovery evidence differs")
+	}
 	if a.Scheme != b.Scheme || a.WalletID != b.WalletID || a.Environment != b.Environment || !bytes.Equal(a.Entropy, b.Entropy) || !bytes.Equal(a.Passphrase, b.Passphrase) {
 		return errors.New("backup recovery identity differs")
 	}

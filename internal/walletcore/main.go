@@ -28,6 +28,7 @@ import (
 	"localwallet/internal/chains/hypercore"
 	"localwallet/internal/chains/near"
 	"localwallet/internal/chains/ton"
+	"localwallet/internal/intents/oneclick"
 	"localwallet/internal/ipc"
 	"localwallet/internal/isolation"
 	"localwallet/internal/journal"
@@ -77,6 +78,10 @@ type core struct {
 	inventory       *exchangeInventoryCache
 	transferOptions map[string]*exchangeTransferOptionsCache
 	automaticSwap   *automaticSwapFlow
+	intents         *intentsSession
+	newIntents      func() intentsAPI
+	intentsNow      func() time.Time
+	verifyIntents   func([]byte) (oneclick.QuoteResponse, error)
 }
 
 func (c *core) lock() {
@@ -104,6 +109,10 @@ func (c *core) endSession() {
 	c.publicScans = nil
 	c.clearExchangeInventory()
 	c.automaticSwap = nil
+	if c.intents != nil && c.intents.cancel != nil {
+		c.intents.cancel()
+	}
+	c.intents = nil
 	c.child.Kill()
 }
 
@@ -473,6 +482,8 @@ func (c *core) handleAt(m ipc.Message, epoch uint64) (out any, err error) {
 		}()
 	}
 	switch m.Method {
+	case "intentsAssets", "intentsQuote", "intentsReview", "intentsStatus", "intentsList":
+		return c.intentsAt(m, epoch)
 	case "networks", "status", "confirmRecovery", "backupPhrase", "importWallet":
 		if strictjson.Decode(m.Body, &struct{}{}) != nil {
 			return nil, errors.New("invalid fields")
