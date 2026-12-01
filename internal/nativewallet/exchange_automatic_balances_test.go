@@ -21,12 +21,16 @@ func TestBybitAutomaticBalanceComparisonsShowOriginalBeforeAndLatestAfterWithout
 	a.bybitAutomaticData().result = &result
 	page := a.exchangePage()
 	group, found := findNode(page, "bybitAutomaticBalanceChecks")
-	if !found || len(group.Children) != 6 {
+	if !found || len(group.Children) != 6 || group.Value != result.ID {
 		t.Fatal("before/after comparisons did not include all four transfer stages", group)
 	}
 	deposit, found := findNode(page, "automaticBalanceCheck/1")
 	if !found || len(deposit.Children) < 5 || deposit.Children[2].Children[1].Text != "1535.606" || deposit.Children[2].Children[2].Text != "2535.606" || deposit.Children[3].Children[1].Text != "0" || deposit.Children[3].Children[2].Text != "0" {
 		t.Fatal("deposit before/after Funding or Unified values were changed", deposit)
+	}
+	metadata := deposit.Children[0]
+	if metadata.Kind != "row" || metadata.ID != "automaticBalanceHeading/1" || len(metadata.Children) != 3 || metadata.Children[1].Text != "USDT" || metadata.Children[2].Text != "Balance change matched" {
+		t.Fatal("compact disclosure lost stage, asset or status metadata", metadata)
 	}
 	move, _ := findNode(page, "automaticBalanceCheck/2")
 	if move.Children[2].Children[1].Text != "2535.606" || move.Children[2].Children[2].Text != "1535.606" || move.Children[3].Children[2].Text != "1000" {

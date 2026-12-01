@@ -33,6 +33,20 @@ requests are reconciled by original ID; they never receive another signature.
 Only a provably unsigned cancelled draft can be replaced after fresh approval.
 Later stage budgets use only the checked original credit or actual net fills.
 
+Check status and Open saved swap return the stored stop code for inline review,
+without reopening a failure dialog for that past attempt. An explicit Execute,
+Resume or continuing stage still reports a new failure. A response with a failure
+code cannot enable background progression, even if it also says Running or
+Waiting. A transport failure stops progression until a successful original-status
+read clears the uncertainty; only fresh approval can resume future stages.
+
+Authorization, connection and network errors keep their fixed classified causes
+through the private signer and Bybit client. Provider or private error text stays
+withheld. `EXCHANGE_AUTOMATIC_ORDER_UNCONFIRMED` means no acknowledgement or exact
+original order record is available. Resume checks the same request ID and can
+continue when Bybit returns its verified fills. A missing record never authorizes
+a replacement order.
+
 The approved slippage is a maximum. Immediately before an unsent Spot order, the
 app checks the fresh bid/ask, trading fee, whole base-asset trading lots and withdrawal precision against the
 original minimum output. It selects the largest allowed execution percentage
@@ -81,6 +95,10 @@ Funding → Unified, Unified → Funding and withdrawal, then compares them with
 fresh observations. The original baseline is immutable and the latest comparison
 is retained in the encrypted workflow record, including after restart. Progress
 shows the coin, both accounts' before/after amounts and the original operation ID.
+The section starts collapsed. Expanding it shows a compact table with Funding and
+Unified before/after columns, one stage comparison per row, and its original ID,
+reason and observation time beneath. Expansion is local presentation only and
+does not request approval, refresh balances or advance the swap.
 
 A matching increase during a deposit wait remains **WAITING** until its exact
 original exchange credit is identified. Other activity, holds or provider lag can
@@ -143,6 +161,11 @@ Resume starts at the saved third stage, tightens the order from the approved
 0.50% maximum to 0.45% after accounting for APT's 0.01 trading lot, and completes through the actual encrypted signer process
 and framed prompt/HMAC interface. It preserves the original signed payment,
 completed Funding transfer, approved output floor and unrelated custody balances.
+Separate real-signer and real-Bybit-client HTTP regressions cover a classified
+read-authorization failure and an accepted spot order whose acknowledgement was
+lost. Fresh Resume recovers each case with one spot POST total; the latter first
+observes missing realtime/history results, then reconciles that same visible
+order and finishes the remaining transfer/withdrawal without redepositing.
 Separate Buy/Sell tests check price/fee changes, percentage-grid boundaries,
 coarse precision, credited amounts between order increments, retained source
 remainders, stopped records and pending-order reconciliation. The actual-signer

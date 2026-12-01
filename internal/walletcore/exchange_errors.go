@@ -108,7 +108,7 @@ func exchangeReadFailure(stage string, err error) error {
 			code = "CREDIT_" + credit.Field
 		}
 	}
-	if errors.As(err, &api) && api != nil && api.HTTPStatus == 0 && api.Code != 0 {
+	if !errors.Is(err, bybit.ErrAuthorization) && errors.As(err, &api) && api != nil && api.HTTPStatus == 0 && api.Code != 0 {
 		code = "BYBIT_" + strconv.FormatInt(api.Code, 10)
 	}
 	return ipc.NewExchangeReadError(stage, code)

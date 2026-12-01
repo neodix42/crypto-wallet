@@ -66,6 +66,13 @@ unavailable, and no longer prevents compatible saved swaps from loading. Stage
 failures identify expired approval, permissions, market/amount limits or an
 original fill below its approved minimum instead of one generic state error.
 
+Opening a saved swap or checking its status shows its recorded stop inline;
+it does not reopen the same failure dialog or restart progression. A fresh Resume
+reports any new failure and keeps its classified authorization, connection or
+network cause. An unacknowledged order remains attached to its original request
+ID until its exact result is verified. Funding and Unified balance checks are
+collapsed by default and expand into a compact comparison table.
+
 TON wallet IDs have separate receive addresses and histories. An older wallet may use the original subwallet-0 profile; open it if listed, or recover it under **Settings → Wallet → TON recovery profiles** using the original account index. The app never moves history between these accounts. [History checks and troubleshooting](docs/TON_HISTORY_REFRESH.md).
 
 Wallet balances refresh concurrently across up to four independent RPC authorities, with each result displayed as it arrives. Shared-provider rate limits still apply. TON recovery opens the selected profile and can restore an already stored hidden profile. Saved unresolved operations appear in a dialog after unlock or wallet selection; **Later** leaves their original records unchanged. [Behavior and verification checklist](docs/PARALLEL_REFRESH_AND_RECOVERY.md).

@@ -184,19 +184,25 @@ func (c *core) exchangeInventoryScopeAt(ctx context.Context, epoch uint64, origi
 		return ctx.Err()
 	}
 	var current exchangePrivateStatus
-	if c.childCallAt(epoch, "exchangeStatus", struct{}{}, &current) != nil {
-		return errExchange
+	if err := c.childCallAt(epoch, "exchangeStatus", struct{}{}, &current); err != nil {
+		return err
 	}
 	if current.Provider == "" {
 		current.Provider = "bybit"
 	}
-	if !current.Connected || current.Provider != original.Provider || current.Endpoint != original.Endpoint || current.CredentialID != original.CredentialID {
-		return errExchange
+	if !current.Connected {
+		return ipc.NewRequestError("EXCHANGE_CONNECTION_REQUIRED")
+	}
+	if current.Provider != original.Provider || current.Endpoint != original.Endpoint || current.CredentialID != original.CredentialID {
+		return ipc.NewRequestError("EXCHANGE_WIZARD_STALE")
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if !c.active || c.epoch != epoch || ctx.Err() != nil {
-		return errExchange
+	if !c.active || c.epoch != epoch {
+		return ipc.NewRequestError("WALLET_LOCKED")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	return nil
 }

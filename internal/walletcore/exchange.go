@@ -178,34 +178,52 @@ var errExchange = errors.New("exchange request unavailable or invalid; inspect o
 func (c *core) exchangeClientAt(epoch uint64) (exchangeAPI, exchangePrivateStatus, error) {
 	var status exchangePrivateStatus
 	if c.child.Environment != "mainnet" {
-		return nil, status, errExchange
+		return nil, status, ipc.NewRequestError("EXCHANGE_MAINNET_REQUIRED")
 	}
 	s, err := c.current()
-	if err != nil || s.Locked || !s.RecoveryConfirmed {
-		return nil, status, errExchange
+	if err != nil {
+		return nil, status, err
 	}
-	if err = c.childCallAt(epoch, "exchangeStatus", struct{}{}, &status); err != nil || !status.Connected || !exchange.ValidateProviderEndpoint(status.Provider, status.Endpoint) {
-		return nil, status, errExchange
+	if s.Locked {
+		return nil, status, ipc.NewRequestError("WALLET_LOCKED")
+	}
+	if !s.RecoveryConfirmed {
+		return nil, status, ipc.NewRequestError("EXCHANGE_RECOVERY_REQUIRED")
+	}
+	if err = c.childCallAt(epoch, "exchangeStatus", struct{}{}, &status); err != nil {
+		return nil, status, err
+	}
+	if !status.Connected {
+		return nil, status, ipc.NewRequestError("EXCHANGE_CONNECTION_REQUIRED")
+	}
+	if !exchange.ValidateProviderEndpoint(status.Provider, status.Endpoint) {
+		return nil, status, ipc.NewRequestError("EXCHANGE_STATE_INVALID")
 	}
 	authorize := func(ctx context.Context, request bybit.AuthRequest) (bybit.Auth, error) {
 		var auth bybit.Auth
-		if ctx.Err() != nil || request.Endpoint != status.Endpoint {
-			return auth, errExchange
+		if err := ctx.Err(); err != nil {
+			return auth, err
+		}
+		if request.Endpoint != status.Endpoint {
+			return auth, ipc.NewRequestError("EXCHANGE_STATE_INVALID")
 		}
 		c.mu.Lock()
 		valid := c.active && c.epoch == epoch
 		c.mu.Unlock()
 		if !valid {
-			return auth, errExchange
+			return auth, ipc.NewRequestError("WALLET_LOCKED")
 		}
 		if err := c.childCallAt(epoch, "exchangeAuth", request, &auth); err != nil {
-			return bybit.Auth{}, errExchange
+			return bybit.Auth{}, err
 		}
 		c.mu.Lock()
 		valid = c.active && c.epoch == epoch
 		c.mu.Unlock()
-		if !valid || ctx.Err() != nil {
-			return bybit.Auth{}, errExchange
+		if !valid {
+			return bybit.Auth{}, ipc.NewRequestError("WALLET_LOCKED")
+		}
+		if err := ctx.Err(); err != nil {
+			return bybit.Auth{}, err
 		}
 		return auth, nil
 	}
@@ -1605,7 +1623,7 @@ func (c *core) executeExchangeModeAt(epoch uint64, client exchangeAPI, intent ex
 	state := "PENDING"
 	if err != nil {
 		var apiError *bybit.APIError
-		if service, ok := exchange.ProviderForEndpoint(client.Endpoint()); ok && service.ID == "bybit" && errors.As(err, &apiError) && apiError.HTTPStatus == 0 {
+		if service, ok := exchange.ProviderForEndpoint(client.Endpoint()); ok && service.ID == "bybit" && !errors.Is(err, bybit.ErrAuthorization) && errors.As(err, &apiError) && apiError.HTTPStatus == 0 {
 			if message := exchangeRejectionMessage(apiError.Code); message != "" && (!withdrawalOnlyRejection(apiError.Code) || operation.Kind == "withdraw") {
 				var rejected vault.ExchangeOperation
 				failure := c.childCallAt(epoch, "exchangeReject", struct {
@@ -1626,7 +1644,7 @@ func (c *core) executeExchangeModeAt(epoch uint64, client exchangeAPI, intent ex
 		return exchangeResult{}, persistErr
 	}
 	if state == "UNKNOWN" && operation.CurrentFunds {
-		code := "REQUEST_FAILED_STATE_UNKNOWN"
+		code := publicRequestErrorCode(err)
 		if operation.Kind == "withdraw" {
 			code = "EXCHANGE_WITHDRAWAL_UNKNOWN"
 		}
@@ -1728,6 +1746,9 @@ func (c *core) reconcileExchangeAt(epoch uint64, client exchangeAPI, operation v
 			if err != nil {
 				result.Code = publicRequestErrorCode(exchangeReadFailure("ORDER_STATUS", err))
 				result.Message = "The original order's status could not be verified. Its original request identity is retained; no order was sent again."
+			} else if provider.ID == "bybit" && externalID == "" {
+				result.Code = "EXCHANGE_AUTOMATIC_ORDER_UNCONFIRMED"
+				result.Message = "Bybit has not returned this original order by its exact request ID, and no acknowledgement was recorded. Its outcome remains unconfirmed. Resume checks that same ID; it does not send another order."
 			}
 			break
 		}

@@ -76,6 +76,14 @@ func (e *APIError) Error() string {
 	return "Bybit rejected request (code " + strconv.FormatInt(e.Code, 10) + ")"
 }
 
+// Keep the trusted authorizer's structural cause available for classification.
+// Its text can contain private local context and must never enter diagnostics.
+type authorizationError struct{ cause error }
+
+func (*authorizationError) Error() string        { return ErrAuthorization.Error() }
+func (e *authorizationError) Unwrap() error      { return e.cause }
+func (*authorizationError) Is(target error) bool { return target == ErrAuthorization }
+
 func (c *Client) do(ctx context.Context, method, path string, query url.Values, value any, private bool, out any) error {
 	return c.doWithReadProof(ctx, method, path, query, value, private, out, nil)
 }
@@ -98,7 +106,7 @@ func (c *Client) doWithReadProof(ctx context.Context, method, path string, query
 	var api *APIError
 	// Only a read may recover from a timestamp rejection. A POST may already
 	// have consumed its one-use signer authority and is never signed or sent twice.
-	if private && method == "GET" && errors.As(err, &api) && api.Code == 10002 && c.syncServerTime(ctx) == nil {
+	if private && method == "GET" && !errors.Is(err, ErrAuthorization) && errors.As(err, &api) && api.Code == 10002 && c.syncServerTime(ctx) == nil {
 		return c.doOnce(ctx, method, path, query, value, private, out, proof)
 	}
 	return err
@@ -156,7 +164,7 @@ func (c *Client) doOnce(ctx context.Context, method, path string, query url.Valu
 		}
 		a, e := c.authorize(ctx, authRequest)
 		if e != nil {
-			return ErrAuthorization
+			return &authorizationError{cause: e}
 		}
 		if !identifier(a.APIKey, 128) || len(a.Signature) != 64 {
 			return ErrAuthorization

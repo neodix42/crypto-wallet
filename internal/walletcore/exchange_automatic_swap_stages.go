@@ -45,7 +45,7 @@ func (c *core) cancelUnsignedAutomaticDepositAt(epoch uint64, flow *automaticSwa
 }
 
 func (c *core) automaticSwapFailure(epoch uint64, flow *automaticSwapFlow, err error) {
-	code := ipc.PublicErrorCode(err)
+	code := publicRequestErrorCode(err)
 	c.stopAutomaticSwapAt(epoch, flow, "STOPPED", code, "Automatic swap stopped: "+code+". Original submitted operations remain in history; no request will be sent again.")
 }
 

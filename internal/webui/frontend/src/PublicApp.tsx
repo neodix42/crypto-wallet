@@ -7,6 +7,7 @@ import { ExplorerLink, TransactionTable } from './TransactionTable';
 import { AddressBookIcon, CopyIcon, ExchangeIcon, InfoIcon, LockIcon, Mark, PlusIcon, QRIcon, RefreshIcon, SaveAddressIcon, SettingsIcon } from './icons';
 import { samePublicNode } from './public_nodes';
 import { SearchableMarket } from './SearchableMarket';
+import { AutomaticBalanceChecks, isAutomaticBalanceChecks } from './AutomaticBalanceChecks';
 
 type Emit = (id: string, value?: string) => void;
 const publicFieldLimit = 4096;
@@ -250,7 +251,7 @@ function PublicNodeView({ node, emit }: { node: Node; emit: Emit }): ReactElemen
     case 'separator': return <hr/>;
     case 'transactionTable': return <TransactionTable node={node}/>;
     case 'explorer': return <ExplorerLink node={node}/>;
-    case 'column': return node.ID.startsWith('bookComposer/') ? <>{children()}</> : isAssetTable(node) ? <AssetTable node={node} emit={emit}/> : isExchangeBalancesTable(node) ? <ExchangeBalances node={node} emit={emit}/> : isExchangeInventoryTable(node) ? <ExchangeInventory node={node}/> : isStablecoinBalanceTable(node) ? <StablecoinBalances node={node}/> : isRecentSwapsTable(node) ? <RecentSwaps node={node}/> : isAutomaticProgress(node) ? <AutomaticProgress node={node}/> : isWithdrawalRequestsTable(node) ? <WithdrawalRequests node={node}/> : <div className="node-column">{children()}</div>;
+    case 'column': return node.ID.startsWith('bookComposer/') ? <>{children()}</> : isAssetTable(node) ? <AssetTable node={node} emit={emit}/> : isExchangeBalancesTable(node) ? <ExchangeBalances node={node} emit={emit}/> : isExchangeInventoryTable(node) ? <ExchangeInventory node={node}/> : isStablecoinBalanceTable(node) ? <StablecoinBalances node={node}/> : isRecentSwapsTable(node) ? <RecentSwaps node={node}/> : isAutomaticProgress(node) ? <AutomaticProgress node={node}/> : isAutomaticBalanceChecks(node) ? <AutomaticBalanceChecks key={node.Value} node={node}/> : isWithdrawalRequestsTable(node) ? <WithdrawalRequests node={node}/> : <div className="node-column">{children()}</div>;
     case 'row': {
       if (node.ID === 'freeTransferAmountRow/FUND' || node.ID === 'freeTransferAmountRow/UNIFIED') {
         const [amount, action] = node.Children || [], funding = node.ID.endsWith('/FUND');

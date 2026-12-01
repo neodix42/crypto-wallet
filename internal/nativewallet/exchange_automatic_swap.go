@@ -464,8 +464,8 @@ func (a *App) automaticSwapCall(method, title string, advance bool) {
 			}
 			r.result, r.generation, r.reason, r.uncertain = &result, g, "", false
 			if advance {
-				r.driving = result.State == "RUNNING" || result.State == "WAITING"
-			} else if result.State != "RUNNING" && result.State != "WAITING" {
+				r.driving = result.Code == "" && (result.State == "RUNNING" || result.State == "WAITING")
+			} else if result.Code != "" || result.State != "RUNNING" && result.State != "WAITING" {
 				r.driving = false
 			} else if !r.driving {
 				r.reason = "Automatic progression remains stopped. Checking status does not restart it. Stop the automatic swap, then use Resume automatic swap to review and approve the remaining stages."
@@ -483,7 +483,9 @@ func (a *App) automaticSwapCall(method, title string, advance bool) {
 			r.reason = "Automatic progression stopped. " + safeError(err) + " Check the original status or stop future stages; no request is resent."
 		} else if result.State == "STOPPED" || result.State == "CANCELLED" {
 			a.notice("Automatic swap stopped. Original submitted operations remain recorded.")
-			if result.State == "STOPPED" && result.Code != "" {
+			// Read-only status/open returns the recorded failure for inline
+			// display; it is not another failed economic action.
+			if advance && result.State == "STOPPED" && result.Code != "" {
 				a.reportError(title, ipc.NewRequestError(result.Code))
 			}
 		} else if result.State == "COMPLETED" {
@@ -504,7 +506,7 @@ func (a *App) nextBybitAutomaticSwap() bool {
 	if r == nil || !r.driving || r.checking || r.generation != a.core.Generation() || a.busy || a.background || a.closed || a.state.Locked || !a.state.RecoveryConfirmed || r.result == nil || time.Since(r.lastTick) < 5*time.Second {
 		return false
 	}
-	if r.result.State != "RUNNING" && r.result.State != "WAITING" {
+	if r.result.Code != "" || r.result.State != "RUNNING" && r.result.State != "WAITING" {
 		r.driving = false
 		return false
 	}
