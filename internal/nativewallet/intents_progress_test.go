@@ -116,6 +116,7 @@ func TestIntentsKeepsFinalizingOriginalSourceAfterVerifiedDeliveryOrRefund(t *te
 				t.Fatal("original source was not finalized independently")
 			}
 			a.intents.statusChecked = time.Now().Add(-time.Minute)
+			a.intents.savedChecked = time.Now() // Saved-list refresh is tested separately.
 			a.nextIntentsRead()
 			if reads != 1 || a.intents.loading {
 				t.Fatal("terminal original source was polled indefinitely")

@@ -33,6 +33,7 @@ type walletHistoryState struct {
 	Loaded, Loading, ChainFailed, LocalFailed bool
 	Request                                   string
 	DirtyLocal                                bool
+	DirtyChain                                bool
 	ChainPaused                               bool
 }
 
@@ -208,7 +209,9 @@ func (a *App) nextWalletHistory() bool {
 			if !ok || current.Network != account.Network || current.Address != account.Address || current.PublicKey != account.PublicKey {
 				return
 			}
-			if a.walletHistory[id].DirtyLocal {
+			if a.walletHistory[id].DirtyChain {
+				updated.Request, updated.DirtyChain, updated.DirtyLocal = "refresh", false, false
+			} else if a.walletHistory[id].DirtyLocal {
 				updated.Request, updated.DirtyLocal = "localRefresh", false
 			}
 			a.walletHistory[id] = updated

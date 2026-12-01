@@ -28,6 +28,8 @@ type intentsUI struct {
 	readReasons                                map[string]string
 	openingWorkflow                            string
 	openingOperation                           *journal.Operation
+	checkedFlows                               map[string]intentsFlow
+	historyReceipts                            map[string]bool
 }
 
 func (a *App) intentsData() *intentsUI {
@@ -264,6 +266,10 @@ func (a *App) reviewIntents() {
 					a.reportError("Review Near intents swap", ipc.NewRequestError("PROVIDER_INVALID_RESPONSE"))
 					return
 				}
+				if !a.rememberIntentsFlow(r, out) {
+					a.reportError("Review Near intents swap", ipc.NewRequestError("PROVIDER_INVALID_RESPONSE"))
+					return
+				}
 				r.result = &out
 				r.uncertain = false
 				r.reason = ""
@@ -286,6 +292,17 @@ func (a *App) openSavedIntents(id string) {
 	r := a.intentsData()
 	for _, saved := range r.saved {
 		if saved.ID == id && a.validIntentsFlow(saved) {
+			if checked, ok := r.checkedFlows[id]; ok {
+				if !intentsObservationBinding(saved, checked) {
+					return
+				}
+				if !newerIntentsListObservation(saved, checked) {
+					saved = checked
+				}
+			}
+			if !a.rememberIntentsFlow(r, saved) {
+				return
+			}
 			a.stopIntentsReads()
 			copy := saved
 			r.result = &copy

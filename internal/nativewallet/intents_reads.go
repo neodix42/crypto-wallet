@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"localwallet/internal/ipc"
-	"localwallet/internal/journal"
 )
 
 type intentsReadBackend interface {
@@ -70,7 +69,7 @@ func (a *App) nextIntentsRead() {
 		a.startIntentsRead("list", false)
 		return
 	}
-	sourceFinalizing := r.result != nil && (r.result.State == "CONFIRMED" || r.result.State == "REFUNDED") && !journal.Terminal(r.result.SourceState)
+	sourceFinalizing := r.result != nil && intentsSourceNeedsFinality(*r.result)
 	if r.result != nil && r.result.State != "PREVIEW" && (!intentsTerminal(r.result.State) || sourceFinalizing) && time.Since(r.statusChecked) >= 10*time.Second {
 		a.startIntentsRead("status", false)
 	}
@@ -174,6 +173,9 @@ func (a *App) startIntentsRead(kind string, user bool) {
 				if err == nil && (!a.validIntentsFlow(flow) || flow.ID != openingWorkflow || flow.State == "PREVIEW" || openingOperation == nil || !a.intentsFlowMatchesOperation(flow, *openingOperation)) {
 					err = ipc.NewRequestError("PROVIDER_INVALID_RESPONSE")
 				}
+				if err == nil && !a.rememberIntentsFlow(r, flow) {
+					err = ipc.NewRequestError("PROVIDER_INVALID_RESPONSE")
+				}
 				if err == nil {
 					r.result = &flow
 					r.uncertain = false
@@ -197,6 +199,11 @@ func (a *App) startIntentsRead(kind string, user bool) {
 				compatible := []intentsFlow{}
 				unavailable := 0
 				offset := 0
+				newerChecked := map[string]intentsFlow{}
+				priorBindings := map[string]intentsFlow{}
+				for _, saved := range r.saved {
+					priorBindings[saved.ID] = saved
+				}
 				if kind == "listMore" {
 					compatible = append(compatible, r.saved...)
 					unavailable = r.unavailable
@@ -221,6 +228,21 @@ func (a *App) startIntentsRead(kind string, user bool) {
 							break
 						}
 						seen[saved.ID] = true
+						if prior, ok := priorBindings[saved.ID]; ok && !intentsObservationBinding(prior, saved) {
+							err = ipc.NewRequestError("PROVIDER_INVALID_RESPONSE")
+							break
+						}
+						if checked, ok := r.checkedFlows[saved.ID]; ok {
+							if !intentsObservationBinding(saved, checked) {
+								err = ipc.NewRequestError("PROVIDER_INVALID_RESPONSE")
+								break
+							}
+							if !newerIntentsListObservation(saved, checked) {
+								saved = copyIntentsFlow(checked)
+							} else {
+								newerChecked[saved.ID] = copyIntentsFlow(saved)
+							}
+						}
 						if a.unavailableIntentsFlow(saved) {
 							unavailable++
 						} else {
@@ -229,6 +251,9 @@ func (a *App) startIntentsRead(kind string, user bool) {
 					}
 				}
 				if err == nil {
+					for id, flow := range newerChecked {
+						r.checkedFlows[id] = flow
+					}
 					r.saved = compatible
 					r.unavailable = unavailable
 					r.savedIDs = seen
@@ -249,6 +274,9 @@ func (a *App) startIntentsRead(kind string, user bool) {
 			case "status":
 				r.statusChecked = time.Now()
 				if err == nil && (!a.validIntentsFlow(flow) || flow.ID != resultID || r.result == nil || !intentsSameBinding(*r.result, flow)) {
+					err = ipc.NewRequestError("PROVIDER_INVALID_RESPONSE")
+				}
+				if err == nil && !a.rememberIntentsFlow(r, flow) {
 					err = ipc.NewRequestError("PROVIDER_INVALID_RESPONSE")
 				}
 				if err == nil {

@@ -34,6 +34,12 @@ session without another app-password prompt. Some listed Hyperliquid rails deliv
 remain blocked for this wallet's spot/EVM balances; observed invalid BTC quote
 signatures are rejected. [Coverage, recovery and test evidence](docs/NEAR_INTENTS.md).
 
+Verified Intents delivery refreshes the receiving wallet's transaction history;
+verified refunds refresh the source wallet. Saved-swap rows follow the checked
+original state. NEAR reads recent ordinary transactions and contract-generated
+native receipts together, so incoming payouts appear on the first history load.
+[History discovery and limits](docs/HISTORY_PAGINATION.md).
+
 Automatic Swap loads Bybit's full public Spot market list even when API credentials
 are missing or their verification fails. Opening the selector shows every market;
 enter text to filter it. Estimates and execution still verify the selected account

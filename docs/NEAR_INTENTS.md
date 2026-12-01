@@ -114,6 +114,11 @@ Provider delivery can precede Ethereum finalized-block confirmation; neither
 observation substitutes for the other, and the original source keeps reconciling
 after verified delivery until its reservation is resolved. Last-check times and
 original source/delivery/refund transaction identities accompany these steps.
+Successful status checks update the matching saved-swap row as well as the open
+progress view. Verified delivery queues a read-only refresh of the receiving
+wallet's transaction history; a verified refund refreshes the source wallet.
+The history row comes from independently checked chain activity, rather than
+being created from a balance increase or the provider's success label.
 Waiting, detected deposit, processing, incomplete, failed and temporarily unknown
 remain distinct. Provider delivery/refund is displayed separately from a matching
 confirmed on-chain transfer. An unrelated balance increase is never evidence.

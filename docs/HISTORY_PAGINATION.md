@@ -20,6 +20,17 @@ A chain scan rejects invalid identities, duplicates within a page and repeated a
 
 The coordinator advances at most four empty/fully overlapping adapter pages per public request and at most 256 adapter pages per scan. It retains a continuation when this bounded work finds no matching effect but older candidates remain. This prevents filtered non-token activity from hiding older tracked transfers while keeping background network work bounded and cancelable. No provider position or URL is exposed as a public capability.
 
+NEAR refresh samples the newest ordinary transactions, native receipt transfers
+and tracked-token events together. A contract payout can have `intents.near` as
+both its original signer and receiver; its later native Transfer receipt to an
+owned wallet still belongs in that wallet's first history load. The combined
+pager divides at most 25 index candidates across the active streams and retains
+each independent position against one frozen FINAL head and token policy.
+Loading older history continues every stream without exhausting all ordinary
+transactions before incoming receipts. Existing version-one continuations remain
+readable. Index outages and missing execution evidence stay explicit; index data
+supplies candidates, while the full transaction/receipt graph supplies effects.
+
 Each structured effect carries a stable effect identity, exact registered asset metadata and a canonical atomic quantity. Public pages reject conflicting/untracked asset identities, invalid precision or quantities, malformed/bounded text and timestamps, duplicate effects and provider-selected explorer URLs. There are at most 1,000 effects per transaction. Explorer navigation uses fixed network routes and locally validated transaction identities. It retains at most 10,000 identity checks and 4 MiB per scan, with at most 16 contexts and 16 MiB combined retained data. The portfolio limits accumulated chain observations to 10,000 records and 4 MiB. A bound, provider error, malformed continuation or missing data remains an explicit error/uncertainty; it does not become a successful empty balance or failed payment. Exhausting a disclosed scope never independently proves finality or absence of funds.
 
 Automatic chain observations can be preempted before another wallet action takes the serialized IPC channel. A value-free `cancelHistory` control reuses only the original history request's exact ID/session and epoch. Queued-before-start and final-response races are handled without terminating the unlocked signer; bounded completed-request records permit one harmless late control. Replay, wrong identity/session/epoch or a nonempty payload is rejected. Cancellation reaches only that history network context and never a signing/payment context or the session's other network work.

@@ -107,7 +107,7 @@ func tokenHistoryFixture(t *testing.T, mutate func(map[string]any), fullScan ...
 	return adapter, account
 }
 
-func TestNEARHistoryPreservesCheckedRowsOnlyForIndexerAvailabilityFailures(t *testing.T) {
+func TestNEARLegacyHistoryPreservesCheckedRowsOnlyForIndexerAvailabilityFailures(t *testing.T) {
 	for _, mode := range []string{"http-403", "http-503", "transport", "malformed-json", "malformed-schema", "forged-candidate"} {
 		t.Run(mode, func(t *testing.T) {
 			adapter, account := tokenHistoryFixture(t, nil, true)
@@ -130,7 +130,7 @@ func TestNEARHistoryPreservesCheckedRowsOnlyForIndexerAvailabilityFailures(t *te
 			if mode == "transport" {
 				server.Close()
 			}
-			page, err := adapter.HistoryPage(context.Background(), account, "")
+			page, err := adapter.historyIndexPage(context.Background(), account, "", 25, nil, nil, nil)
 			if mode == "malformed-json" || mode == "malformed-schema" || mode == "forged-candidate" {
 				if err == nil {
 					t.Fatal("hostile indexer silently became a partial observation")

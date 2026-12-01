@@ -130,7 +130,8 @@ func newHistoricalFixture(t *testing.T, tokens bool) *historicalFixture {
 			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"transaction_hash": hash, "signer_account_id": "sender.testnet"}})
 			return
 		}
-		if r.URL.Query().Get("limit") != "25" || r.URL.Query().Get("before_ts") != "1700000000000000001" {
+		limit, limitErr := strconv.Atoi(r.URL.Query().Get("limit"))
+		if limitErr != nil || limit < 1 || limit > 25 || r.URL.Query().Get("before_ts") != "1700000000000000001" {
 			t.Errorf("unbounded/unfrozen query %s", r.URL.RawQuery)
 		}
 		next := ""
@@ -138,30 +139,34 @@ func newHistoricalFixture(t *testing.T, tokens bool) *historicalFixture {
 		phase := r.URL.Path[strings.LastIndexByte(r.URL.Path, '/')+1:]
 		switch phase {
 		case "txns":
-			start, end := byte(1), byte(25)
-			if r.URL.Query().Get("next") == "" {
-				next = base64.StdEncoding.EncodeToString([]byte("older native transactions"))
-			} else {
-				start, end = 26, 30
-			}
-			for id := start; id <= end; id++ {
+			for id := byte(1); id <= 30; id++ {
 				candidates = append(candidates, f.candidate(id, phase))
 			}
 		case "receipts":
 			candidates = append(candidates, f.candidate(31, phase), f.candidate(1, phase))
 		case "ft-txns":
-			start, end := byte(41), byte(65)
-			if r.URL.Query().Get("next") == "" {
-				next = base64.StdEncoding.EncodeToString([]byte("older token events"))
-			} else {
-				start, end = 66, 70
-			}
-			for id := start; id <= end; id++ {
+			for id := byte(41); id <= 70; id++ {
 				candidates = append(candidates, f.candidate(id, phase))
 			}
 		default:
 			t.Errorf("unexpected indexed route %s", r.URL.Path)
 		}
+		offset := 0
+		if cursor := r.URL.Query().Get("next"); cursor != "" {
+			raw, err := base64.StdEncoding.DecodeString(cursor)
+			if err != nil {
+				t.Fatal(err)
+			}
+			offset, err = strconv.Atoi(string(raw))
+			if err != nil || offset < 1 || offset >= len(candidates) {
+				t.Errorf("invalid fixture continuation %q", cursor)
+			}
+		}
+		end := min(offset+limit, len(candidates))
+		if end < len(candidates) {
+			next = base64.StdEncoding.EncodeToString([]byte(strconv.Itoa(end)))
+		}
+		candidates = candidates[offset:end]
 		_ = json.NewEncoder(w).Encode(map[string]any{"data": candidates, "meta": map[string]any{"next_page": next}})
 	}))
 	t.Cleanup(index.Close)
@@ -273,7 +278,7 @@ func TestNEARHistoricalPagesReadOlderNativeReceiptsAndMoreThan25TokenCandidates(
 			t.Fatal("nonprogressing historical pagination")
 		}
 	}
-	if pages != 5 || overlap != 1 || len(seen) != 61 {
+	if pages != 3 || overlap != 0 || len(seen) != 61 {
 		t.Fatalf("missing older address-indexed history: %d pages, %d overlap, %d transactions", pages, overlap, len(seen))
 	}
 	for id := byte(1); id <= 30; id++ {
@@ -423,11 +428,11 @@ func TestNEARHistoricalPagesRejectUnboundCandidateAndReceiptEvidence(t *testing.
 	}
 }
 
-func TestNEARHistoricalContinuationBindsAccountEndpointPoliciesAndCheckedHead(t *testing.T) {
+func TestNEARHistoricalLegacyContinuationBindsAccountEndpointPoliciesAndCheckedHead(t *testing.T) {
 	for _, mode := range []string{"valid", "other-account", "rpc", "indexer", "tokens", "head", "height", "before", "phase", "unknown-field", "oversized", "repeated-provider-position"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newHistoricalFixture(t, false)
-			page, err := f.adapter.HistoryPage(context.Background(), f.account, "")
+			page, err := f.adapter.historyIndexPage(context.Background(), f.account, "", 25, nil, nil, nil)
 			if err != nil || page.NextCursor == "" {
 				t.Fatal("positive initial-page control failed", page, err)
 			}
@@ -483,7 +488,7 @@ func TestNEARHistoricalArchiveOutageRetainsCheckedRowsAndNeverClaimsComplete(t *
 	f := newHistoricalFixture(t, false)
 	f.unknown = historyHash(2)
 	page, err := f.adapter.HistoryPage(context.Background(), f.account, "")
-	if err != nil || len(page.Entries) != 24 || page.Complete || page.NextCursor == "" || !strings.Contains(page.Scope, "archive provider") {
+	if err != nil || len(page.Entries) != 12 || page.Complete || page.NextCursor == "" || !strings.Contains(page.Scope, "archive provider") {
 		t.Fatal("archive gap hid checked native rows or became complete empty history", page, err)
 	}
 	for _, row := range page.Entries {
@@ -492,7 +497,7 @@ func TestNEARHistoricalArchiveOutageRetainsCheckedRowsAndNeverClaimsComplete(t *
 		}
 	}
 	older, err := f.adapter.HistoryPage(context.Background(), f.account, page.NextCursor)
-	if err != nil || len(older.Entries) != 5 || !strings.Contains(older.Scope, "scan has unavailable") {
+	if err != nil || len(older.Entries) != 18 || !strings.Contains(older.Scope, "scan has unavailable") {
 		t.Fatal("archive uncertainty disappeared across continuation", older, err)
 	}
 }
@@ -505,7 +510,7 @@ func TestNEARHistoryActionEqualityRetainsExactLargeIntegers(t *testing.T) {
 	}
 }
 
-func TestNEARHistoricalFallbackMatchesLaterIndexedObservation(t *testing.T) {
+func TestNEARHistoricalLegacyFallbackMatchesLaterIndexedObservation(t *testing.T) {
 	f, account := tokenHistoryFixture(t, nil, true)
 	index := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -521,7 +526,7 @@ func TestNEARHistoricalFallbackMatchesLaterIndexedObservation(t *testing.T) {
 	}))
 	defer index.Close()
 	f.historyEndpoints[account.Network] = index.URL
-	first, err := f.HistoryPage(context.Background(), account, "")
+	first, err := f.historyIndexPage(context.Background(), account, "", 25, nil, nil, nil)
 	if err != nil || len(first.Entries) != 2 || first.NextCursor == "" {
 		t.Fatal("canonical recent fallback failed", first, err)
 	}
@@ -649,6 +654,10 @@ func TestNEARHistoricalAccountFundingReadsUnitCreateAccountAndTransferExactlyOnc
 			}
 			actions := []any{unit, map[string]any{"Transfer": map[string]any{"deposit": "10001"}}, map[string]any{"AddKey": map[string]any{"public_key": f.account.PublicKey, "access_key": map[string]any{"nonce": 0, "permission": "FullAccess"}}}}
 			f.index = func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasSuffix(r.URL.Path, "/receipts") {
+					_ = json.NewEncoder(w).Encode(map[string]any{"data": []any{}})
+					return
+				}
 				_ = json.NewEncoder(w).Encode(map[string]any{"data": []any{map[string]any{"transaction_hash": historyHash(1), "signer_account_id": source, "receiver_account_id": destination}}})
 			}
 			f.mutate = func(method string, value map[string]any) {

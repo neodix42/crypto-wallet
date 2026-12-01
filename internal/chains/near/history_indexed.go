@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -180,11 +179,14 @@ func historicalNextPhase(p *historicalPosition, tokens bool) {
 	}
 }
 
-// HistoryPage is address-indexed rather than tied to the latest block window.
-// Every indexed transaction yields a source-independent complete observation so
-// overlapping native/receipt/token candidates can be compared exactly by core.
-func (a *Adapter) HistoryPage(ctx context.Context, ac model.Account, cursor string) (model.HistoryPage, error) {
+// historyIndexPage retains the version-one single-index continuation. The
+// composite reader supplies only an already validated shared frozen position;
+// untrusted cursors always enter through historyPosition first.
+func (a *Adapter) historyIndexPage(ctx context.Context, ac model.Account, cursor string, limit int, frozen, observed *historicalPosition, prepared *historicalPreparedReader) (model.HistoryPage, error) {
 	page := model.HistoryPage{Entries: []model.Receipt{}, Scope: a.HistoryScope(), Complete: false}
+	if limit < 1 || limit > historicalCandidateLimit {
+		return page, errInvalid
+	}
 	if a.historyEndpoints[ac.Network] == "" {
 		if cursor != "" {
 			return page, errors.New("NEAR history continuation unavailable without an address indexer")
@@ -197,71 +199,40 @@ func (a *Adapter) HistoryPage(ctx context.Context, ac model.Account, cursor stri
 	if chainutil.Endpoint(a.historyEndpoints[ac.Network]) != nil {
 		return page, errInvalid
 	}
-	p, err := a.historyPosition(ctx, ac, cursor)
+	var p historicalPosition
+	var err error
+	if frozen == nil {
+		p, err = a.historyPosition(ctx, ac, cursor)
+	} else {
+		p = *frozen
+	}
 	if err != nil {
 		return page, err
+	}
+	if observed != nil {
+		defer func() { *observed = p }()
 	}
 	policies := a.networkTokens(ac.Network)
-	reader, err := a.WithTokens(policies)
-	if err != nil {
-		return page, err
-	}
-	if archive := historyArchiveEndpoint(ac.Network, a.endpoints[ac.Network]); archive != "" {
-		reader.endpoints[ac.Network] = archive
-		if err := reader.identity(ctx, ac.Network); err != nil {
+	if prepared == nil {
+		prepared, err = a.prepareHistoricalReader(ctx, ac, &p)
+		if err != nil {
 			return page, err
 		}
-		if _, err := reader.historicalBlock(ctx, ac.Network, p.Head, p); err != nil {
-			return page, err
-		}
-		page.Scope += " Historical RPC evidence uses the chain-checked FastNear archive at " + archive + "; current sending/signing settings are unchanged."
-	}
-	checked := make([]model.NEP141Token, 0, len(policies))
-	mask := uint32(1<<uint(len(policies))) - 1
-	if len(policies) == 32 {
-		mask = ^uint32(0)
-	}
-	if p.Tokens & ^mask != 0 {
+	} else if prepared.reader == nil || prepared.position != historicalReaderPosition(p) {
 		return page, errInvalid
 	}
-	for i, policy := range policies {
-		bit := uint32(1) << uint(i)
-		if p.Pinned && p.Tokens&bit == 0 {
-			continue
-		}
-		if err := reader.verifyTokenAt(ctx, policy, tokenBlock{Hash: p.Head, Height: p.Height}); err != nil {
-			if p.Pinned {
-				return page, errors.New("NEAR pinned history token evidence changed or is unavailable; refresh history")
-			}
-			p.Partial = true
-			continue
-		}
-		p.Tokens |= bit
-		checked = append(checked, policy)
-	}
-	p.Pinned = true
-	if len(checked) != len(policies) {
-		page.Scope += " A tracked token's runtime or metadata was unavailable at the checked head; that token's history remains unknown for this scan."
-	}
+	reader := prepared.reader
+	page.Scope = prepared.scope
 	if p.Partial {
 		page.Scope += " This scan has unavailable address-index, transaction, receipt or token evidence; missing records remain unknown. Refresh to retry unavailable records."
 	}
-	reader, err = reader.WithTokens(checked)
+	// Native receipts exclude protocol refunds after independent RPC decoding.
+	// No indexer-supplied action/amount/status is accepted as transfer evidence.
+	batch, err := a.historicalCandidates(ctx, ac, p, limit)
 	if err != nil {
 		return page, err
 	}
-	query := url.Values{"limit": {strconv.Itoa(historicalCandidateLimit)}, "before_ts": {p.Before}}
-	if p.Next != "" {
-		query.Set("next", p.Next)
-	}
-	// Native receipts exclude protocol refunds after independent RPC decoding.
-	// No indexer-supplied action/amount/status is accepted as transfer evidence.
-	var candidates historicalCandidates
-	err = a.client.Do(ctx, "GET", a.historyEndpoints[ac.Network]+"/v3/accounts/"+url.PathEscape(ac.Address)+"/"+p.Phase+"?"+query.Encode(), "", nil, &candidates)
-	if err != nil {
-		if errors.Is(err, chainutil.ErrInvalid) {
-			return page, err
-		}
+	if batch.Unavailable {
 		page.Scope += " Address-indexed " + p.Phase + " history is unavailable/incomplete; missing records remain unknown. Refresh to retry this index."
 		p.Partial = true
 		if cursor == "" {
@@ -271,72 +242,21 @@ func (a *Adapter) HistoryPage(ctx context.Context, ac model.Account, cursor stri
 			}
 		}
 		historicalNextPhase(&p, len(policies) > 0)
+		err = nil // A terminal unavailable index remains an explicit partial read.
 		if p.Phase != "" {
 			page.NextCursor, err = encodeHistoricalPosition(p)
 		}
 		return page, err
 	}
-	providerNext := ""
-	if len(candidates.Meta.Next) > 0 && (string(candidates.Meta.Next) == "null" || json.Unmarshal(candidates.Meta.Next, &providerNext) != nil) {
-		return page, errInvalid
-	}
-	if candidates.Data == nil || len(*candidates.Data) > historicalCandidateLimit || len(candidates.Errors) != 0 || !historyProviderCursor(providerNext) || providerNext != "" && providerNext == p.Next || len(*candidates.Data) == 0 && providerNext != "" {
-		return page, errInvalid
-	}
 	cache := map[string]historicalObservation{}
+	attempted := map[string]bool{}
 	unavailable := false
-	for _, candidate := range *candidates.Data {
-		if err := reader.validateHistoricalCandidate(ac, p.Phase, candidate); err != nil {
-			if errors.Is(err, errHistoricalUnavailable) {
-				unavailable = true
-				continue
-			}
+	for _, candidate := range batch.Candidates {
+		missing, err := a.historicalCandidateEvidence(ctx, reader, ac, candidate, p, cache, attempted)
+		if err != nil {
 			return page, err
 		}
-		if p.Phase == "ft-txns" {
-			if _, ok := reader.token(ac.Network, ac.Network+":nep141:"+candidate.Contract); !ok {
-				continue
-			}
-		}
-		signer := candidate.Signer
-		if signer == "" {
-			var detail struct {
-				Data *struct {
-					Hash   string `json:"transaction_hash"`
-					Signer string `json:"signer_account_id"`
-				} `json:"data"`
-			}
-			if err := a.client.Do(ctx, "GET", a.historyEndpoints[ac.Network]+"/v3/txns/"+url.PathEscape(candidate.Hash), "", nil, &detail); err != nil {
-				if errors.Is(err, chainutil.ErrInvalid) || ctx.Err() != nil {
-					return page, err
-				}
-				unavailable = true
-				continue
-			}
-			if detail.Data == nil || detail.Data.Hash != candidate.Hash || a.ValidateAddress(ac.Network, detail.Data.Signer) != nil {
-				return page, errInvalid
-			}
-			signer = detail.Data.Signer
-		}
-		row, ok := cache[candidate.Hash]
-		if !ok {
-			row, err = reader.historicalTransaction(ctx, ac, candidate.Hash, signer, candidate, p)
-			if err != nil {
-				if errors.Is(err, errHistoricalUnavailable) && ctx.Err() == nil {
-					unavailable = true
-					continue
-				}
-				return page, err
-			}
-			cache[candidate.Hash] = row
-		} else {
-			if row.Signer != signer {
-				return page, errInvalid
-			}
-			if err := validateHistoricalObservation(candidate, p.Phase, row); err != nil {
-				return page, err
-			}
-		}
+		unavailable = unavailable || missing
 	}
 	if unavailable {
 		p.Partial = true
@@ -353,7 +273,7 @@ func (a *Adapter) HistoryPage(ctx context.Context, ac model.Account, cursor stri
 		}
 		return page.Entries[i].Timestamp > page.Entries[j].Timestamp
 	})
-	p.Next = providerNext
+	p.Next = batch.Next
 	if p.Next == "" {
 		historicalNextPhase(&p, len(policies) > 0)
 	}

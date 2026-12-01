@@ -1528,41 +1528,68 @@ def address_selection_single_line(context,rows,geometry,diagnostics,picture):
     left,right=max(column[0],glyph_left-8),min(column[1],glyph_right+8)
     retry["glyphEnvelope"]=[glyph_left,min(box[1] for box in boxes),glyph_right,max(box[1]+box[3] for box in boxes)]
     retry["crop"]=[left,top,right,bottom]
-    data=io.BytesIO()
     crop=picture.crop((left,top,right,bottom))
-    crop.resize((crop.width*3,crop.height*3),Image.Resampling.LANCZOS).save(data,format="PNG")
-    try:raw=subprocess.check_output(["tesseract","stdin","stdout","--psm","7","tsv"],input=data.getvalue(),stderr=subprocess.DEVNULL,timeout=20)
-    except Exception:
-        retry["failureCode"]="decoder_failed"
-        raise
-    decoded=[]
-    for line in raw.decode().splitlines()[1:]:
-        fields=line.split("\t")
-        if len(fields)!=12 or not fields[11].strip():continue
-        try:xx,yy,ww,hh=(int(fields[i])//3 for i in (6,7,8,9))
-        except ValueError:fail("decoded_geometry","Single-line address retry token geometry was invalid")
-        retry["decodedBoxes"].append({"box":[left+xx,top+yy,ww,hh],"length":len(fields[11])})
-        if not 0<=xx<xx+ww<=right-left or not 0<=yy<yy+hh<=40 or not 8<=hh<=36:
-            fail("decoded_bounds","Single-line address retry token exceeded its bounds")
-        fields[6:10]=[str(left+xx),str(top+yy),str(ww),str(hh)]
-        decoded.append(fields)
-    # PSM7 may split one rendered address into adjacent words or read 0/1 as
-    # O/I/l. These bytes supply coordinates only; do not repair a glyph or
-    # compare OCR spelling with the expected address. Require one bounded,
-    # adjacent, nonoverlapping hex-like run, then reuse the normal locator.
-    ordered=sorted(decoded,key=lambda row:int(row[6]))
-    if not ordered:
-        fail("no_decoded_tokens","Single-line address retry did not locate a unique address run")
-    for before,after in zip(ordered,ordered[1:]):
-        bx,by,bw,bh=(int(before[i]) for i in (6,7,8,9))
-        ax,ay,aw,ah=(int(after[i]) for i in (6,7,8,9))
-        if not 0<=ax-(bx+bw)<=max(32,ah*2) or abs(ay+ah//2-(by+bh//2))>6:
-            fail("decoded_separate_runs","Single-line address retry did not locate a unique address run")
-    value="".join(row[11].strip(".,:;()[]{}<>\"'`|") for row in ordered)
-    if (not 6<=len(value)<=66
-        or not re.fullmatch(r"[0Oo][xX][0-9A-Fa-fOoIl]{4,64}|[0-9A-Fa-fOoIl]{8,64}",value)):
-        retry["runLength"]=len(value)
-        fail("decoded_lexical_run","Single-line address retry did not locate a unique address run")
+    deadline=time.monotonic()+20
+    retry["attempts"]=[]
+    class DecodeFailure(RuntimeError):pass
+    def decode_line(mode,scale):
+        attempt={"psm":mode,"scale":scale,"decodedBoxes":[]}
+        retry["attempts"].append(attempt)
+        def invalid(code,message):
+            attempt["failureCode"]=code
+            raise DecodeFailure(code,message)
+        data=io.BytesIO()
+        crop.resize((crop.width*scale,crop.height*scale),Image.Resampling.LANCZOS).save(data,format="PNG")
+        remaining=deadline-time.monotonic()
+        if remaining<=0:invalid("decoder_deadline","Single-line address retry exceeded its decoder deadline")
+        try:raw=subprocess.check_output(["tesseract","stdin","stdout","--psm",str(mode),"tsv"],input=data.getvalue(),stderr=subprocess.DEVNULL,timeout=remaining)
+        except Exception:
+            retry.update(attempt);retry["failureCode"]="decoder_failed"
+            raise
+        decoded=[]
+        for line in raw.decode().splitlines()[1:]:
+            fields=line.split("\t")
+            if len(fields)!=12 or not fields[11].strip():continue
+            try:rx,ry,rw,rh=(int(fields[i]) for i in (6,7,8,9))
+            except ValueError:invalid("decoded_geometry","Single-line address retry token geometry was invalid")
+            # A raw escaping endpoint cannot disappear through downscaling.
+            if min(rx,ry)<0 or rw<=0 or rh<=0 or rx+rw>crop.width*scale or ry+rh>crop.height*scale:
+                invalid("decoded_bounds","Single-line address retry token exceeded its bounds")
+            xx,yy=rx//scale,ry//scale
+            ww=(rx+rw+scale-1)//scale-xx;hh=(ry+rh+scale-1)//scale-yy
+            attempt["decodedBoxes"].append({"box":[left+xx,top+yy,ww,hh],"length":len(fields[11])})
+            if not 0<=xx<xx+ww<=right-left or not 0<=yy<yy+hh<=40 or not 8<=hh<=36:
+                invalid("decoded_bounds","Single-line address retry token exceeded its bounds")
+            fields[6:10]=[str(left+xx),str(top+yy),str(ww),str(hh)]
+            decoded.append(fields)
+        # Spelling supplies coordinates only. Each complete decode must be
+        # one bounded, adjacent, nonoverlapping hex-like run without repair.
+        ordered=sorted(decoded,key=lambda row:int(row[6]))
+        if not ordered:invalid("no_decoded_tokens","Single-line address retry did not locate a unique address run")
+        for before,after in zip(ordered,ordered[1:]):
+            bx,by,bw,bh=(int(before[i]) for i in (6,7,8,9))
+            ax,ay,aw,ah=(int(after[i]) for i in (6,7,8,9))
+            if not 0<=ax-(bx+bw)<=max(32,ah*2) or abs(ay+ah//2-(by+bh//2))>6:
+                invalid("decoded_separate_runs","Single-line address retry did not locate a unique address run")
+        value="".join(row[11].strip(".,:;()[]{}<>\"'`|") for row in ordered)
+        if (not 6<=len(value)<=66
+            or not re.fullmatch(r"[0Oo][xX][0-9A-Fa-fOoIl]{4,64}|[0-9A-Fa-fOoIl]{8,64}",value)):
+            attempt["runLength"]=len(value)
+            invalid("decoded_lexical_run","Single-line address retry did not locate a unique address run")
+        retry.update(attempt)
+        return ordered
+    modes=((7,3),(13,1)) if context=="receive" else ((7,3),)
+    for index,(mode,scale) in enumerate(modes):
+        try:
+            ordered=decode_line(mode,scale)
+            break
+        except DecodeFailure as error:
+            # PSM7 can repeat nested word boxes even over a single rendered
+            # address. A raw-line decode reuses exactly the same crop once;
+            # it cannot combine/drop chunks or change any validity check.
+            if index==0 and len(modes)>1 and error.args[0]=="decoded_separate_runs":continue
+            retry.update(retry["attempts"][-1])
+            fail(*error.args)
     retained=[]
     for row in rows:
         xx,yy,ww,hh=(int(row[i]) for i in (6,7,8,9))
@@ -3967,12 +3994,19 @@ def near_section_targets(rows):
     pairs=[]
     for wallet in wallets:
         for stake in staking:
-            line=[row[11] for row in rows if row[1:5]==wallet[1:5]]
             # NEAR Wallet · Staking is the selected page's complete heading,
-            # not a second navigation row. Ignore separators only; unknown
-            # lexical words, split titles and repeated real tabs still fail.
-            if (wallet[1:5]==stake[1:5]
-                and re.findall(r"[a-z]+"," ".join(line).lower())==["near","wallet","staking"]):continue
+            # not a second navigation row. OCR can split its words across
+            # blocks; use the complete adjacent same-baseline phrase only.
+            heading=False
+            for near in rows:
+                if near[11].casefold()!="near" or abs(int(near[7])-int(wallet[7]))>8 or abs(int(stake[7])-int(wallet[7]))>8:continue
+                left,right=int(near[6]),int(stake[6])+int(stake[8])
+                if not 0<=int(wallet[6])-left-int(near[8])<=60:continue
+                phrase=sorted((row for row in rows if abs(int(row[7])-int(wallet[7]))<=8 and left<=int(row[6]) and int(row[6])+int(row[8])<=right),key=lambda row:int(row[6]))
+                if any(not 0<=int(b[6])-int(a[6])-int(a[8])<=60 for a,b in zip(phrase,phrase[1:])):continue
+                if re.findall(r"\w+"," ".join(row[11] for row in phrase).casefold())==["near","wallet","staking"]:
+                    heading=True;break
+            if heading:continue
             if (abs(int(wallet[7])-int(stake[7]))<=8
                 and 0<=int(stake[6])-int(wallet[6])-int(wallet[8])<=160):
                 pairs.append({"Wallet":(int(wallet[6])+int(wallet[8])//2,int(wallet[7])+int(wallet[9])//2),

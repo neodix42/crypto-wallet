@@ -929,7 +929,7 @@ class WailsPublicKeyboardCopy(unittest.TestCase):
         names=('address_phrase_bounds','receive_address_label','address_selection_target','address_selection_single_line','private_rows','native_copy_shortcut','public_words_position','wallet_page_visible','account_overview_headers','account_overview_visible')
         functions=[node for node in tree.body if isinstance(node,ast.FunctionDef) and node.name in names]
         self.desktop=SimpleNamespace(d=object(),secret_window=mock.Mock(return_value=False))
-        self.clock=SimpleNamespace(sleep=mock.Mock())
+        self.clock=SimpleNamespace(sleep=mock.Mock(),monotonic=mock.Mock(return_value=100))
         self.events=mock.Mock()
         codes={b'Control_L':37,b'Shift_L':50,b'c':54,b'Insert':118}
         self.keyboard=SimpleNamespace(XStringToKeysym=mock.Mock(side_effect=lambda name:name),
@@ -1139,6 +1139,117 @@ class WailsPublicKeyboardCopy(unittest.TestCase):
         self.desktop.assert_dialog_owner.assert_called_once_with(17)
         self.desktop.image.assert_not_called()
         self.assertNotIn(self.address,json.dumps(diagnostic))
+
+    def test_receive_raw_line_retries_actual_nested_single_line_segmentation_without_changing_pixels(self):
+        from PIL import ImageFont
+        # This deterministic public string reproduces overlapping word boxes
+        # in both hosted Tesseract 5.3.4 and local 5.5.0. No expected address
+        # enters either decoder or locator; it is checked only afterwards.
+        body=hashlib.sha256(b'public-address-fixture-115').hexdigest()[:40]
+        casing=hashlib.sha256(b'synthetic-uppercase-115').hexdigest()
+        address='0x'+''.join(char.upper() if int(casing[index],16)>7 else char for index,char in enumerate(body))
+        geometry=(280,194,1040,712)
+        picture=Image.new('RGB',(1600,1100),'white')
+        draw=ImageDraw.Draw(picture)
+        font=ImageFont.truetype('/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf',18)
+        draw.text((320,567),address,font=font,fill=(29,41,56))
+        rendered=draw.textbbox((320,567),address,font=font)
+        original=picture.tobytes()
+        rows=[self.word('Receive',308,521,75),self.word('address',391,521,57),
+              self.word(address,320,571,460),self.word('111l11',697,569,83)]
+        rows[-2][9]='14';rows[-1][9]='21'
+        diagnostic={'receiveCaptureWindow':17}
+        with self.assertRaisesRegex(RuntimeError,'Overlapping public address'):
+            self.target('receive',rows,geometry,diagnostic)
+        self.desktop.dialog_capture=mock.Mock(return_value=(17,picture,geometry))
+        self.desktop.assert_dialog_owner=mock.Mock()
+        self.desktop.image=mock.Mock(side_effect=AssertionError('retry must reuse the original frame'))
+        calls=[]
+        def decode(command,**options):
+            with Image.open(io.BytesIO(options['input'])) as crop:
+                calls.append((command[-2],crop.size))
+            return subprocess.check_output(command,**options)
+        self.scope.update(io=io,Image=Image,subprocess=SimpleNamespace(check_output=decode,DEVNULL=subprocess.DEVNULL),
+                          dialog_heading_matches=mock.Mock(return_value=True))
+        retried=self.scope['address_selection_single_line']('receive',rows,geometry,diagnostic,picture)
+        self.assertIn(calls,[[('7',(1428,120))],[('7',(1428,120)),('13',(476,40))]])
+        self.assertEqual(picture.tobytes(),original)
+        retry=diagnostic['singleLineRetry']
+        if len(calls)==2:
+            self.assertEqual([attempt.get('failureCode') for attempt in retry['attempts']],['decoded_separate_runs',None])
+            self.assertEqual(retry['psm'],13);self.assertEqual(retry['scale'],1)
+        decoded=[row for row in retried if 558<=int(row[7])<598]
+        self.assertEqual([row[11] for row in decoded],[address])
+        point=self.target('receive',retried,geometry,diagnostic)
+        self.assertTrue(rendered[0]<=point[0]<rendered[2] and rendered[1]<=point[1]<rendered[3])
+        self.desktop.image.assert_not_called()
+        self.assertNotIn(address,json.dumps(diagnostic))
+
+    def test_receive_raw_line_keeps_missing_foreign_overlapping_and_escaping_decodes_rejected(self):
+        rows,_=self.fixture('receive');picture=Image.new('RGB',(1600,1100),'white')
+        self.desktop.dialog_capture=mock.Mock(return_value=(17,picture,self.geometry))
+        self.desktop.assert_dialog_owner=mock.Mock()
+        def token(value,x=8,y=11,w=700,h=18):
+            return '\t'.join(map(str,('5','1','1','1','1','1',x,y,w,h,'99',value)))+'\n'
+        # Actual reported failure shape: a wide prefix box plus an interior
+        # suffix. It must never be accepted by concatenating their strings.
+        primary='header\n'+token(self.address[:34],24,33,2100,54)+token(self.address[-8:],1800,33,300,54)
+        variants=[('no_decoded_tokens','header\n'),
+                  ('decoded_lexical_run','header\n'+token('not-an-address')),
+                  ('decoded_lexical_run','header\n'+token('0x'+'g'*40)),
+                  ('decoded_separate_runs','header\n'+token(self.address)+token('deadbeef',600,11,90,18)),
+                  ('decoded_separate_runs','header\n'+token('0x11111111',8,11,90,18)+token('deadbeef',450,11,80,18)),
+                  ('decoded_separate_runs','header\n'+token('0x11111111',8,1,90,14)+token('deadbeef',100,23,80,14)),
+                  ('decoded_bounds','header\n'+token(self.address,716,11,1,18)),
+                  ('decoded_bounds','header\n'+token(self.address,-1,11,700,18)),
+                  ('decoded_bounds','header\n'+token(self.address,8,0,700,40)),
+                  ('decoded_geometry','header\n'+token(self.address,'bad',11,700,18))]
+        for code,alternate in variants:
+            diagnostic={'receiveCaptureWindow':17};self.target('receive',rows,self.geometry,diagnostic)
+            decoder=mock.Mock(side_effect=[primary.encode(),alternate.encode(),AssertionError('no third decode')])
+            self.scope.update(io=io,Image=Image,dialog_heading_matches=mock.Mock(return_value=True),
+                              subprocess=SimpleNamespace(check_output=decoder,DEVNULL=subprocess.DEVNULL))
+            with self.subTest(code=code),self.assertRaisesRegex(RuntimeError,'unique address run|bounds|geometry'):
+                self.scope['address_selection_single_line']('receive',rows,self.geometry,diagnostic,picture)
+            self.assertEqual(decoder.call_count,2)
+            self.assertEqual(diagnostic['singleLineRetry']['failureCode'],code)
+            self.assertNotIn(self.address,json.dumps(diagnostic))
+        # Invalid raw endpoints remain fatal before an alternate decoder can
+        # hide the error through scaling or a different OCR segmentation.
+        diagnostic={'receiveCaptureWindow':17};self.target('receive',rows,self.geometry,diagnostic)
+        decoder=mock.Mock(return_value=('header\n'+token(self.address,2147,33,2,54)).encode())
+        self.scope['subprocess']=SimpleNamespace(check_output=decoder,DEVNULL=subprocess.DEVNULL)
+        with self.assertRaisesRegex(RuntimeError,'bounds'):
+            self.scope['address_selection_single_line']('receive',rows,self.geometry,diagnostic,picture)
+        decoder.assert_called_once()
+        self.events.assert_not_called()
+
+    def test_receive_raw_line_shares_the_original_twenty_second_decoder_budget(self):
+        rows,_=self.fixture('receive');picture=Image.new('RGB',(1600,1100),'white')
+        self.desktop.dialog_capture=mock.Mock(return_value=(17,picture,self.geometry))
+        self.desktop.assert_dialog_owner=mock.Mock()
+        primary=('header\n5\t1\t1\t1\t1\t1\t24\t33\t2100\t54\t99\t'+self.address[:34]+
+                 '\n5\t1\t1\t1\t1\t1\t1800\t33\t300\t54\t99\t'+self.address[-8:]+'\n').encode()
+        alternate=('header\n5\t1\t1\t1\t1\t1\t8\t11\t700\t18\t99\t'+self.address+'\n').encode()
+        for exhausted in (False,True):
+            now=[100];self.clock.monotonic.side_effect=lambda:now[0]
+            diagnostic={'receiveCaptureWindow':17};self.target('receive',rows,self.geometry,diagnostic)
+            timeouts=[]
+            def decode(command,**options):
+                timeouts.append(options['timeout'])
+                if command[-2]=='7':now[0]=120 if exhausted else 119;return primary
+                return alternate
+            self.scope.update(io=io,Image=Image,dialog_heading_matches=mock.Mock(return_value=True),
+                              subprocess=SimpleNamespace(check_output=decode,DEVNULL=subprocess.DEVNULL))
+            if exhausted:
+                with self.assertRaisesRegex(RuntimeError,'decoder deadline'):
+                    self.scope['address_selection_single_line']('receive',rows,self.geometry,diagnostic,picture)
+                self.assertEqual(timeouts,[20])
+            else:
+                retried=self.scope['address_selection_single_line']('receive',rows,self.geometry,diagnostic,picture)
+                self.assertEqual(self.target('receive',retried,self.geometry),(850,559))
+                self.assertEqual(timeouts,[20,1])
+        self.events.assert_not_called()
 
     def test_receive_retry_rejects_unverified_stale_foreign_and_private_dialogs_before_ocr(self):
         rows,_=self.fixture('receive');base={'receiveCaptureWindow':17}
@@ -1661,6 +1772,22 @@ class WailsNearNavigation(unittest.TestCase):
         for extra in (self.row('Wallet Staking',650,21),self.row('Other Wallet Staking',650,22)):
             with self.subTest(extra=extra):
                 self.assertIsNone(self.scope['near_section_targets'](self.wallet()+extra))
+    def test_split_ocr_heading_blocks_never_become_inner_wallet_navigation(self):
+        for reordered in (False,True):
+            heading=self.row('NEAR Wallet · Staking',300,20)
+            for index,row in enumerate(heading):row[1:5]=['7',str(40+index),str(50+index),str(60+index)]
+            if reordered:heading.reverse()
+            with self.subTest(reordered=reordered):
+                self.assertIsNone(self.scope['near_section_targets'](heading))
+                self.assertEqual(self.scope['near_section_targets'](heading+self.wallet()),{'Wallet':(137,560),'Staking':(177,560)})
+    def test_unrelated_near_words_do_not_retire_real_tabs_or_hide_unknown_heading_ambiguity(self):
+        distant=self.row('NEAR',550,30);distant[0][6]='0'
+        other_baseline=self.row('NEAR',530,31);other_baseline[0][6]='80'
+        for extra in (distant,other_baseline):
+            with self.subTest(extra=extra):self.assertEqual(self.scope['near_section_targets'](self.wallet()+extra),{'Wallet':(137,560),'Staking':(177,560)})
+        unknown_heading=self.row('NEAR Other Wallet Staking',300,40)
+        for index,row in enumerate(unknown_heading):row[2]=str(70+index)
+        self.assertIsNone(self.scope['near_section_targets'](self.wallet()+unknown_heading))
     def test_dropped_first_wallet_selection_is_reobserved_and_retried_without_other_actions(self):
         self.rows.side_effect=[self.overview()]*9+[self.wallet()]
         self.scope['wait_near_navigation']('wallet',seconds=2)

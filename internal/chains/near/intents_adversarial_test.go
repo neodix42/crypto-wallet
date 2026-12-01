@@ -163,7 +163,7 @@ func TestNEARHistoryFallbackRetainsScopeWithoutPromotingPartialReads(t *testing.
 		}
 	}
 	page, err = f.adapter.HistoryPage(context.Background(), f.account, "")
-	if err != nil || page.Complete || !strings.Contains(page.Scope, "unavailable/incomplete") || page.NextCursor == "" {
+	if err != nil || page.Complete || !strings.Contains(page.Scope, "unavailable/incomplete") || page.NextCursor != "" {
 		t.Fatal("unavailable address index erased bounded read scope", page, err)
 	}
 }
