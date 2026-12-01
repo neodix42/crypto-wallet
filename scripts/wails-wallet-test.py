@@ -1594,21 +1594,21 @@ def address_selection_single_line(context,rows,geometry,diagnostics,picture):
             invalid("decoded_lexical_run","Single-line address retry did not locate a unique address run")
         retry.update(attempt)
         return ordered
-    modes=((7,3),(13,1),(7,4)) if context=="receive" else ((7,3),)
+    modes=((7,3),(7,1),(13,1),(7,4))
     for index,(mode,scale) in enumerate(modes):
         try:
             ordered=decode_line(mode,scale)
             break
         except DecodeFailure as error:
-            # PSM7 can repeat nested word boxes even over a single rendered
-            # address. A raw-line decode reuses exactly the same crop once;
-            # it cannot combine/drop chunks or change any validity check.
-            if index==0 and len(modes)>1 and error.args[0]=="decoded_separate_runs":continue
+            # Resampling can produce nested PSM7 word boxes over a single
+            # public address. Try native pixels, then a fixed raw-line mode,
+            # only for that segmentation failure. Never combine/drop chunks.
+            if index in (0,1) and error.args[0]=="decoded_separate_runs":continue
             # Native-size PSM13 can turn a contained suffix into a token as
             # tall as this whole crop. Reject that token, then try one fixed
             # higher-resolution line decode of the identical pixels. Raw or
             # projected crop escapes never qualify for this final attempt.
-            if context=="receive" and index==1 and error.args[0]=="decoded_glyph_height":continue
+            if index==2 and error.args[0]=="decoded_glyph_height":continue
             retry.update(retry["attempts"][-1])
             fail(*error.args)
     retained=[]

@@ -1,0 +1,20 @@
+{
+  "scope": "Guarded public Ethereum receive-address line from the actual Wails all-network overview on a fresh disposable hosted X11 wallet. No private prompt, phrase, password, API key or other window pixels; retained only through the existing verified public-failure capture. No funded user profile.",
+  "fixtureSHA256": "02553e082de0792a662e18fa5add506c50d72dc89d835a9281807c132cfe9fc9",
+  "expected": "0x12635844bd04b4A30e59cdeD0B6391105D25f087",
+  "clipboardSHA256": "668a8e0a6b85b37fbd1cd8cbfbb756b0e95eae3e8e25f5b2bc2dc2452deac60e",
+  "size": [
+    477,
+    40
+  ],
+  "sourceCommit": "397a7241a8f7cbf24021d3abcdf4634efe682db3",
+  "sourceSHA256": "e867a0257be869f56ad773796032c73ae5a408427a16b87466ceee4618999513",
+  "artifactId": 15527741333,
+  "artifactSHA256": "be7a29448c37bc3ac25719505a89b3e2877eea195d1cabb71934452f7e63133b",
+  "retainedCrop": [
+    863,
+    484,
+    1340,
+    524
+  ]
+}
