@@ -1572,8 +1572,10 @@ def address_selection_single_line(context,rows,geometry,diagnostics,picture):
             xx,yy=rx//scale,ry//scale
             ww=(rx+rw+scale-1)//scale-xx;hh=(ry+rh+scale-1)//scale-yy
             attempt["decodedBoxes"].append({"box":[left+xx,top+yy,ww,hh],"length":len(fields[11])})
-            if not 0<=xx<xx+ww<=right-left or not 0<=yy<yy+hh<=40 or not 8<=hh<=36:
+            if not 0<=xx<xx+ww<=right-left or not 0<=yy<yy+hh<=40:
                 invalid("decoded_bounds","Single-line address retry token exceeded its bounds")
+            if not 8<=hh<=36:
+                invalid("decoded_glyph_height","Single-line address retry token exceeded its bounds")
             fields[6:10]=[str(left+xx),str(top+yy),str(ww),str(hh)]
             decoded.append(fields)
         # Spelling supplies coordinates only. Each complete decode must be
@@ -1592,7 +1594,7 @@ def address_selection_single_line(context,rows,geometry,diagnostics,picture):
             invalid("decoded_lexical_run","Single-line address retry did not locate a unique address run")
         retry.update(attempt)
         return ordered
-    modes=((7,3),(13,1)) if context=="receive" else ((7,3),)
+    modes=((7,3),(13,1),(7,4)) if context=="receive" else ((7,3),)
     for index,(mode,scale) in enumerate(modes):
         try:
             ordered=decode_line(mode,scale)
@@ -1602,6 +1604,11 @@ def address_selection_single_line(context,rows,geometry,diagnostics,picture):
             # address. A raw-line decode reuses exactly the same crop once;
             # it cannot combine/drop chunks or change any validity check.
             if index==0 and len(modes)>1 and error.args[0]=="decoded_separate_runs":continue
+            # Native-size PSM13 can turn a contained suffix into a token as
+            # tall as this whole crop. Reject that token, then try one fixed
+            # higher-resolution line decode of the identical pixels. Raw or
+            # projected crop escapes never qualify for this final attempt.
+            if context=="receive" and index==1 and error.args[0]=="decoded_glyph_height":continue
             retry.update(retry["attempts"][-1])
             fail(*error.args)
     retained=[]

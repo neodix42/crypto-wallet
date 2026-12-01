@@ -1185,6 +1185,52 @@ class WailsPublicKeyboardCopy(unittest.TestCase):
         self.desktop.image.assert_not_called()
         self.assertNotIn(address,json.dumps(diagnostic))
 
+    def test_receive_final_line_decode_resolves_public_contained_height_artifact_without_changing_pixels(self):
+        from PIL import ImageFont
+        # This public fixture produces a nested PSM7 suffix and then a PSM13
+        # token spanning the entire crop in both Tesseract 5.3.4 and 5.5.0.
+        # No failed private frame or expected address is supplied to OCR.
+        body=hashlib.sha256(b'public-address-fixture-25').hexdigest()[:40]
+        casing=hashlib.sha256(b'synthetic-uppercase-25').hexdigest()
+        address='0x'+''.join(char.upper() if int(casing[index],16)>7 else char for index,char in enumerate(body))
+        geometry=(280,194,1040,712)
+        picture=Image.new('RGB',(1600,1100),'white');draw=ImageDraw.Draw(picture)
+        font=ImageFont.truetype('/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf',18)
+        draw.text((320,567),address,font=font,fill=(29,41,56))
+        rendered=draw.textbbox((320,567),address,font=font);original=picture.tobytes()
+        rows=[self.word('Receive',308,521,75),self.word('address',391,521,57),
+              self.word(address[:34],320,571,459),self.word(address[-9:],686,569,94)]
+        rows[-2][9]='14';rows[-1][9]='21';diagnostic={'receiveCaptureWindow':17}
+        with self.assertRaisesRegex(RuntimeError,'Overlapping public address'):
+            self.target('receive',rows,geometry,diagnostic)
+        self.desktop.dialog_capture=mock.Mock(return_value=(17,picture,geometry))
+        self.desktop.assert_dialog_owner=mock.Mock()
+        self.desktop.image=mock.Mock(side_effect=AssertionError('retry must reuse the original frame'))
+        calls=[]
+        def decode(command,**options):
+            mode,scale=((7,3),(13,1),(7,4))[len(calls)]
+            self.assertEqual(command,['tesseract','stdin','stdout','--psm',str(mode),'tsv'])
+            with Image.open(io.BytesIO(options['input'])) as supplied:
+                expected=picture.crop((312,558,788,598)).resize((476*scale,40*scale),Image.Resampling.LANCZOS)
+                self.assertEqual(supplied.tobytes(),expected.tobytes())
+            calls.append((mode,scale))
+            return subprocess.check_output(command,**options)
+        self.scope.update(io=io,Image=Image,subprocess=SimpleNamespace(check_output=decode,DEVNULL=subprocess.DEVNULL),
+                          dialog_heading_matches=mock.Mock(return_value=True))
+        retried=self.scope['address_selection_single_line']('receive',rows,geometry,diagnostic,picture)
+        self.assertIn(calls,[[(7,3)],[(7,3),(13,1)],[(7,3),(13,1),(7,4)]])
+        retry=diagnostic['singleLineRetry']
+        if len(calls)==3:
+            self.assertEqual([attempt.get('failureCode') for attempt in retry['attempts']],
+                             ['decoded_separate_runs','decoded_glyph_height',None])
+        decoded=[row for row in retried if 558<=int(row[7])<598]
+        self.assertEqual(''.join(row[11] for row in decoded),address)
+        point=self.target('receive',retried,geometry,diagnostic)
+        self.assertTrue(rendered[0]<=point[0]<rendered[2] and rendered[1]<=point[1]<rendered[3])
+        self.assertEqual(picture.tobytes(),original)
+        self.desktop.image.assert_not_called();self.events.assert_not_called()
+        self.assertNotIn(address,json.dumps(diagnostic))
+
     def test_receive_raw_line_keeps_missing_foreign_overlapping_and_escaping_decodes_rejected(self):
         rows,_=self.fixture('receive');picture=Image.new('RGB',(1600,1100),'white')
         self.desktop.dialog_capture=mock.Mock(return_value=(17,picture,self.geometry))
@@ -1202,7 +1248,6 @@ class WailsPublicKeyboardCopy(unittest.TestCase):
                   ('decoded_separate_runs','header\n'+token('0x11111111',8,1,90,14)+token('deadbeef',100,23,80,14)),
                   ('decoded_bounds','header\n'+token(self.address,716,11,1,18)),
                   ('decoded_bounds','header\n'+token(self.address,-1,11,700,18)),
-                  ('decoded_bounds','header\n'+token(self.address,8,0,700,40)),
                   ('decoded_geometry','header\n'+token(self.address,'bad',11,700,18))]
         for code,alternate in variants:
             diagnostic={'receiveCaptureWindow':17};self.target('receive',rows,self.geometry,diagnostic)
@@ -1222,6 +1267,44 @@ class WailsPublicKeyboardCopy(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError,'bounds'):
             self.scope['address_selection_single_line']('receive',rows,self.geometry,diagnostic,picture)
         decoder.assert_called_once()
+        self.events.assert_not_called()
+
+    def test_receive_final_decode_rejects_raw_escapes_invalid_height_and_ambiguous_runs(self):
+        rows,_=self.fixture('receive');picture=Image.new('RGB',(1600,1100),'white')
+        self.desktop.dialog_capture=mock.Mock(return_value=(17,picture,self.geometry))
+        self.desktop.assert_dialog_owner=mock.Mock()
+        def token(value,x=8,y=11,w=700,h=18,scale=1):
+            return '\t'.join(map(str,('5','1','1','1','1','1',x*scale,y*scale,w*scale,h*scale,'99',value)))+'\n'
+        primary=('header\n'+token(self.address[:34],scale=3)+token(self.address[-8:],600,11,100,18,scale=3)).encode()
+        height_artifact=('header\n'+token(self.address)+token(self.address[-8:],600,0,100,40)).encode()
+        self.scope.update(io=io,Image=Image,dialog_heading_matches=mock.Mock(return_value=True))
+        variants=[('decoded_bounds',token(self.address,-1,11,700,18)),
+                  ('decoded_bounds',token(self.address,716,11,1,18)),
+                  ('decoded_bounds',token(self.address,8,11,0,18)),
+                  ('decoded_bounds',token(self.address,8,0,700,41)),
+                  ('decoded_glyph_height',token(self.address,8,0,700,40)),
+                  ('decoded_separate_runs',token(self.address)+token('deadbeef',600,11,90,18)),
+                  ('no_decoded_tokens',''),('decoded_lexical_run',token('not-an-address'))]
+        for code,body in variants:
+            diagnostic={'receiveCaptureWindow':17};self.target('receive',rows,self.geometry,diagnostic)
+            final='header\n'+'\n'.join('\t'.join(fields[:6]+[str(int(value)*4) for value in fields[6:10]]+fields[10:])
+                                       for line in body.splitlines() if len(fields:=line.split('\t'))==12)+'\n'
+            decoder=mock.Mock(side_effect=[primary,height_artifact,final.encode(),AssertionError('no fourth decode')])
+            self.scope['subprocess']=SimpleNamespace(check_output=decoder,DEVNULL=subprocess.DEVNULL)
+            with self.subTest(code=code),self.assertRaisesRegex(RuntimeError,'bounds|unique address run'):
+                self.scope['address_selection_single_line']('receive',rows,self.geometry,diagnostic,picture)
+            self.assertEqual(decoder.call_count,3)
+            self.assertEqual(diagnostic['singleLineRetry']['failureCode'],code)
+            self.assertNotIn(self.address,json.dumps(diagnostic))
+        # An actual raw escape, zero size or bad representation in PSM13 is
+        # fatal immediately; a later valid decoder cannot conceal it.
+        for bad in (token(self.address,-1),token(self.address,716,11,1,18),token(self.address,w=0)):
+            diagnostic={'receiveCaptureWindow':17};self.target('receive',rows,self.geometry,diagnostic)
+            decoder=mock.Mock(side_effect=[primary,('header\n'+bad).encode(),AssertionError('no third decode')])
+            self.scope['subprocess']=SimpleNamespace(check_output=decoder,DEVNULL=subprocess.DEVNULL)
+            with self.assertRaisesRegex(RuntimeError,'bounds'):
+                self.scope['address_selection_single_line']('receive',rows,self.geometry,diagnostic,picture)
+            self.assertEqual(decoder.call_count,2)
         self.events.assert_not_called()
 
     def test_receive_raw_line_shares_the_original_twenty_second_decoder_budget(self):
@@ -1249,6 +1332,36 @@ class WailsPublicKeyboardCopy(unittest.TestCase):
                 retried=self.scope['address_selection_single_line']('receive',rows,self.geometry,diagnostic,picture)
                 self.assertEqual(self.target('receive',retried,self.geometry),(850,559))
                 self.assertEqual(timeouts,[20,1])
+        self.events.assert_not_called()
+
+    def test_receive_final_decode_cannot_extend_the_shared_twenty_second_budget(self):
+        rows,_=self.fixture('receive');picture=Image.new('RGB',(1600,1100),'white')
+        self.desktop.dialog_capture=mock.Mock(return_value=(17,picture,self.geometry))
+        self.desktop.assert_dialog_owner=mock.Mock()
+        def token(value,x,y,w,h,scale):
+            return '\t'.join(map(str,('5','1','1','1','1','1',x*scale,y*scale,w*scale,h*scale,'99',value)))+'\n'
+        primary=('header\n'+token(self.address[:34],8,11,700,18,3)+token(self.address[-8:],600,11,100,18,3)).encode()
+        second=('header\n'+token(self.address,8,11,700,18,1)+token(self.address[-8:],600,0,100,40,1)).encode()
+        final=('header\n'+token(self.address,8,11,700,18,4)).encode()
+        for exhausted in (False,True):
+            now=[100];self.clock.monotonic.side_effect=lambda:now[0]
+            diagnostic={'receiveCaptureWindow':17};self.target('receive',rows,self.geometry,diagnostic)
+            timeouts=[]
+            def decode(command,**options):
+                timeouts.append(options['timeout'])
+                if len(timeouts)==1:now[0]=107;return primary
+                if len(timeouts)==2:now[0]=120 if exhausted else 119;return second
+                now[0]+=.75;return final
+            self.scope.update(io=io,Image=Image,dialog_heading_matches=mock.Mock(return_value=True),
+                              subprocess=SimpleNamespace(check_output=decode,DEVNULL=subprocess.DEVNULL))
+            if exhausted:
+                with self.assertRaisesRegex(RuntimeError,'decoder deadline'):
+                    self.scope['address_selection_single_line']('receive',rows,self.geometry,diagnostic,picture)
+                self.assertEqual(timeouts,[20,13])
+            else:
+                retried=self.scope['address_selection_single_line']('receive',rows,self.geometry,diagnostic,picture)
+                self.assertEqual(self.target('receive',retried,self.geometry),(850,559))
+                self.assertEqual(timeouts,[20,13,1]);self.assertEqual(now[0],119.75)
         self.events.assert_not_called()
 
     def test_receive_retry_rejects_unverified_stale_foreign_and_private_dialogs_before_ocr(self):
