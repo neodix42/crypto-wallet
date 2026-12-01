@@ -1735,9 +1735,17 @@ def receive_dialog_rows(picture,geometry):
         for line in raw.decode().splitlines()[1:]:
             row=line.split("\t")
             if len(row)!=12 or not row[11].strip():continue
-            xx,yy,ww,hh=(int(row[index])//scale for index in (6,7,8,9))
-            if min(xx,yy)<0 or ww<=0 or hh<=0 or xx+ww>right-left or yy+hh>bottom-top:
+            raw_x,raw_y,raw_w,raw_h=(int(row[index]) for index in (6,7,8,9))
+            if min(raw_x,raw_y)<0 or raw_w<=0 or raw_h<=0 or raw_x+raw_w>(right-left)*scale or raw_y+raw_h>(bottom-top)*scale:
+                report.setdefault("receiveInvalidOCRGeometry",[]).append({"mode":mode,"scale":scale,
+                    "rawBox":[raw_x,raw_y,raw_w,raw_h],"scaledCrop":[(right-left)*scale,(bottom-top)*scale],"rawOCRRetained":False})
                 raise RuntimeError("Receive OCR token exceeds its immutable crop")
+            # Validate in OCR pixels before projecting the two endpoints.
+            # A contained subpixel glyph still occupies a source pixel; an
+            # escaping raw endpoint must never disappear through rounding.
+            xx,yy=raw_x//scale,raw_y//scale
+            ww=(raw_x+raw_w+scale-1)//scale-xx
+            hh=(raw_y+raw_h+scale-1)//scale-yy
             row[6:10]=[str(left+xx),str(top+yy),str(ww),str(hh)]
             result.append(row)
         return result

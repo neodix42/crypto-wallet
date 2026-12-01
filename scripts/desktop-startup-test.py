@@ -3125,6 +3125,38 @@ class WailsReceiveQR(unittest.TestCase):
         self.scope['subprocess'].check_output.side_effect=subprocess.TimeoutExpired('tesseract',20)
         with self.assertRaises(subprocess.TimeoutExpired):self.scope['receive_dialog_rows'](picture,self.bounds)
         self.assertNotIn('PRIVATE_FULL_FRAME_CANARY',json.dumps(self.scope['report']))
+    def raw_box_decoder(self,mode,boxes):
+        self.footer_decoder({11:[('Close',770,50,50,18)]})
+        decode=self.scope['subprocess'].check_output.side_effect
+        def with_raw_boxes(command,**options):
+            result=decode(command,**options)
+            if int(command[4])==mode:
+                result+=('\n'.join('\t'.join(['5','1','1','1','1','1',*[str(value) for value in box],'99','PUBLIC_QR_FRAGMENT']) for box in boxes)+'\n').encode()
+            return result
+        self.scope['subprocess'].check_output.side_effect=with_raw_boxes
+    def test_receive_ocr_preserves_contained_subpixel_boxes_and_fractional_endpoints(self):
+        _,picture=self.fixture()
+        for mode,raw,expected in ((6,(210,1020,1,54),(150,440,1,18)),
+                                  (6,(211,302,2,2),(150,200,1,2)),
+                                  (6,(212,305,5,5),(150,201,3,3)),
+                                  (11,(211,202,1,2),(132,700,1,1))):
+            with self.subTest(mode=mode,raw=raw):
+                self.raw_box_decoder(mode,[raw])
+                rows=self.scope['receive_dialog_rows'](picture,self.bounds)
+                fragment=[row for row in rows if row[11]=='PUBLIC_QR_FRAGMENT']
+                self.assertEqual(len(fragment),1)
+                self.assertEqual(tuple(int(fragment[0][index]) for index in (6,7,8,9)),expected)
+                self.assertNotIn('PUBLIC_QR_FRAGMENT',json.dumps(self.scope['report']))
+    def test_receive_ocr_rejects_raw_crop_escape_hidden_by_downscaling(self):
+        _,picture=self.fixture()
+        for mode,raw in ((6,(2698,1020,3,54)),(6,(210,1948,54,3)),
+                         (11,(3597,200,4,72)),(11,(210,397,72,4)),
+                         (6,(-1,30,1,54)),(6,(210,30,0,54)),(11,(210,30,72,0))):
+            with self.subTest(mode=mode,raw=raw):
+                self.raw_box_decoder(mode,[raw])
+                with self.assertRaisesRegex(RuntimeError,'immutable crop'):
+                    self.scope['receive_dialog_rows'](picture,self.bounds)
+                self.assertNotIn('PUBLIC_QR_FRAGMENT',json.dumps(self.scope['report']))
     def test_actual_sparse_green_close_footer_is_decoded_from_the_bounded_owned_frame(self):
         from PIL import ImageFont
         _,picture=self.fixture();font=ImageFont.truetype('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',18)
