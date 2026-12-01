@@ -32,6 +32,8 @@ class SurfaceRouting(unittest.TestCase):
             ('internal/signer/engine.go',r'\bNextAccountIndices\s+map\[string\]uint32\b','NextAccountIndices map[string][]byte'),
             ('internal/walletcore/main.go',r'\bNextAccountIndices\s+map\[string\]uint32\b','NextAccountIndices map[string]vault.Data'),
             ('internal/model/account_presentation.go',r'map\[string\]string','map[string][]byte'),
+            ('internal/signer/engine_public.go',r'\bManagedIntents\s+map\[string\]string\b','ManagedIntents map[string][]byte'),
+            ('internal/walletcore/public_pages.go',r'\bManagedIntents\s+map\[string\]string\b','ManagedIntents map[string]vault.Data'),
         )
         for name, before, after in mutations:
             with self.subTest(name=name,mutation=after), tempfile.TemporaryDirectory(prefix='surface-metadata-policy-') as temporary:

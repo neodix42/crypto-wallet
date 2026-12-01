@@ -16,11 +16,12 @@ type publicContinuation struct {
 	expires                                  time.Time
 }
 type journalPage struct {
-	Operations []journal.Operation `json:"operations"`
-	NextCursor string              `json:"nextCursor"`
-	Complete   bool                `json:"complete"`
-	Revision   string              `json:"revision"`
-	Total      int                 `json:"total"`
+	Operations     []journal.Operation `json:"operations"`
+	NextCursor     string              `json:"nextCursor"`
+	Complete       bool                `json:"complete"`
+	Revision       string              `json:"revision"`
+	Total          int                 `json:"total"`
+	ManagedIntents map[string]string   `json:"managedIntents,omitempty"`
 }
 
 func (c *core) consumePublicPage(epoch uint64, session, kind, query, cursor string) (publicContinuation, error) {
@@ -143,6 +144,13 @@ func (c *core) publicJournalAt(epoch uint64, session, accountID, asset, cursor s
 			return journalPage{}, errors.New("journal page contains forbidden or mismatched payment data")
 		}
 		seen[operation.Plan.ID] = true
+	}
+	managedFlows := map[string]bool{}
+	for paymentID, flowID := range page.ManagedIntents {
+		if !seen[paymentID] || len(flowID) != 32 || !lowerHex(flowID) || managedFlows[flowID] {
+			return journalPage{}, errors.New("invalid managed swap journal association")
+		}
+		managedFlows[flowID] = true
 	}
 	raw, err := json.Marshal(page)
 	if err != nil || len(raw) > historyPageBytes {

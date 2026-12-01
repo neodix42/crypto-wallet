@@ -17,7 +17,8 @@ import (
 )
 
 type pendingPaymentResponse struct {
-	Operation *journal.Operation `json:"operation"`
+	Operation      *journal.Operation `json:"operation"`
+	ManagedIntents string             `json:"managedIntents,omitempty"`
 }
 
 func (a *App) confirmPaymentDialog(title, summary string) bool {
@@ -100,6 +101,7 @@ func (a *App) resolvePendingPaymentExpected(account model.Account, draft *model.
 	}
 	a.stopPaymentQuote()
 	var operation *journal.Operation
+	managedIntents := ""
 	invalidOperation := false
 	a.workWithFeedback("Checking this wallet’s pending payment…", func(g uint64) (func(), error) {
 		var response pendingPaymentResponse
@@ -110,6 +112,7 @@ func (a *App) resolvePendingPaymentExpected(account model.Account, draft *model.
 				return
 			}
 			operation = response.Operation
+			managedIntents = response.ManagedIntents
 		}, err
 	}, func(err error) {
 		if invalidOperation {
@@ -128,6 +131,10 @@ func (a *App) resolvePendingPaymentExpected(account model.Account, draft *model.
 			if draft != nil {
 				a.preparePaymentDraft(account, *draft, revision)
 			}
+			return
+		}
+		if managedIntents != "" {
+			a.openManagedIntents(managedIntents, *operation)
 			return
 		}
 		if operation.State == "PREPARED" {

@@ -65,11 +65,12 @@ type snapshot struct {
 	Revision           string                    `json:"revision"`
 }
 type journalPage struct {
-	Operations []journal.Operation `json:"operations"`
-	NextCursor string              `json:"nextCursor"`
-	Revision   string              `json:"revision"`
-	Total      int                 `json:"total"`
-	Complete   bool                `json:"complete"`
+	Operations     []journal.Operation `json:"operations"`
+	NextCursor     string              `json:"nextCursor"`
+	Revision       string              `json:"revision"`
+	Total          int                 `json:"total"`
+	Complete       bool                `json:"complete"`
+	ManagedIntents map[string]string   `json:"managedIntents,omitempty"`
 }
 type App struct {
 	ui                                    frontend
@@ -2018,7 +2019,7 @@ func (a *App) groupPage(index uint32) webui.Page {
 		case "partial":
 			usd.Text = "$" + fiat.USD + " (partial)"
 		case "loading":
-			usd.Text = "Loading…"
+			usd.Text = ""
 		case "testnet":
 			usd.Text = "Unavailable (testnet)"
 		}
@@ -2069,6 +2070,7 @@ func (a *App) walletPage(account model.Account) webui.Page {
 	if !a.state.RecoveryConfirmed {
 		page.Nodes = append(page.Nodes, label("Receiving and spending require recorded-word confirmation."), a.button("confirmRecovery", "Record and confirm recovery phrase", false))
 	}
+	page.Nodes = append(page.Nodes, a.intentsPendingNodes(account)...)
 
 	if a.sendForms[account.ID] {
 		validation := a.paymentValidation(account, a.paymentDraft(account))

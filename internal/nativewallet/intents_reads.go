@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"localwallet/internal/ipc"
+	"localwallet/internal/journal"
 )
 
 type intentsReadBackend interface {
@@ -69,7 +70,8 @@ func (a *App) nextIntentsRead() {
 		a.startIntentsRead("list", false)
 		return
 	}
-	if r.result != nil && r.result.State != "PREVIEW" && !intentsTerminal(r.result.State) && time.Since(r.statusChecked) >= 10*time.Second {
+	sourceFinalizing := r.result != nil && (r.result.State == "CONFIRMED" || r.result.State == "REFUNDED") && !journal.Terminal(r.result.SourceState)
+	if r.result != nil && r.result.State != "PREVIEW" && (!intentsTerminal(r.result.State) || sourceFinalizing) && time.Since(r.statusChecked) >= 10*time.Second {
 		a.startIntentsRead("status", false)
 	}
 }
@@ -111,6 +113,12 @@ func (a *App) startIntentsRead(kind string, user bool) {
 		}
 		request = map[string]string{"id": r.result.ID}
 		method = "intentsStatus"
+	case "open":
+		if r.openingWorkflow == "" || r.openingOperation == nil {
+			return
+		}
+		request = map[string]string{"id": r.openingWorkflow}
+		method = "intentsStatus"
 	default:
 		return
 	}
@@ -124,6 +132,8 @@ func (a *App) startIntentsRead(kind string, user bool) {
 	if r.result != nil {
 		resultID = r.result.ID
 	}
+	openingWorkflow := r.openingWorkflow
+	openingOperation := r.openingOperation
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	r.cancel = cancel
 	a.render()
@@ -159,6 +169,19 @@ func (a *App) startIntentsRead(kind string, user bool) {
 				return
 			}
 			switch kind {
+			case "open":
+				r.statusChecked = time.Now()
+				if err == nil && (!a.validIntentsFlow(flow) || flow.ID != openingWorkflow || flow.State == "PREVIEW" || openingOperation == nil || !a.intentsFlowMatchesOperation(flow, *openingOperation)) {
+					err = ipc.NewRequestError("PROVIDER_INVALID_RESPONSE")
+				}
+				if err == nil {
+					r.result = &flow
+					r.uncertain = false
+					r.reason = ""
+					r.openingWorkflow = ""
+					r.openingOperation = nil
+					a.fields["intentsSourceAccount"], a.fields["intentsSourceAsset"], a.fields["intentsTargetAccount"], a.fields["intentsTargetAsset"], a.fields["intentsAmount"], a.fields["intentsSlippage"] = flow.SourceAccountID, flow.SourceAssetID, flow.TargetAccountID, flow.TargetAssetID, flow.Amount, flow.Slippage
+				}
 			case "assets":
 				r.assetsChecked = time.Now()
 				if err == nil && !a.validIntentsAssets(catalogue) {

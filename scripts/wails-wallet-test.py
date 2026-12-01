@@ -4681,6 +4681,21 @@ def ton_contract_page():
     report["tonProfileRecovery"]={"network":"ton-mainnet","index":0,"selectedWalletID":0,"initialWalletID":42,"confirmationAddressMatchesIndependentSDK":True,"openedAddressMatchesIndependentSDK":True,"existingProfileConfirmed":True,"walletTabsAfterCreate":2,"walletTabsAfterRepeat":2,"freshNativeClipboardObservations":True,"fabricatedRPC":False,"preparedOrSent":False}
     passed("Actual TON recovery confirms the exact SDK-oracle subwallet0 address, opens its wallet automatically and reopens the stored identity without duplicate tabs")
 
+def staking_return_observation(target):
+    # Preserve the original predicate's short circuit and OCR call count.
+    # Only fixed public booleans are retained; no pixels, OCR text or addresses.
+    if target not in ("wallet","overview"):raise RuntimeError("Unexpected staking return observation")
+    rows=public_rows()
+    primary=wallet_page_visible(rows) if target=="wallet" else account_overview_visible(rows)
+    secondary=("Send" if target=="wallet" else "Ethereum") in text() if primary else False
+    samples=report.setdefault("stakingReturn",{}).setdefault(target+"Samples",[])
+    if len(samples)<64:
+        samples.append({"walletPage" if target=="wallet" else "overview":primary,
+                        "send" if target=="wallet" else "ethereum":secondary,
+                        "nearState":near_navigation_state(rows)})
+    save()
+    return primary and secondary
+
 def staking_page():
     stage("Open actual NEAR wallet Staking page")
     click("Account 0",top=True)
@@ -4752,12 +4767,15 @@ def staking_page():
     scroll_public(4,35)
     sections=near_section_targets(public_rows())
     if not sections:raise RuntimeError("NEAR section navigation was not uniquely visible before returning to Wallet")
+    report.setdefault("stakingReturn",{})["requestedWalletPoint"]=list(sections["Wallet"])
     desktop.click(*sections["Wallet"]);desktop.park_pointer()
-    wait(lambda:wallet_page_visible() and "Send" in text())
+    stage("Return from staking: verify ordinary NEAR Wallet")
+    wait(lambda:staking_return_observation("wallet"))
     if "Validator:" in text():raise RuntimeError("Wallet section retained staking controls")
     click("Account 0",top=True)
     scroll_public(4,35)
-    wait(lambda:account_overview_visible() and "Ethereum" in text())
+    stage("Return from staking: verify all-network overview")
+    wait(lambda:staking_return_observation("overview"))
     passed("Returning from Staking restores the ordinary NEAR Wallet and all-network overview without preparing or approving a transaction")
 
 save()

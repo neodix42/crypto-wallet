@@ -1585,7 +1585,7 @@ class WailsNearTokenPresentation(unittest.TestCase):
 class WailsNearNavigation(unittest.TestCase):
     def setUp(self):
         tree=ast.parse((ROOT/'scripts/wails-wallet-test.py').read_text())
-        names=('near_navigation_state','near_section_targets','wait_near_navigation','public_words_position','account_overview_headers','account_overview_visible','address_phrase_bounds')
+        names=('near_navigation_state','near_section_targets','wait_near_navigation','staking_return_observation','public_words_position','account_overview_headers','account_overview_visible','address_phrase_bounds')
         functions=[node for node in tree.body if isinstance(node,ast.FunctionDef) and node.name in names]
         self.clock=SimpleNamespace(now=0)
         self.clock.monotonic=lambda:self.clock.now
@@ -1733,6 +1733,32 @@ class WailsNearNavigation(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError,'exited'):
             self.scope['wait_near_navigation']('wallet')
         self.rows.assert_not_called();self.click.assert_not_called()
+
+    def test_return_observations_preserve_short_circuit_and_record_only_public_booleans(self):
+        self.rows.return_value=self.wallet()+self.row('PRIVATE_OCR_CANARY',750,10)
+        primary=mock.Mock(return_value=False);secondary=mock.Mock(return_value='Send')
+        self.scope['wallet_page_visible']=primary;self.scope['text']=secondary
+        self.assertFalse(self.scope['staking_return_observation']('wallet'))
+        self.rows.assert_called_once_with();primary.assert_called_once_with(self.rows.return_value);secondary.assert_not_called()
+        primary.return_value=True
+        self.assertTrue(self.scope['staking_return_observation']('wallet'))
+        self.assertEqual(self.rows.call_count,2);secondary.assert_called_once_with()
+        self.assertEqual(self.report['stakingReturn']['walletSamples'][0]['send'],False)
+        self.assertEqual(self.report['stakingReturn']['walletSamples'][1]['send'],True)
+        self.assertNotIn('PRIVATE_OCR_CANARY',json.dumps(self.report));self.click.assert_not_called()
+
+    def test_overview_return_remains_false_until_both_original_markers_are_observed(self):
+        self.rows.return_value=self.overview()
+        self.scope['text']=mock.Mock(return_value='Another wallet')
+        self.assertFalse(self.scope['staking_return_observation']('overview'))
+        self.scope['text'].return_value='Ethereum'
+        self.assertTrue(self.scope['staking_return_observation']('overview'))
+        self.assertEqual(self.rows.call_count,2);self.assertEqual(self.scope['text'].call_count,2)
+        self.assertEqual([sample['ethereum'] for sample in self.report['stakingReturn']['overviewSamples']],[False,True])
+        self.click.assert_not_called()
+        with self.assertRaisesRegex(RuntimeError,'Unexpected'):
+            self.scope['staking_return_observation']('Withdraw all')
+        self.assertEqual(self.rows.call_count,2)
 
 
 class WailsPublicContractOCR(unittest.TestCase):

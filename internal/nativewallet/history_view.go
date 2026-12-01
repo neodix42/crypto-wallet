@@ -142,6 +142,14 @@ func (a *App) nextWalletHistory() bool {
 			if err == nil {
 				if request == "localMore" {
 					page.Operations = append(append([]journal.Operation(nil), state.Local.Operations...), page.Operations...)
+					managed := map[string]string{}
+					for id, workflow := range state.Local.ManagedIntents {
+						managed[id] = workflow
+					}
+					for id, workflow := range page.ManagedIntents {
+						managed[id] = workflow
+					}
+					page.ManagedIntents = managed
 				}
 				updated.Local = page
 			} else if request != "localMore" {
@@ -355,6 +363,10 @@ func (a *App) dialogPaymentAction(kind, id string) bool {
 	}
 	if original == nil {
 		return false
+	}
+	if workflow := state.Local.ManagedIntents[id]; workflow != "" {
+		a.openManagedIntents(workflow, *original)
+		return true
 	}
 	for _, allowed := range historyOperationKinds(original.State) {
 		if kind == allowed {

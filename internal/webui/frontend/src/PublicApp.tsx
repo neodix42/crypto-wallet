@@ -141,6 +141,20 @@ function AutomaticProgress({ node }: { node: Node }) {
   return <section className="automatic-swap-progress" aria-label="Automatic swap progress"><div className="automatic-swap-progress-track" role="progressbar" aria-label="Completed swap stages" aria-valuemin={0} aria-valuemax={5} aria-valuenow={completed} aria-valuetext={`${completed} of 5 stages completed`}><span style={{ width: `${completed * 20}%` }}/></div><ol>{node.Children!.map((row, index) => <li key={row.ID || index}><span className="automatic-swap-stage-number" aria-hidden="true">{index < completed ? '✓' : index + 1}</span><span>{row.Children![0].Text}</span><span className="automatic-swap-stage-status" title={row.Children![1].Tooltip || undefined}>{row.Children![1].Text}</span></li>)}</ol></section>;
 }
 
+function isIntentsProgress(node: Node): boolean {
+  const titles = ['Quote ready', 'Source payment sent', 'Source payment confirmed', 'NEAR Intents processing', 'Wallet receipt verified'];
+  return /^[0-5]$/.test(node.Value) && node.Children?.length === 5
+    && node.Children.every((row, index) => row.Kind === 'row' && row.ID === `intentsStage/${index + 1}` && ['complete', 'current', 'waiting', 'failed', 'unknown'].includes(row.Value)
+      && row.Children?.length === 2 && row.Children.every(cell => cell.Kind === 'label' && !cell.Children?.length && !cell.Options?.length) && row.Children[0].Text === titles[index])
+    && node.Children.filter(row => row.Value === 'complete').length === Number(node.Value);
+}
+
+function IntentsProgress({ node }: { node: Node }) {
+  const completed = Number(node.Value);
+  const current = node.Children!.findIndex(row => row.Value === 'current');
+  return <section className="automatic-swap-progress intents-swap-progress" aria-label="Near intents swap progress"><div className="automatic-swap-progress-track" role="progressbar" aria-label="Verified swap stages" aria-valuemin={0} aria-valuemax={5} aria-valuenow={completed} aria-valuetext={`${completed} of 5 stages completed`}><span style={{ width: `${completed * 20}%` }}/></div><ol>{node.Children!.map((row, index) => <li key={row.ID} data-state={row.Value} aria-current={index === current ? 'step' : undefined}><span className="automatic-swap-stage-number" aria-label={row.Value === 'complete' ? 'Completed' : row.Value}>{row.Value === 'complete' ? '✓' : row.Value === 'failed' ? '!' : index + 1}</span><div className="intents-stage-copy"><strong>{row.Children![0].Text}</strong><p>{row.Children![1].Text}</p></div></li>)}</ol></section>;
+}
+
 function isWithdrawalRequestsTable(node: Node): boolean {
   const rows = node.Children || [];
   return node.ID === 'freeWithdrawalRequests' && rows.length >= 1 && rows.length <= 11 && rows.every(row => row.Kind === 'row' && row.Children?.length === 8 && row.Children.every(cell => cell.Kind === 'label'));
@@ -247,11 +261,11 @@ function PublicNodeView({ node, emit }: { node: Node; emit: Emit }): ReactElemen
   const children = () => (node.Children || []).map((child, index) => <PublicNode key={child.ID || `${child.Kind}-${index}`} node={child} emit={emit}/>);
   switch (node.Kind) {
     case 'heading': return <h2 className="node-heading" title={node.Tooltip}>{node.Text}</h2>;
-    case 'label': if (node.ID.startsWith('observationStatus/')) return null; if (node.ID.startsWith('usdBalance/')) return <span className={`wallet-usd-balance ${node.Value}`} title={node.Tooltip} role="status">{node.Value === 'loading' && <span className="price-spinner" aria-label="Fetching USD balance"/>}{node.Text}</span>; if (node.ID.startsWith('historyInfo/')) return <HistoryInformation node={node}/>; if (node.ID === 'portfolioValuation') return <span className="portfolio-valuation" title={node.Tooltip} role="status">{node.Value === 'loading' && <span className="price-spinner" aria-label="Fetching USD value"/>}{node.Text}</span>; return node.Text ? <p className="node-label" title={node.Tooltip}>{node.Text}</p> : null;
+    case 'label': if (node.ID.startsWith('observationStatus/')) return null; if (node.ID.startsWith('usdBalance/')) return <span className={`wallet-usd-balance ${node.Value}`} title={node.Tooltip} role="status">{node.Value === 'loading' ? <span className="price-spinner" aria-label="Fetching USD balance"/> : node.Text}</span>; if (node.ID.startsWith('historyInfo/')) return <HistoryInformation node={node}/>; if (node.ID === 'portfolioValuation') return <span className="portfolio-valuation" title={node.Tooltip} role="status">{node.Text}{node.Value === 'loading' && <span className="price-spinner" aria-label="Fetching USD value"/>}</span>; return node.Text ? <p className="node-label" title={node.Tooltip}>{node.Text}</p> : null;
     case 'separator': return <hr/>;
     case 'transactionTable': return <TransactionTable node={node}/>;
     case 'explorer': return <ExplorerLink node={node}/>;
-    case 'column': return node.ID.startsWith('bookComposer/') ? <>{children()}</> : isAssetTable(node) ? <AssetTable node={node} emit={emit}/> : isExchangeBalancesTable(node) ? <ExchangeBalances node={node} emit={emit}/> : isExchangeInventoryTable(node) ? <ExchangeInventory node={node}/> : isStablecoinBalanceTable(node) ? <StablecoinBalances node={node}/> : isRecentSwapsTable(node) ? <RecentSwaps node={node}/> : isAutomaticProgress(node) ? <AutomaticProgress node={node}/> : isAutomaticBalanceChecks(node) ? <AutomaticBalanceChecks key={node.Value} node={node}/> : isWithdrawalRequestsTable(node) ? <WithdrawalRequests node={node}/> : <div className="node-column">{children()}</div>;
+    case 'column': return node.ID === 'intentsProgress' ? isIntentsProgress(node) ? <IntentsProgress node={node}/> : <p role="status">Swap progress is unavailable. Check the original swap status.</p> : node.ID.startsWith('bookComposer/') ? <>{children()}</> : isAssetTable(node) ? <AssetTable node={node} emit={emit}/> : isExchangeBalancesTable(node) ? <ExchangeBalances node={node} emit={emit}/> : isExchangeInventoryTable(node) ? <ExchangeInventory node={node}/> : isStablecoinBalanceTable(node) ? <StablecoinBalances node={node}/> : isRecentSwapsTable(node) ? <RecentSwaps node={node}/> : isAutomaticProgress(node) ? <AutomaticProgress node={node}/> : isAutomaticBalanceChecks(node) ? <AutomaticBalanceChecks key={node.Value} node={node}/> : isWithdrawalRequestsTable(node) ? <WithdrawalRequests node={node}/> : <div className="node-column">{children()}</div>;
     case 'row': {
       if (node.ID === 'freeTransferAmountRow/FUND' || node.ID === 'freeTransferAmountRow/UNIFIED') {
         const [amount, action] = node.Children || [], funding = node.ID.endsWith('/FUND');

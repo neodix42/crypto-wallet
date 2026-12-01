@@ -69,6 +69,11 @@ func (c *core) intentsView(epoch uint64, record vault.IntentsSwap) (intentsFlow,
 		}
 	}
 	view := intentsFlow{ID: b.ID, State: record.State, SourceAccountID: b.Source.ID, SourceAssetID: b.SourceAsset.ID, TargetAccountID: b.Target.ID, TargetAssetID: b.TargetAsset.ID, SourceCoin: b.SourceAsset.Symbol, TargetCoin: b.TargetAsset.Symbol, Amount: input, Slippage: slip, ExpectedOutput: expected, MinimumOutput: minimum, GasFee: fee, Costs: []string{"No app fee. Provider, solver and cross-chain costs are included in the quote.", "Public API infrastructure fee may apply; actual source fees can differ from a reserve."}, RecipientAddress: b.Target.Address, RefundAddress: b.Source.Address, ExpiresAt: b.ExpiresAt, DepositOperationID: b.PaymentID, ProviderStatus: record.ProviderStatus}
+	view.SourceState = op.State
+	view.DeliveryTransaction, view.RefundTransaction = record.DeliveryHash, record.RefundHash
+	if record.ProviderStatus != "" {
+		view.ProviderObservedAt = record.UpdatedAt
+	}
 	if q.Quote.RefundFee != "" {
 		value, _ := amount.Format(q.Quote.RefundFee, b.SourceAsset.Decimals)
 		view.Costs = append(view.Costs, "Quoted refund fee: "+value+" "+b.SourceAsset.Symbol)
@@ -102,7 +107,7 @@ func (c *core) intentsView(epoch uint64, record vault.IntentsSwap) (intentsFlow,
 	view.Message = "The original source payment and quote are retained. Status reads never sign, rebroadcast, requote a funded deposit or top it up."
 	switch view.State {
 	case "PREPARED":
-		view.Message = "An unsigned payment is recorded. Reopening never signs automatically. Review its original pending operation using the wallet payment dialog; expired quotes require a new review after unsigned cancellation."
+		view.Message = "An unsigned payment is recorded. Reopening checks it without signing. If its review was interrupted, unlock recovery cancels the unsigned payment before a fresh quote can be reviewed."
 	case "SOURCE_PENDING":
 		view.Message = "The original source outcome is pending or uncertain. Only its original identity is checked; no second payment is sent."
 	case "PROVIDER_SUCCESS":
@@ -123,6 +128,9 @@ func (c *core) intentsView(epoch uint64, record vault.IntentsSwap) (intentsFlow,
 
 func sameIntentsQuote(left, right oneclick.QuoteResponse) bool {
 	left.Raw, right.Raw = nil, nil
+	// The provider drops the unsigned request-tracing ID in saved status quotes.
+	// It is neither a swap identity nor an authenticated economic term.
+	left.CorrelationID, right.CorrelationID = "", ""
 	x, _ := json.Marshal(left)
 	y, _ := json.Marshal(right)
 	return bytes.Equal(x, y)
@@ -154,9 +162,7 @@ func (c *core) statusIntents(ctx context.Context, epoch uint64, s *intentsSessio
 	if err != nil {
 		return view, err
 	}
-	if record.State == "CONFIRMED" || record.State == "REFUNDED" {
-		return view, nil
-	}
+	view.SourceObservedAt = s.sourceObserved[id]
 	if next := s.poll[id]; !next.IsZero() && c.intentsClock().Before(next) {
 		return view, nil
 	}
@@ -182,12 +188,31 @@ func (c *core) statusIntents(ctx context.Context, epoch uint64, s *intentsSessio
 		if err != nil {
 			return view, err
 		}
-		receipt, readErr := adapter.Reconcile(ctx, op.Plan, *op.Signed)
+		// A slow source RPC must not consume the provider/destination observation
+		// budget on every poll and hide a completed swap indefinitely.
+		sourceCtx, stopSource := context.WithTimeout(ctx, 8*time.Second)
+		receipt, readErr := adapter.Reconcile(sourceCtx, op.Plan, *op.Signed)
+		stopSource()
 		if readErr == nil && receipt.Identity == op.Signed.Identity {
 			if _, err = c.recordAt(record.Binding.PaymentID, bitcoinReconciliationReceipt(op, receipt), epoch); err != nil {
 				return view, err
 			}
+			if s.sourceObserved == nil {
+				s.sourceObserved = map[string]int64{}
+			}
+			s.sourceObserved[id] = c.intentsClock().Unix()
 		}
+	}
+	// Source finality and provider delivery are independent observations. Always
+	// refresh the original source record, including after a verified payout, so
+	// its reservation and progress can finish without resending anything.
+	view, err = c.intentsView(epoch, *record)
+	if err != nil {
+		return view, err
+	}
+	view.SourceObservedAt = s.sourceObserved[id]
+	if record.State == "CONFIRMED" || record.State == "REFUNDED" {
+		return view, nil
 	}
 	q, err := c.storedIntentsQuote(record.Binding.Quote)
 	if err != nil {
@@ -253,7 +278,10 @@ func (c *core) statusIntents(ctx context.Context, epoch uint64, s *intentsSessio
 		return view, err
 	}
 	record.State, record.ProviderStatus, record.DeliveryHash, record.RefundHash, record.Receipt = state, observed.Status, deliveryHash, refundHash, proof
-	return c.intentsView(epoch, *record)
+	record.UpdatedAt = c.intentsClock().Unix()
+	view, err = c.intentsView(epoch, *record)
+	view.SourceObservedAt = s.sourceObserved[id]
+	return view, err
 }
 
 func (c *core) verifyIntentsReceipt(ctx context.Context, account model.Account, asset model.Asset, minimum string, since int64, candidates []oneclick.TransactionDetails) (*model.Receipt, error) {

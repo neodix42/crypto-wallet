@@ -348,7 +348,7 @@ func TestIntentsControllerEventsThroughActualCoordinatorAndPrivateSigner(t *test
 					reply.Values = []string{composedIntentsPassword}
 				case "confirm":
 					confirms++
-					if !strings.HasPrefix(p.Title, "Authorize exact Near intents swap") {
+					if !strings.HasPrefix(p.Title, "Review exact Near intents swap") {
 						t.Error("wrong final confirmation title")
 					}
 					for _, term := range []string{source.Address, target.Address, "0x1111111111111111111111111111111111111111", "10000000000000000", "1.990000", intents.EndUserTerms} {
@@ -408,9 +408,18 @@ func TestIntentsControllerEventsThroughActualCoordinatorAndPrivateSigner(t *test
 				}
 				data.Destroy()
 				a.event(webui.Event{ID: "ackError", Value: a.errorQueue[0].ID})
-			} else if passwords != 1 || adapter.submits != 1 || a.intents.uncertain || a.intents.result.ID != workflow || a.intents.result.DepositOperationID != adapter.plan.ID || a.intents.result.DepositOperationID == workflow {
+			} else if passwords != 0 || adapter.submits != 1 || a.intents.uncertain || a.intents.result.ID != workflow || a.intents.result.DepositOperationID != adapter.plan.ID || a.intents.result.DepositOperationID == workflow {
 				t.Fatal("normal controller/native approval did not produce one canonical source payment")
 			}
+			a.event(webui.Event{ID: "open/" + source.ID})
+			a.queuePendingPayments(source.ID)
+			if a.nextPendingPayments() {
+				pumpComposedIntents(t, ui, func() bool { return !a.pendingInbox.Loading })
+			}
+			if confirms != 1 || passwords != 0 || len(a.errorQueue) != 0 {
+				t.Fatal("returning to the paying wallet repeated approval or password")
+			}
+			a.event(webui.Event{ID: "nearIntents"})
 			a.event(webui.Event{ID: "intentsStatus"})
 			pumpComposedIntents(t, ui, func() bool { return !a.intents.loading })
 			want := "CONFIRMED"

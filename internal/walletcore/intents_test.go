@@ -568,7 +568,7 @@ func TestIntentsCoordinatorLostSubmitAckRestartsWithOriginalStatusWithoutResend(
 	state = readPublicState(t, f.path)
 	signs, prepares := 0, 0
 	for _, call := range state["calls"].([]any) {
-		if call == "sign" {
+		if call == "signIntents" {
 			signs++
 		}
 		if call == "intentsPrepare" {
@@ -580,6 +580,96 @@ func TestIntentsCoordinatorLostSubmitAckRestartsWithOriginalStatusWithoutResend(
 	f.api.mu.Unlock()
 	if signs != 1 || prepares != 1 || quotes != 2 {
 		t.Fatal("status/restart generated replacement signing or quote", signs, prepares, quotes)
+	}
+}
+func TestIntentsProgressVerifiesDeliveryBeforeSourceFinalityAndRetiresOriginalReservation(t *testing.T) {
+	f := newIntentsCoordinatorFixture(t)
+	quote := f.quote(t, "ethereum-mainnet:native", "near-mainnet:native")
+	initial := f.call(t, "intentsReview", quote.ID)
+	if initial.State != "SOURCE_PENDING" || initial.SourceState != "SUBMITTED" || initial.DeliveryTransaction != "" {
+		t.Fatal("source submission became delivery", initial)
+	}
+	f.adapter.receiptState = "SUBMITTED"
+	f.api.status = "PROCESSING"
+	processing := f.call(t, "intentsStatus", quote.ID)
+	if processing.State != "PROCESSING" || processing.SourceState != "SUBMITTED" || processing.SourceObservedAt != f.clock.Load() || processing.ProviderObservedAt != f.clock.Load() {
+		t.Fatal("separate source/provider observations lost", processing)
+	}
+	// Saved status responses from the real API can omit this unsigned tracing
+	// field. Retain the exact original signature and every economic field.
+	var statusQuote map[string]any
+	_ = json.Unmarshal(f.api.live.Raw, &statusQuote)
+	statusQuote["correlationId"] = nil
+	f.api.live.Raw, _ = json.Marshal(statusQuote)
+	f.api.status = "SUCCESS"
+	f.clock.Add(120)
+	asset := f.api.assets[f.api.live.QuoteRequest.DestinationAsset]
+	output, _ := amount.Parse("2", asset.Decimals)
+	f.adapter.incoming = f.proof(f.accounts["near-mainnet"], asset, output, "CONFIRMED")
+	delivered := f.call(t, "intentsStatus", quote.ID)
+	if delivered.State != "CONFIRMED" || delivered.SourceState != "SUBMITTED" || delivered.ProviderStatus != "SUCCESS" || delivered.DeliveryTransaction != intentsFixtureHash("near-mainnet") || delivered.DepositOperationID != initial.DepositOperationID || delivered.ProviderObservedAt != f.clock.Load() {
+		t.Fatal("verified payout was masked by source finality or missing tracing ID", delivered)
+	}
+	reads := f.api.statusReads
+	f.clock.Add(120)
+	f.adapter.receiptState = "CONFIRMED"
+	f.api.statusError = true
+	final := f.call(t, "intentsStatus", quote.ID)
+	if final.State != "CONFIRMED" || final.SourceState != "CONFIRMED" || final.SourceObservedAt != f.clock.Load() || f.api.statusReads != reads || f.adapter.submits != 1 || f.adapter.prepares != 1 {
+		t.Fatal("verified payout stopped original source reconciliation or duplicated payment", final)
+	}
+	op, err := f.c.accountPaymentReservationAt(f.c.epoch, f.accounts["ethereum-mainnet"])
+	if err != nil || op != nil {
+		t.Fatal("final source payment retained an unresolved reservation", op, err)
+	}
+}
+
+func TestIntentsPendingPaymentRetainsManagedWorkflowAndRejectsInvalidPageAssociations(t *testing.T) {
+	for _, kind := range []string{"original", "foreign-operation", "invalid-flow", "duplicate-flow"} {
+		t.Run(kind, func(t *testing.T) {
+			f := newIntentsCoordinatorFixture(t)
+			quote := f.quote(t, "ethereum-mainnet:native", "near-mainnet:native")
+			reviewed := f.call(t, "intentsReview", quote.ID)
+			if kind != "original" {
+				state := readPublicState(t, f.path)
+				var ops []journal.Operation
+				raw, _ := json.Marshal(state["ops"])
+				_ = json.Unmarshal(raw, &ops)
+				for i := range ops {
+					ops[i].Signed = nil
+				}
+				markers := map[string]string{reviewed.DepositOperationID: quote.ID}
+				switch kind {
+				case "foreign-operation":
+					markers["foreign-payment"] = quote.ID
+				case "invalid-flow":
+					markers[reviewed.DepositOperationID] = "invalid"
+				case "duplicate-flow":
+					other := ops[0]
+					other.Plan.ID = "completed-payment"
+					other.State = "CONFIRMED"
+					ops = append(ops, other)
+					markers[other.Plan.ID] = quote.ID
+				}
+				state["journalOverride"] = map[string]any{"operations": ops, "complete": true, "revision": "fixture", "total": len(ops), "managedIntents": markers}
+				writePublicState(t, f.path, state)
+			}
+			out, err := f.c.handle(message("pendingPayment", map[string]string{"accountId": reviewed.SourceAccountID}))
+			if kind != "original" {
+				if ipc.ClassifyErrorCode(err) != "PAYMENT_PENDING_UNAVAILABLE" {
+					t.Fatal("invalid association accepted", out, err)
+				}
+				return
+			}
+			var result struct {
+				Operation      journal.Operation `json:"operation"`
+				ManagedIntents string            `json:"managedIntents"`
+			}
+			raw, _ := json.Marshal(out)
+			if err != nil || json.Unmarshal(raw, &result) != nil || result.ManagedIntents != quote.ID || result.Operation.Plan.ID != reviewed.DepositOperationID || result.Operation.Signed != nil || f.adapter.submits != 1 {
+				t.Fatal("read-only pending lookup orphaned or repeated managed source", result, err)
+			}
+		})
 	}
 }
 func TestIntentsCoordinatorProviderSuccessNeedsExactFinalizedIncomingEffect(t *testing.T) {

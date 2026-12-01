@@ -141,7 +141,9 @@ func parseVerifiedQuote(raw []byte) (QuoteResponse, error) {
 	if e != nil {
 		return response, e
 	}
-	if project(root, []string{"correlationId", "timestamp", "signature"}, []string{"correlationId", "timestamp", "signature"}, &response) != nil {
+	// The status API may omit/null the original quote's unsigned trace ID.
+	// Timestamp and signature still authenticate the complete economic payload.
+	if project(root, []string{"correlationId", "timestamp", "signature"}, []string{"timestamp", "signature"}, &response) != nil {
 		return response, ErrInvalidResponse
 	}
 	requestFields := append(append([]string{}, signedRequestFields...), "confidentiality", "depositMode", "quoteWaitingTimeMs")
@@ -167,7 +169,7 @@ func parseVerifiedQuote(raw []byte) (QuoteResponse, error) {
 		return response, ErrInvalidResponse
 	}
 	q := &response.Quote
-	if !text(response.CorrelationID, 128, false) || !text(response.Signature, 128, false) || !integer(q.AmountIn, true) || !integer(q.MinAmountIn, true) || !integer(q.AmountOut, true) || !integer(q.MinAmountOut, true) || q.AmountIn != response.QuoteRequest.Amount || q.MinAmountIn != q.AmountIn || !atMost(q.MinAmountOut, q.AmountOut) || !decimalText(q.AmountInFormatted) || !decimalText(q.AmountOutFormatted) || !decimalText(q.AmountInUSD) || !decimalText(q.AmountOutUSD) {
+	if !text(response.CorrelationID, 128, true) || !text(response.Signature, 128, false) || !integer(q.AmountIn, true) || !integer(q.MinAmountIn, true) || !integer(q.AmountOut, true) || !integer(q.MinAmountOut, true) || q.AmountIn != response.QuoteRequest.Amount || q.MinAmountIn != q.AmountIn || !atMost(q.MinAmountOut, q.AmountOut) || !decimalText(q.AmountInFormatted) || !decimalText(q.AmountOutFormatted) || !decimalText(q.AmountInUSD) || !decimalText(q.AmountOutUSD) {
 		return response, ErrInvalidResponse
 	}
 	// A valid manager signature does not widen the user's approved slippage.

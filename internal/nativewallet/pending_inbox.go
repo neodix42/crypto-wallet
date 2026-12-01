@@ -113,6 +113,7 @@ func pendingOperationFingerprint(operation journal.Operation) [32]byte {
 func readPendingOperations(ctx context.Context, core backend, generation uint64, accountID string) ([]journal.Operation, error) {
 	cursor, revision, total := "", "", -1
 	seen, positions := map[string]bool{}, map[string]bool{}
+	managedWorkflows := map[string]string{}
 	var pending []journal.Operation
 	for pages := 0; pages < 256; pages++ {
 		if err := ctx.Err(); err != nil {
@@ -144,6 +145,12 @@ func readPendingOperations(ctx context.Context, core backend, generation uint64,
 				return nil, errors.New("invalid pending operation text")
 			}
 			seen[operation.Plan.ID] = true
+			if workflow := page.ManagedIntents[operation.Plan.ID]; workflow != "" {
+				if prior := managedWorkflows[workflow]; prior != "" && prior != operation.Plan.ID {
+					return nil, errors.New("duplicate managed swap identity")
+				}
+				managedWorkflows[workflow] = operation.Plan.ID
+			}
 			if len(seen) > total {
 				return nil, errors.New("pending journal total changed")
 			}
@@ -155,7 +162,7 @@ func readPendingOperations(ctx context.Context, core backend, generation uint64,
 			default:
 				return nil, errors.New("invalid pending operation state")
 			}
-			if accountID == "" || operation.Plan.Account.ID == accountID {
+			if page.ManagedIntents[operation.Plan.ID] == "" && (accountID == "" || operation.Plan.Account.ID == accountID) {
 				pending = append(pending, operation)
 			}
 		}

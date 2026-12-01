@@ -200,7 +200,7 @@ func (c *core) childCallAt(epoch uint64, method string, body, out any) error {
 	}
 	interactive := false
 	switch method {
-	case "create", "import", "importWallet", "unlock", "confirmRecovery", "backupPhrase", "backupImportedPhrase", "password", "addNextAccount", "addWalletAccount", "renameWallet", "renameGroup", "deleteWallet", "deleteGroup", "addTonAccount", "receive", "copyReceive", "saveQR", "scanQR", "configure", "discovery", "discoverAccounts", "discoverWalletAccounts", "associate", "sign", "signBybitDeposit", "importToken", "importNearToken", "exchangeConnect", "exchangeDisconnect", "exchangePrepare", "exchangePrepareCurrentFunds", "exchangeAuthorize", "exchangeWizardCancel", "exchangeAutomaticBegin", "exchangeAutomaticResume", "exchangeAutomaticRecover", "exchangeAutomaticDelete":
+	case "create", "import", "importWallet", "unlock", "confirmRecovery", "backupPhrase", "backupImportedPhrase", "password", "addNextAccount", "addWalletAccount", "renameWallet", "renameGroup", "deleteWallet", "deleteGroup", "addTonAccount", "receive", "copyReceive", "saveQR", "scanQR", "configure", "discovery", "discoverAccounts", "discoverWalletAccounts", "associate", "sign", "signBybitDeposit", "signIntents", "importToken", "importNearToken", "exchangeConnect", "exchangeDisconnect", "exchangePrepare", "exchangePrepareCurrentFunds", "exchangeAuthorize", "exchangeWizardCancel", "exchangeAutomaticBegin", "exchangeAutomaticResume", "exchangeAutomaticRecover", "exchangeAutomaticDelete":
 		interactive = true
 	}
 	if interactive {
@@ -784,7 +784,7 @@ func (c *core) paymentAtAutomatic(method, id string, epoch uint64, workflowID st
 	if e != nil {
 		return nil, e
 	}
-	if method == "send" || method == "sendBybitDeposit" || method == "sendAutomaticDeposit" && workflowID != "" {
+	if method == "send" || method == "sendBybitDeposit" || method == "sendIntentsDeposit" || method == "sendAutomaticDeposit" && workflowID != "" {
 		if op.State != "PREPARED" {
 			return nil, errors.New("payment already authorized or resolved")
 		}
@@ -792,6 +792,11 @@ func (c *core) paymentAtAutomatic(method, id string, epoch uint64, workflowID st
 		signMethod := "sign"
 		if method == "sendBybitDeposit" {
 			signMethod = "signBybitDeposit"
+		}
+		if method == "sendIntentsDeposit" {
+			// Only the internal reviewed Intents workflow reaches this branch;
+			// the public send action supplies no password/approval bypass flag.
+			signMethod = "signIntents"
 		}
 		var signBody any = struct {
 			ID string `json:"id"`

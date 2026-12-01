@@ -383,7 +383,7 @@ func (c *core) reviewIntents(ctx context.Context, epoch uint64, s *intentsSessio
 	}
 	delete(s.drafts, id)
 	draft.view.State = "PREPARED"
-	if _, err = c.paymentAt("send", p.ID, epoch); err != nil {
+	if _, err = c.paymentAt("sendIntentsDeposit", p.ID, epoch); err != nil {
 		return intentsFlow{}, err
 	}
 	records, err := c.savedIntents(epoch)

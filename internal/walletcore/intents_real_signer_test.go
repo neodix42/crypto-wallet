@@ -204,10 +204,10 @@ func TestIntentsNormalCoordinatorThroughRealSignerIPCAndEVMCrypto(t *testing.T) 
 				case "input":
 					inputs++
 					if prompt.Title == "Unlock local wallet" {
-						if inputs != 1 && inputs != 3 {
+						if inputs != 1 && inputs != 2 {
 							return fmt.Errorf("unlock prompt occurred in payment authorization")
 						}
-					} else if prompt.Title != "Reauthenticate this transfer" || inputs != 2 || confirms != 1 {
+					} else {
 						return fmt.Errorf("unexpected secret prompt")
 					}
 					reply.Values = []string{tonProfileTestPassword}
@@ -218,7 +218,7 @@ func TestIntentsNormalCoordinatorThroughRealSignerIPCAndEVMCrypto(t *testing.T) 
 							return fmt.Errorf("real native approval omitted original economic terms")
 						}
 					}
-					if prompt.Title != "Authorize exact Near intents swap" {
+					if prompt.Title != "Review exact Near intents swap" {
 						return fmt.Errorf("wrong private authorization dialog")
 					}
 					// Read only this disposable encrypted snapshot while the real
@@ -305,7 +305,7 @@ func TestIntentsNormalCoordinatorThroughRealSignerIPCAndEVMCrypto(t *testing.T) 
 				}
 				return
 			}
-			if err != nil || review.(intentsFlow).State != "SOURCE_PENDING" || review.(intentsFlow).ID != id || review.(intentsFlow).DepositOperationID != adapter.plan.ID || adapter.plan.ID == id || !strings.HasPrefix(adapter.plan.ID, "evm:") || adapter.submits != 1 || adapter.prepares != 1 || inputs != 2 || confirms != 1 {
+			if err != nil || review.(intentsFlow).State != "SOURCE_PENDING" || review.(intentsFlow).ID != id || review.(intentsFlow).DepositOperationID != adapter.plan.ID || adapter.plan.ID == id || !strings.HasPrefix(adapter.plan.ID, "evm:") || adapter.submits != 1 || adapter.prepares != 1 || inputs != 1 || confirms != 1 {
 				t.Fatal("normal coordinator did not reach actual private EVM signature and one submit", err)
 			}
 			status, err := call("intentsStatus", map[string]string{"id": id})
@@ -332,7 +332,7 @@ func TestIntentsNormalCoordinatorThroughRealSignerIPCAndEVMCrypto(t *testing.T) 
 			c.adapters = []model.Adapter{adapter}
 			status, err = call("intentsStatus", map[string]string{"id": id})
 			reopened, savedErr := c.savedIntents(c.epoch)
-			if err != nil || savedErr != nil || status.(intentsFlow).State != "CONFIRMED" || !reflect.DeepEqual(original, reopened) || adapter.submits != 1 || adapter.prepares != 1 || adapter.unexpectedCalls != 0 || inputs != 3 || confirms != 1 {
+			if err != nil || savedErr != nil || status.(intentsFlow).State != "CONFIRMED" || !reflect.DeepEqual(original, reopened) || adapter.submits != 1 || adapter.prepares != 1 || adapter.unexpectedCalls != 0 || inputs != 2 || confirms != 1 {
 				t.Fatal("restart changed the immutable quote or repeated preparation/signing/submission", err, savedErr)
 			}
 			rpcMu.Lock()

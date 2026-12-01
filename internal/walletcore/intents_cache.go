@@ -37,6 +37,7 @@ func (s *intentsSession) cleanObservations(ctx context.Context) {
 			s.drafts = nil
 			clear(s.poll)
 			clear(s.attempts)
+			clear(s.sourceObserved)
 			s.mu.Unlock()
 			return
 		case now := <-ticker.C:

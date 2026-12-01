@@ -62,6 +62,7 @@ type Engine struct {
 	automaticPreparing       *automaticSwapAuthorization
 	intentsVerify            func([]byte) (oneclick.QuoteResponse, error) // trusted Go test seam; never IPC-configurable
 	intentsNow               func() time.Time
+	intentsSigningAuth       *intentsSigningAuthorization
 }
 type Snapshot struct {
 	Locked             bool                      `json:"locked"`
@@ -140,6 +141,7 @@ func (e *Engine) Snapshot() Snapshot {
 	return s
 }
 func (e *Engine) Lock() {
+	e.intentsSigningAuth = nil
 	e.exchangeAuthorizations = nil
 	e.bybitDepositPreparations, e.bybitDepositSigning = nil, nil
 	e.automaticSwap, e.automaticDepositSigning = nil, nil
@@ -799,6 +801,17 @@ func (e *Engine) Sign(id string) (model.Signed, error) {
 	if intentErr != nil {
 		return model.Signed{}, intentErr
 	}
+	intentCapability := e.intentsSigningAuth
+	if intent != nil {
+		if intentCapability == nil || intentCapability.id != id {
+			return model.Signed{}, ErrDenied
+		}
+		if _, err := e.intentsAuthorizationOperation(intentCapability, "PREPARED", intentCapability.generation); err != nil {
+			return model.Signed{}, err
+		}
+	} else if intentCapability != nil {
+		return model.Signed{}, ErrDenied
+	}
 	var approvedIntent []byte
 	if intent != nil {
 		approvedIntent, _ = json.Marshal(intent.Binding)
@@ -863,11 +876,15 @@ func (e *Engine) Sign(id string) (model.Signed, error) {
 		if p.Account.Family == "near" {
 			feeLabel = "Estimated fee reserve (NEAR protocol has no signed fee cap)"
 		}
-		summary := fmt.Sprintf("Network: %s\nSource: %s\nDestination: %s\nAsset identity: %s\n%s: %s\n%s: %s %s\nNonce/sequence: %s\nExpiry (Unix): %d\nMemo: %q\nExact chain effects:\n%s", p.Account.Network, p.Account.Address, p.Recipient, p.Asset, amountLabel, p.Amount, feeLabel, p.MaxFee, p.FeeAsset, p.Nonce, p.Expires, p.Memo, nativeEffects(p))
+		summary := fmt.Sprintf("Network: %s\nSource: %s\nDestination: %s\nAsset identity: %s\n%s: %s\n%s: %s %s\nNonce/sequence: %s\nExpiry (Unix): %d", p.Account.Network, p.Account.Address, p.Recipient, p.Asset, amountLabel, p.Amount, feeLabel, p.MaxFee, p.FeeAsset, p.Nonce, p.Expires)
+		if p.Memo != "" {
+			summary += fmt.Sprintf("\nMemo: %q", p.Memo)
+		}
+		summary += "\nExact chain effects:\n" + nativeEffects(p)
 		summary += e.tokenApproval(p)
 		summary += e.nearTokenApproval(p)
 		if intent != nil {
-			approvalTitle = "Authorize exact Near intents swap — Go signer"
+			approvalTitle = "Review exact Near intents swap — Go signer"
 			summary += intentsApproval(intent, intentQuote)
 			summary += "\n" + intents.EndUserTerms
 		}
@@ -891,6 +908,13 @@ func (e *Engine) Sign(id string) (model.Signed, error) {
 			}
 			o = current
 		}
+		if intentCapability != nil {
+			current, err := e.intentsAuthorizationOperation(intentCapability, "AWAITING_CONFIRMATION", depositGeneration)
+			if err != nil {
+				return model.Signed{}, err
+			}
+			o = current
+		}
 		if !accepted {
 			o.State = "CANCELLED"
 			return model.Signed{}, e.cancelError()
@@ -898,7 +922,7 @@ func (e *Engine) Sign(id string) (model.Signed, error) {
 		if !e.canAuthorize() {
 			return model.Signed{}, e.cancelOperation(o)
 		}
-		if deposit == nil {
+		if deposit == nil && intentCapability == nil {
 			in, err := e.UI.Input(passwordTitle, "Storage password")
 			if err != nil {
 				return model.Signed{}, e.cancelOperation(o)

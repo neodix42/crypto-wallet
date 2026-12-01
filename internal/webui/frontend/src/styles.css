@@ -16,6 +16,7 @@ html,body,#root{height:100%;min-height:0;overflow:hidden}
 .automatic-swap-progress li{display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--border);overflow-wrap:anywhere}
 .automatic-swap-stage-number{flex:none;display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;border:1px solid var(--border);border-radius:50%}
 .automatic-swap-stage-status{margin-left:auto;color:var(--muted);text-align:right}
+.intents-stage-copy{min-width:0;display:flex;flex-direction:column;gap:5px}.intents-stage-copy p{margin:0;color:var(--muted)}.intents-swap-progress li{align-items:flex-start}.intents-swap-progress li[data-state="complete"] .automatic-swap-stage-number{border-color:var(--accent);color:var(--accent)}
 .welcome-workspace{flex-direction:column;align-items:center;justify-content:flex-start}
 .welcome-workspace>.welcome-card{flex:none;margin-block:auto}
 :root{color-scheme:light}:root[data-theme="dark"]{color-scheme:dark}.settings-sections{display:flex;gap:8px;flex-wrap:wrap;border-bottom:1px solid var(--border);padding-bottom:12px;margin-bottom:22px}.wallet-sections button.selected{box-shadow:inset 0 -3px var(--accent);font-weight:700}.welcome-card>button:last-child.primary{background:var(--accent);color:var(--accent-text);border-color:var(--accent);padding:10px 18px;font-size:1rem}

@@ -7,8 +7,10 @@ swap does not need a NEAR account, new seed, exchange account, solver or
 prefunded Intents balance. [UI and recovery controls](NEAR_INTENTS_UI.md).
 
 Get quote is a read-only, public, exact-input preview. Review obtains fresh
-executable terms and exact source gas, then opens the native confirmation and
-normal wallet reauthentication. Only that confirmed payment can be signed.
+executable terms and exact source gas, then opens one exact native swap review.
+The unlocked, recovery-confirmed session supplies authentication; Intents and
+Bybit swaps do not repeat the app-password prompt. Only that confirmed payment
+can be signed. Ordinary wallet-transfer authentication is unchanged.
 The executable terms in this dialog supersede the indicative preview; changing
 the approved binding during consent is rejected. The signed quote and reserved
 source plan are committed together in one encrypted generation before signing.
@@ -90,9 +92,11 @@ A later valid signed quote is still required before any BTC route can execute.
 
 Saved swaps and paged older records retain the original quote, owned identities,
 deposit address/memo, plan digest and source operation. Lock, crash, timeout or
-restart never signs a second payment. Reopening is read-only; an unsigned
-original can use the wallet's existing explicit payment approval/cancellation
-dialog. Expired quotes cannot sign. Rebroadcast, if explicitly selected through
+restart never signs a second payment. Reopening is read-only; interrupted unsigned
+reviews are cancelled by unlock recovery before a fresh quote can be reviewed.
+Returning to the paying wallet links to the original Intents progress rather
+than opening a generic pending-payment dialog. Its history and reservation remain
+recorded. Expired quotes cannot sign. Rebroadcast, if explicitly selected through
 the existing payment dialog, retains the original bytes and approval policy.
 The public swap ID and the adapter's canonical source-payment ID are separate:
 the journal preserves both and never replaces the adapter's transaction-plan ID.
@@ -101,6 +105,15 @@ Saved asset labels remain visible when the live catalogue is unavailable.
 Status requests use the original deposit address **and memo**. The embedded
 signed quote must match the saved complete request and quote. Status and payout
 hashes themselves are provider observations, not covered by the quote signature.
+An optional, unsigned `correlationId` can be absent or null in saved status
+responses; this tracing metadata is not part of the swap's identity. Every
+signed request/economic field and the original deposit address/memo still match.
+Progress shows quote preparation, original source submission, network finality,
+provider processing, and independently verified owned-wallet delivery or refund.
+Provider delivery can precede Ethereum finalized-block confirmation; neither
+observation substitutes for the other, and the original source keeps reconciling
+after verified delivery until its reservation is resolved. Last-check times and
+original source/delivery/refund transaction identities accompany these steps.
 Waiting, detected deposit, processing, incomplete, failed and temporarily unknown
 remain distinct. Provider delivery/refund is displayed separately from a matching
 confirmed on-chain transfer. An unrelated balance increase is never evidence.
@@ -127,7 +140,9 @@ upstream SDK canonicalization. Three official upstream vectors retain their
 original staging signatures and ISC notice; production rejects their staging
 key. Both coordinator and signer independently bind returned fields to the
 selection. Native consent snapshots the full immutable binding and rechecks it
-after confirmation/password. [Exact signed/excluded fields](ONECLICK_CLIENT_CONTRACT.md).
+after the native review. A private one-use capability binds the exact payment,
+vault generation, full source/target descriptors and expiry; no public request
+can turn off password checks. [Exact signed/excluded fields](ONECLICK_CLIENT_CONTRACT.md).
 
 The client has no JWT or app fee. Provider, solver, bridge, source gas, withdrawal
 and refund costs can apply; unauthenticated public API use currently adds a

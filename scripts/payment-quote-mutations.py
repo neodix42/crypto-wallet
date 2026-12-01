@@ -42,8 +42,12 @@ MUTANTS = [
         'internal/walletcore/intents.go', [('if p.ID == "" {\n\t\tp.ID = id', 'if true {\n\t\tp.ID = id')],
         './internal/walletcore', 'TestIntentsNormalCoordinatorThroughRealSignerIPCAndEVMCrypto', 'offline-real-signer',
         'normal coordinator did not reach actual private EVM signature and one submit'),
-    helpers.mutant('intents-economic-binding-after-consent', 'A newly signed lower minimum cannot replace the binding displayed in native consent.',
-        'internal/signer/engine.go', [('!bytes.Equal(approvedIntent, currentBinding)', '(false && !bytes.Equal(approvedIntent, currentBinding))')],
+    # The one-use session capability and the final snapshot independently bind
+    # the same consent. This compound policy mutant bypasses both; deleting
+    # either redundant check alone must remain safely denied.
+    helpers.mutant('intents-economic-binding-after-consent', 'A newly signed lower minimum cannot replace the binding displayed in native consent (both independent binding checks bypassed).',
+        'internal/signer/engine.go', [('if intentCapability != nil {\n\t\t\tcurrent, err := e.intentsAuthorizationOperation(intentCapability, "AWAITING_CONFIRMATION", depositGeneration)', 'if false && intentCapability != nil {\n\t\t\tcurrent, err := e.intentsAuthorizationOperation(intentCapability, "AWAITING_CONFIRMATION", depositGeneration)'),
+                                      ('!bytes.Equal(approvedIntent, currentBinding)', '(false && !bytes.Equal(approvedIntent, currentBinding))')],
         './internal/signer', 'TestIntentsRechecksExpiryAndCurrentQuoteAfterConsent', 'quote-change',
         'stale or changed quote crossed exact consent'),
     helpers.mutant('intents-dry-quote-has-no-payment-authority', 'A dry quote cannot bind an executable original payment.',

@@ -26,7 +26,11 @@ swap page beside Import. It uses existing owned paying/receiving/refund wallets,
 signed executable quotes, native approval, original-payment recovery and checked
 destination/refund receipts; Exchange credentials and a NEAR account for swaps
 between other networks are unnecessary. Exact route availability and source gas
-are checked before funding. Some listed Hyperliquid rails deliver to perps and
+are checked before funding. Five progress steps distinguish the source payment,
+network finality, provider processing and verified delivery/refund. Reopen a saved
+swap to check its original transaction; returning to its paying wallet does not
+open another transaction dialog. One exact native swap review uses the unlocked
+session without another app-password prompt. Some listed Hyperliquid rails deliver to perps and
 remain blocked for this wallet's spot/EVM balances; observed invalid BTC quote
 signatures are rejected. [Coverage, recovery and test evidence](docs/NEAR_INTENTS.md).
 

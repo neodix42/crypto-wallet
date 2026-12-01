@@ -35,27 +35,32 @@ type intentsQuoteRequest struct {
 	Slippage        string `json:"slippage"`
 }
 type intentsFlow struct {
-	ID                 string   `json:"id"`
-	State              string   `json:"state"`
-	SourceAccountID    string   `json:"sourceAccountId"`
-	SourceAssetID      string   `json:"sourceAssetId"`
-	TargetAccountID    string   `json:"targetAccountId"`
-	TargetAssetID      string   `json:"targetAssetId"`
-	SourceCoin         string   `json:"sourceCoin"`
-	TargetCoin         string   `json:"targetCoin"`
-	Amount             string   `json:"amount"`
-	Slippage           string   `json:"slippage"`
-	ExpectedOutput     string   `json:"expectedOutput"`
-	MinimumOutput      string   `json:"minimumOutput"`
-	GasFee             string   `json:"gasFee"`
-	Costs              []string `json:"costs"`
-	RecipientAddress   string   `json:"recipientAddress"`
-	RefundAddress      string   `json:"refundAddress"`
-	ExpiresAt          int64    `json:"expiresAt"`
-	Message            string   `json:"message"`
-	DepositOperationID string   `json:"depositOperationId"`
-	DepositTransaction string   `json:"depositTransaction"`
-	ProviderStatus     string   `json:"providerStatus"`
+	ID                  string   `json:"id"`
+	State               string   `json:"state"`
+	SourceAccountID     string   `json:"sourceAccountId"`
+	SourceAssetID       string   `json:"sourceAssetId"`
+	TargetAccountID     string   `json:"targetAccountId"`
+	TargetAssetID       string   `json:"targetAssetId"`
+	SourceCoin          string   `json:"sourceCoin"`
+	TargetCoin          string   `json:"targetCoin"`
+	Amount              string   `json:"amount"`
+	Slippage            string   `json:"slippage"`
+	ExpectedOutput      string   `json:"expectedOutput"`
+	MinimumOutput       string   `json:"minimumOutput"`
+	GasFee              string   `json:"gasFee"`
+	Costs               []string `json:"costs"`
+	RecipientAddress    string   `json:"recipientAddress"`
+	RefundAddress       string   `json:"refundAddress"`
+	ExpiresAt           int64    `json:"expiresAt"`
+	Message             string   `json:"message"`
+	DepositOperationID  string   `json:"depositOperationId"`
+	DepositTransaction  string   `json:"depositTransaction"`
+	ProviderStatus      string   `json:"providerStatus"`
+	SourceState         string   `json:"sourceState,omitempty"`
+	SourceObservedAt    int64    `json:"sourceObservedAt,omitempty"`
+	ProviderObservedAt  int64    `json:"providerObservedAt,omitempty"`
+	DeliveryTransaction string   `json:"deliveryTransaction,omitempty"`
+	RefundTransaction   string   `json:"refundTransaction,omitempty"`
 }
 
 func intentsSafeText(value string, max int) bool {
@@ -131,6 +136,9 @@ func (a *App) validateIntentsFlow(out intentsFlow, allowHidden bool) bool {
 		if !intentsSafeText(cost, 256) {
 			return false
 		}
+	}
+	if !intentsSafeText(out.SourceState, 64) || !intentsSafeText(out.DeliveryTransaction, 256) || !intentsSafeText(out.RefundTransaction, 256) || out.SourceObservedAt < 0 || out.ProviderObservedAt < 0 || out.SourceObservedAt > time.Now().Unix()+60 || out.ProviderObservedAt > time.Now().Unix()+60 || (out.SourceState != "" || out.SourceObservedAt > 0) && out.DepositOperationID == "" {
+		return false
 	}
 	return true
 }

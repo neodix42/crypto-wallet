@@ -33,8 +33,8 @@ def check_go_policy():
         ('internal/signer/engine.go', 'Snapshot', expected_snapshot),
         ('internal/walletcore/main.go', 'snapshot', expected_snapshot | page_metadata),
         ('internal/signer/engine_public.go', 'SnapshotPage', page_metadata),
-        ('internal/signer/engine_public.go', 'JournalPage', {'operations','nextCursor','complete','revision','total'}),
-        ('internal/walletcore/public_pages.go', 'journalPage', {'operations','nextCursor','complete','revision','total'}),
+        ('internal/signer/engine_public.go', 'JournalPage', {'operations','nextCursor','complete','revision','total','managedIntents'}),
+        ('internal/walletcore/public_pages.go', 'journalPage', {'operations','nextCursor','complete','revision','total','managedIntents'}),
         ('internal/model/model.go', 'HistoryPage', {'entries','nextCursor','complete','scope'}),
         ('internal/model/account_presentation.go', 'AccountPresentation', {'walletLabels','groupLabels','deletedGroups'}),
     ]:
@@ -42,6 +42,10 @@ def check_go_policy():
         dto = re.search(r'type ' + typename + r' struct\s*\{([^}]+)\}', source)
         assert dto, (name, 'missing public DTO')
         assert set(re.findall(r'json:"([^",]+)', dto.group(1))) == expected, (name, 'unreviewed public state fields')
+        if typename in ('JournalPage', 'journalPage'):
+            # Public original-payment -> workflow IDs only. Runtime checks bind
+            # both IDs to this exact page; quotes, signatures and grants stay private.
+            assert re.search(r'\bManagedIntents\s+map\[string\]string\s+`json:', dto.group(1)), (name, 'unreviewed managed swap type')
         if typename in ('Snapshot', 'snapshot'):
             assert re.search(r'\bNextAccountIndex\s+\*uint32\s+`json:', dto.group(1)), (name, 'unreviewed next-index type')
             assert re.search(r'\bNextAccountIndices\s+map\[string\]uint32\s+`json:', dto.group(1)), (name, 'unreviewed wallet next-index type')

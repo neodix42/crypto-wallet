@@ -510,7 +510,7 @@ func handle(e *signer.Engine, m ipc.Message, environment string) (json.RawMessag
 		if err == nil {
 			out, err = e.SnapshotPage("")
 		}
-	case "sign", "signBybitDeposit", "signAutomaticDeposit":
+	case "sign", "signBybitDeposit", "signAutomaticDeposit", "signIntents":
 		var b struct {
 			ID         string `json:"id"`
 			WorkflowID string `json:"workflowId,omitempty"`
@@ -522,6 +522,8 @@ func handle(e *signer.Engine, m ipc.Message, environment string) (json.RawMessag
 				out, err = e.SignAutomaticDeposit(b.WorkflowID, b.ID)
 			} else if m.Method == "signBybitDeposit" {
 				out, err = e.SignBybitDeposit(b.ID)
+			} else if m.Method == "signIntents" {
+				out, err = e.SignIntents(b.ID)
 			} else {
 				out, err = e.Sign(b.ID)
 			}

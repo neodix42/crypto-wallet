@@ -24,11 +24,12 @@ type SnapshotPage struct {
 	Revision        string `json:"revision"`
 }
 type JournalPage struct {
-	Operations []journal.Operation `json:"operations"`
-	NextCursor string              `json:"nextCursor"`
-	Complete   bool                `json:"complete"`
-	Revision   string              `json:"revision"`
-	Total      int                 `json:"total"`
+	Operations     []journal.Operation `json:"operations"`
+	ManagedIntents map[string]string   `json:"managedIntents,omitempty"`
+	NextCursor     string              `json:"nextCursor"`
+	Complete       bool                `json:"complete"`
+	Revision       string              `json:"revision"`
+	Total          int                 `json:"total"`
 }
 type publicPosition struct {
 	Revision string `json:"revision"`
@@ -159,6 +160,10 @@ func (e *Engine) JournalPage(account, asset, cursor string) (JournalPage, error)
 		return JournalPage{}, err
 	}
 	page := JournalPage{Operations: []journal.Operation{}, Revision: strconv.FormatUint(e.data.Generation, 10)}
+	managed := make(map[string]string, len(e.data.Intents))
+	for _, record := range e.data.Intents {
+		managed[record.Binding.PaymentID] = record.Binding.ID
+	}
 	for _, operation := range e.data.Operations {
 		if (account == "" || operation.Plan.Account.ID == account) && (asset == "" || operation.Plan.Asset == asset) {
 			page.Total++
@@ -174,9 +179,16 @@ func (e *Engine) JournalPage(account, asset, cursor string) (JournalPage, error)
 		}
 		operation.Signed = nil
 		page.Operations = append(page.Operations, operation)
+		if workflow, ok := managed[operation.Plan.ID]; ok {
+			if page.ManagedIntents == nil {
+				page.ManagedIntents = map[string]string{}
+			}
+			page.ManagedIntents[operation.Plan.ID] = workflow
+		}
 		raw, err := json.Marshal(page)
 		if err != nil || len(raw) > PublicPageBytes-4096 {
 			page.Operations = page.Operations[:len(page.Operations)-1]
+			delete(page.ManagedIntents, operation.Plan.ID)
 			break
 		}
 		examined++

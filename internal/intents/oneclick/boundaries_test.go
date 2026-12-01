@@ -167,7 +167,7 @@ func TestQuoteSchemaRejectsEveryUnauthenticatedOrMalformedEconomicField(t *testi
 			case "quote-object":
 				obj["quote"] = nil
 			case "root-field":
-				delete(obj, "correlationId")
+				delete(obj, "timestamp")
 			case "request-type":
 				request["slippageTolerance"] = "100"
 			case "request-missing":

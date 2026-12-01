@@ -139,10 +139,11 @@ func TestIntentsAtomicPreparationExactConsentSignedOnceAndEncryptedRestart(t *te
 	if bytes.Contains(sealed, b.Quote) || bytes.Contains(sealed, []byte(syntheticPhrase)) {
 		t.Fatal("quote association or phrase exposed outside encrypted vault")
 	}
-	u.inputs = append(u.inputs, input(syntheticPassword))
-	signed, err := e.Sign(p.ID)
-	if err != nil {
-		t.Fatal("exact native approval failed", err)
+	counted := &bybitSessionUI{testUI: u}
+	e.UI = counted
+	signed, err := e.SignIntents(p.ID)
+	if err != nil || counted.inputCalls != 0 || counted.confirmCalls != 1 || e.intentsSigningAuth != nil {
+		t.Fatal("exact native approval failed or repeated the unlocked password", err)
 	}
 	var tx types.Transaction
 	if tx.UnmarshalBinary(signed.Bytes) != nil || tx.ChainId().Int64() != 1 || tx.To() == nil || !strings.EqualFold(tx.To().Hex(), p.Recipient) || tx.Value().String() != p.Amount || len(tx.Data()) != 0 {
@@ -157,7 +158,7 @@ func TestIntentsAtomicPreparationExactConsentSignedOnceAndEncryptedRestart(t *te
 			t.Fatal("exact approval omitted economics/identity/risk", value)
 		}
 	}
-	if _, err = e.Sign(p.ID); err == nil {
+	if _, err = e.SignIntents(p.ID); err == nil {
 		t.Fatal("original payment signed twice")
 	}
 	e.Lock()
@@ -173,7 +174,7 @@ func TestIntentsAtomicPreparationExactConsentSignedOnceAndEncryptedRestart(t *te
 	if len(fresh.data.Intents) != 1 || len(fresh.data.Operations) != 1 || fresh.data.Operations[0].Signed == nil || !bytes.Equal(fresh.data.Operations[0].Signed.Bytes, signed.Bytes) || !bytes.Equal(fresh.data.Intents[0].Binding.Quote, b.Quote) {
 		t.Fatal("restart lost or replaced original quote/signature")
 	}
-	if _, err = fresh.Sign(p.ID); err == nil {
+	if _, err = fresh.SignIntents(p.ID); err == nil {
 		t.Fatal("restart authorized a replacement signature")
 	}
 }
@@ -273,8 +274,7 @@ func TestIntentsRechecksExpiryAndCurrentQuoteAfterConsent(t *testing.T) {
 					e.data.Intents[0].Binding.QuoteDigest = intents.Digest(raw)
 				}
 			}}
-			u.inputs = append(u.inputs, input(syntheticPassword))
-			if signed, err := e.Sign(p.ID); err == nil || len(signed.Bytes) != 0 {
+			if signed, err := e.SignIntents(p.ID); err == nil || len(signed.Bytes) != 0 {
 				t.Fatal("stale or changed quote crossed exact consent", kind, err)
 			}
 			if e.data != nil && e.data.Operations[0].Signed != nil {
@@ -298,12 +298,11 @@ func TestIntentsDefaultVerifierNeverTrustsTheTestKey(t *testing.T) {
 func TestIntentsProviderSuccessNeedsExactReceiptAndRefundReservesSignedFee(t *testing.T) {
 	for _, refund := range []bool{false, true} {
 		t.Run(map[bool]string{false: "delivery", true: "refund"}[refund], func(t *testing.T) {
-			e, u, p, b, q := intentsSignerFixture(t)
+			e, _, p, b, q := intentsSignerFixture(t)
 			if err := e.PrepareIntents(p, b); err != nil {
 				t.Fatal(err)
 			}
-			u.inputs = append(u.inputs, input(syntheticPassword))
-			signed, err := e.Sign(p.ID)
+			signed, err := e.SignIntents(p.ID)
 			if err != nil {
 				t.Fatal(err)
 			}

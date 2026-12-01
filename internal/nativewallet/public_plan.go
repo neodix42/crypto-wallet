@@ -8,6 +8,7 @@ import (
 
 	"localwallet/internal/model"
 	"localwallet/internal/strictjson"
+	"localwallet/internal/uiprompt"
 )
 
 var errPublicPlan = errors.New("invalid public transaction payload")
@@ -58,6 +59,20 @@ func normalizePublicPlans(out any) error {
 		if value == nil {
 			return nil
 		}
+		if len(value.ManagedIntents) > len(value.Operations) {
+			return errPublicPlan
+		}
+		owners := map[string]int{}
+		for _, operation := range value.Operations {
+			owners[operation.Plan.ID]++
+		}
+		workflows := map[string]bool{}
+		for payment, workflow := range value.ManagedIntents {
+			if owners[payment] != 1 || !uiprompt.ValidID(workflow) || workflows[workflow] {
+				return errPublicPlan
+			}
+			workflows[workflow] = true
+		}
 		// Reject the whole page without partially changing earlier operations.
 		payloads := make([]json.RawMessage, len(value.Operations))
 		for i, operation := range value.Operations {
@@ -71,6 +86,9 @@ func normalizePublicPlans(out any) error {
 			value.Operations[i].Plan.Payload = payloads[i]
 		}
 	case *pendingPaymentResponse:
+		if value != nil && value.ManagedIntents != "" && (value.Operation == nil || !uiprompt.ValidID(value.ManagedIntents)) {
+			return errPublicPlan
+		}
 		if value != nil && value.Operation != nil {
 			return normalizePublicPlans(&value.Operation.Plan)
 		}

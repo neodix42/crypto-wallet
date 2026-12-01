@@ -75,6 +75,9 @@ while True:
   for op in ops:op.pop('signed',None)
   offset=int(body['cursor'] or '0');page=ops[offset:offset+128]
   output={'operations':page,'nextCursor':str(offset+len(page)) if offset+len(page)<len(ops) else '', 'complete':offset+len(page)==len(ops),'revision':str(state.get('revision',1)),'total':len(ops)}
+  pageids={op['plan']['id'] for op in page}
+  managed={row['binding']['paymentId']:row['binding']['id'] for row in state.get('intents',[]) if row['binding'].get('paymentId') in pageids}
+  if managed:output['managedIntents']=managed
   output.update(state.get('journalOverride',{}))
  elif method=='settings':output=state.get('settings',{})
  elif method=='tokenPolicies':output=state.get('tokenPolicies',[])
@@ -89,7 +92,7 @@ while True:
     if operation['state']!='PREPARED' or operation.get('signed') is not None:error='SYNTHETIC_DENIED'
     else:operation['state']='CANCELLED'
   output={}
- elif method in ['sign','signBybitDeposit']:
+ elif method in ['sign','signBybitDeposit','signIntents']:
   output={'identity':'synthetic-identity','bytes':'AQ=='}
   for operation in state.get('ops',[]):
    if operation['plan']['id']==body['id']:operation['signed']=output;operation['state']='SIGNED_NOT_SUBMITTED'

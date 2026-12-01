@@ -40,6 +40,8 @@ describe('account-owned wallet navigation and controls', () => {
     expect([...host.querySelectorAll('thead th')].map(cell => cell.textContent)).toEqual(['Network', 'Native balance', 'In USD', 'Receive address', '']);
     expect(host.querySelector('tbody tr')!.children).toHaveLength(5);
     expect(host.querySelector('[aria-label="Fetching USD balance"]')).not.toBeNull();
+    expect(host.querySelector('.wallet-usd-balance')!.textContent).toBe('');
+    expect(host.textContent).not.toContain('Loading');
     expect(host.querySelector('.wallet-native-cell p')!.getAttribute('title')).toContain('1.23456789123456789');
     const qr = host.querySelector('[aria-label="Show receive QR code"]')!, copy = host.querySelector('[aria-label="Copy address"]')!;
     expect(qr.textContent).toBe(''); expect(qr.querySelector('svg')).not.toBeNull(); expect(qr.parentElement).toBe(copy.parentElement);

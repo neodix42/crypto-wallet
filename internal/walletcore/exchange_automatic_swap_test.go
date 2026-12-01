@@ -124,7 +124,7 @@ func automaticCoordinator(t *testing.T) (*core, *automaticFixtureAPI, *publicAda
 		t.Fatal(err)
 	}
 	script := strings.Replace(string(raw), " elif method=='exchangeStatus':", automaticChildBranches+"\n elif method=='exchangeStatus':", 1)
-	script = strings.Replace(script, "elif method in ['sign','signBybitDeposit']:", "elif method in ['sign','signBybitDeposit','signAutomaticDeposit']:", 1)
+	script = strings.Replace(script, "elif method in ['sign','signBybitDeposit','signIntents']:", "elif method in ['sign','signBybitDeposit','signIntents','signAutomaticDeposit']:", 1)
 	script = strings.Replace(script, "elif method=='exchangeAuthorize':", "elif method in ['exchangeAuthorize','exchangeAutomaticAuthorize']:", 1)
 	script = strings.Replace(script, "elif method in ['exchangePrepare','exchangePrepareCurrentFunds']:", "elif method in ['exchangePrepare','exchangePrepareCurrentFunds','exchangeAutomaticPrepare']:\n  if method=='exchangeAutomaticPrepare':body=body['intent'];method='exchangePrepareCurrentFunds'", 1)
 	script = strings.Replace(script, "'method':method,'body':output", "'method':request['method'],'body':output", 1)

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"localwallet/internal/ipc"
+	"localwallet/internal/journal"
 	"localwallet/internal/webui"
 )
 
@@ -25,6 +26,8 @@ type intentsUI struct {
 	uncertain                                  bool
 	reason                                     string
 	readReasons                                map[string]string
+	openingWorkflow                            string
+	openingOperation                           *journal.Operation
 }
 
 func (a *App) intentsData() *intentsUI {
@@ -93,6 +96,18 @@ func (a *App) intentsAction(id, value string) bool {
 	if !strings.HasPrefix(id, "intents") {
 		return false
 	}
+	if strings.HasPrefix(id, "intentsOpen/") && value == "" && strings.HasPrefix(a.active, "wallet/") && !a.closed && !a.busy && !a.state.Locked && a.state.RecoveryConfirmed {
+		workflow := strings.TrimPrefix(id, "intentsOpen/")
+		if account, owned := a.account(strings.TrimPrefix(a.active, "wallet/")); owned {
+			for _, operation := range a.walletHistory[account.ID].Local.Operations {
+				if a.walletHistory[account.ID].Local.ManagedIntents[operation.Plan.ID] == workflow && a.walletHistoryOperation(account, operation) {
+					a.openManagedIntents(workflow, operation)
+					break
+				}
+			}
+		}
+		return true
+	}
 	if value != "" || a.active != "intents" || a.closed || a.busy || a.state.Locked || !a.state.RecoveryConfirmed {
 		return true
 	}
@@ -110,7 +125,11 @@ func (a *App) intentsAction(id, value string) bool {
 	case "intentsQuote":
 		a.startIntentsRead("quote", true)
 	case "intentsStatus":
-		a.startIntentsRead("status", true)
+		if a.intentsData().openingWorkflow != "" {
+			a.startIntentsRead("open", true)
+		} else {
+			a.startIntentsRead("status", true)
+		}
 	case "intentsReview":
 		a.reviewIntents()
 	case "intentsCancelRead":
@@ -124,6 +143,7 @@ func (a *App) intentsAction(id, value string) bool {
 		a.stopIntentsReads()
 		r := a.intentsData()
 		r.result = nil
+		r.openingWorkflow, r.openingOperation = "", nil
 		r.uncertain = false
 		r.reason = ""
 		delete(r.readReasons, "quote")
@@ -169,6 +189,7 @@ func (a *App) intentsField(key, value string) bool {
 	r := a.intentsData()
 	r.revision++
 	r.result = nil
+	r.openingWorkflow, r.openingOperation = "", nil
 	r.reason = ""
 	delete(r.readReasons, "quote")
 	delete(r.readReasons, "status")
@@ -268,6 +289,7 @@ func (a *App) openSavedIntents(id string) {
 			a.stopIntentsReads()
 			copy := saved
 			r.result = &copy
+			r.openingWorkflow, r.openingOperation = "", nil
 			r.uncertain = false
 			r.reason = ""
 			delete(r.readReasons, "quote")
@@ -342,18 +364,18 @@ func (a *App) intentsPage() []webui.Node {
 	if r.reason != "" {
 		nodes = append(nodes, label(r.reason))
 	}
-	for _, kind := range []string{"assets", "quote", "status", "list", "listMore"} {
+	for _, kind := range []string{"assets", "quote", "status", "open", "list", "listMore"} {
 		if reason := r.readReasons[kind]; reason != "" {
 			nodes = append(nodes, label(reason))
 		}
 	}
+	if r.openingWorkflow != "" {
+		nodes = append(nodes, a.button("intentsStatus", "Check original swap status", locked || r.loading))
+	}
 	if r.result != nil {
 		flow := r.result
-		state := flow.State
-		if !intentsKnownState(state) {
-			state = "Unknown state: " + state
-		}
-		nodes = append(nodes, heading("Swap progress"), label("State: "+state), label("Expected received: "+flow.ExpectedOutput+" "+flow.TargetCoin), label("Minimum received: "+flow.MinimumOutput+" "+flow.TargetCoin))
+		state := intentsStatusLabel(flow.State)
+		nodes = append(nodes, heading("Swap progress"), intentsProgress(*flow), label("Current status: "+state), label("Expected received: "+flow.ExpectedOutput+" "+flow.TargetCoin), label("Minimum received: "+flow.MinimumOutput+" "+flow.TargetCoin))
 		gas := flow.GasFee
 		if gas == "" {
 			gas = "Unavailable until exact review"
@@ -374,6 +396,15 @@ func (a *App) intentsPage() []webui.Node {
 		}
 		if flow.DepositTransaction != "" {
 			nodes = append(nodes, label("Original transaction: "+flow.DepositTransaction))
+		}
+		if flow.DepositOperationID != "" {
+			nodes = append(nodes, label(intentsObservationTime("Source status last checked", flow.SourceObservedAt)), label(intentsObservationTime("Provider status last checked", flow.ProviderObservedAt)))
+		}
+		if flow.DeliveryTransaction != "" {
+			nodes = append(nodes, label("Receiving transaction: "+flow.DeliveryTransaction))
+		}
+		if flow.RefundTransaction != "" {
+			nodes = append(nodes, label("Refund transaction: "+flow.RefundTransaction))
 		}
 		if r.uncertain {
 			nodes = append(nodes, label("The original payment may need a status check. A new review cannot repeat this payment."))

@@ -104,7 +104,7 @@ func (c *core) pendingPaymentAt(message ipc.Message, epoch uint64) (any, error) 
 	if err != nil {
 		return nil, ipc.NewRequestError("PAYMENT_PENDING_UNAVAILABLE")
 	}
-	operation, err := c.accountPaymentReservationAt(epoch, account)
+	operation, managedIntents, err := c.accountPaymentReservationFlowAt(epoch, account)
 	if err != nil {
 		return nil, ipc.NewRequestError("PAYMENT_PENDING_UNAVAILABLE")
 	}
@@ -114,20 +114,28 @@ func (c *core) pendingPaymentAt(message ipc.Message, epoch uint64) (any, error) 
 		operation = &public
 	}
 	return struct {
-		Operation *journal.Operation `json:"operation"`
-	}{operation}, nil
+		Operation      *journal.Operation `json:"operation"`
+		ManagedIntents string             `json:"managedIntents,omitempty"`
+	}{operation, managedIntents}, nil
 }
 
 // Scan bounded signer pages, then retrieve and bind the unique original record.
 // This is read-only; even expired or unsigned reservations are returned intact.
 func (c *core) accountPaymentReservationAt(epoch uint64, account model.Account) (*journal.Operation, error) {
+	op, _, err := c.accountPaymentReservationFlowAt(epoch, account)
+	return op, err
+}
+
+func (c *core) accountPaymentReservationFlowAt(epoch uint64, account model.Account) (*journal.Operation, string, error) {
 	const unavailable = "payment reservation unavailable"
 	cursor, revision := "", ""
 	seen := map[string]bool{}
+	managed := map[string]string{}
+	managedFlows := map[string]bool{}
 	var reservation *journal.Operation
 	for pages := 0; ; pages++ {
 		if pages >= 10000 {
-			return nil, errors.New(unavailable)
+			return nil, "", errors.New(unavailable)
 		}
 		var page journalPage
 		if err := c.childCallAt(epoch, "journalPage", struct {
@@ -135,41 +143,50 @@ func (c *core) accountPaymentReservationAt(epoch uint64, account model.Account) 
 			Asset     string `json:"asset"`
 			Cursor    string `json:"cursor"`
 		}{account.ID, "", cursor}, &page); err != nil {
-			return nil, errors.New(unavailable)
+			return nil, "", errors.New(unavailable)
 		}
 		if len(page.Operations) > 128 || page.Total < 0 || page.Total > 10000 || page.Total < len(page.Operations) || page.Revision == "" || revision != "" && revision != page.Revision || page.Complete != (page.NextCursor == "") || !page.Complete && (len(page.Operations) == 0 || page.NextCursor == cursor) {
-			return nil, errors.New(unavailable)
+			return nil, "", errors.New(unavailable)
 		}
 		revision = page.Revision
+		pageIDs := map[string]bool{}
 		for _, operation := range page.Operations {
 			if operation.Plan.ID == "" || seen[operation.Plan.ID] || operation.Plan.Account.ID != account.ID || operation.Signed != nil || len(seen) >= 10000 {
-				return nil, errors.New(unavailable)
+				return nil, "", errors.New(unavailable)
 			}
 			seen[operation.Plan.ID] = true
+			pageIDs[operation.Plan.ID] = true
 			if !journal.Terminal(operation.State) {
 				if reservation != nil {
-					return nil, errors.New(unavailable)
+					return nil, "", errors.New(unavailable)
 				}
 				original := operation
 				reservation = &original
 			}
 		}
+		for paymentID, flowID := range page.ManagedIntents {
+			if !pageIDs[paymentID] || len(flowID) != 32 || !lowerHex(flowID) || managedFlows[flowID] {
+				return nil, "", errors.New(unavailable)
+			}
+			managed[paymentID] = flowID
+			managedFlows[flowID] = true
+		}
 		if page.Complete {
 			if len(seen) != page.Total {
-				return nil, errors.New(unavailable)
+				return nil, "", errors.New(unavailable)
 			}
 			break
 		}
 		cursor = page.NextCursor
 	}
 	if reservation == nil {
-		return nil, nil
+		return nil, "", nil
 	}
 	var original journal.Operation
 	if err := c.childCallAt(epoch, "operation", struct {
 		ID string `json:"id"`
 	}{reservation.Plan.ID}, &original); err != nil {
-		return nil, errors.New(unavailable)
+		return nil, "", errors.New(unavailable)
 	}
 	public := original
 	public.Signed = nil
@@ -178,7 +195,7 @@ func (c *core) accountPaymentReservationAt(epoch uint64, account model.Account) 
 	originalAccount, currentAccount := original.Plan.Account, account
 	originalAccount.Hidden, currentAccount.Hidden = false, false
 	if !reflect.DeepEqual(public, *reservation) || !reflect.DeepEqual(originalAccount, currentAccount) || original.Digest != journal.Digest(original.Plan) {
-		return nil, errors.New(unavailable)
+		return nil, "", errors.New(unavailable)
 	}
-	return &original, nil
+	return &original, managed[original.Plan.ID], nil
 }
