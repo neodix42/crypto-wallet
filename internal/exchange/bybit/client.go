@@ -509,13 +509,19 @@ func (c *Client) VenueFindOrder(ctx context.Context, symbol, linkID string) (*Or
 			NextPageCursor string  `json:"nextPageCursor"`
 		}
 		if e := c.get(ctx, path, q, true, &r); e != nil {
-			return nil, e
+			return nil, spotResponseReadFailure(e)
 		}
 		// Both endpoints can include an opaque cursor beside one exact-ID
 		// result. Validate that metadata without following it or weakening the
 		// single original order's identity and economic checks below.
-		if r.Category != "spot" || r.List == nil || len(r.List) > 1 || !validCursor(r.NextPageCursor) {
-			return nil, ErrInvalidResponse
+		if r.Category != "spot" {
+			return nil, NewSpotResponseError("CATEGORY")
+		}
+		if r.List == nil || len(r.List) > 1 {
+			return nil, NewSpotResponseError("PAGE")
+		}
+		if !validCursor(r.NextPageCursor) {
+			return nil, NewSpotResponseError("CURSOR")
 		}
 		if len(r.List) == 0 {
 			continue
@@ -525,8 +531,42 @@ func (c *Client) VenueFindOrder(ctx context.Context, symbol, linkID string) (*Or
 		if o.Side == "Buy" {
 			unit = "quoteCoin"
 		}
-		if o.Symbol != symbol || o.OrderLinkID != linkID || !identifier(o.OrderID, 128) || (o.Side != "Buy" && o.Side != "Sell") || o.OrderType != "Market" || o.MarketUnit != unit || o.IsLeverage != "0" || !decimal(o.Qty, true) || !decimal(o.CumExecQty, false) || !decimal(o.CumExecValue, false) || (o.CumExecFee != "" && !decimal(o.CumExecFee, false)) || (o.AvgPrice != "" && !decimal(o.AvgPrice, false)) || !identifier(o.OrderStatus, 64) || !boundedText(o.RejectReason, 120, true) {
-			return nil, ErrInvalidResponse
+		if o.Symbol != symbol || o.OrderLinkID != linkID || !identifier(o.OrderID, 128) {
+			return nil, NewSpotResponseError("IDENTITY")
+		}
+		if o.Side != "Buy" && o.Side != "Sell" {
+			return nil, NewSpotResponseError("SIDE")
+		}
+		if o.OrderType != "Market" {
+			return nil, NewSpotResponseError("ORDER_TYPE")
+		}
+		if o.MarketUnit != unit {
+			return nil, NewSpotResponseError("MARKET_UNIT")
+		}
+		if o.IsLeverage != "0" {
+			return nil, NewSpotResponseError("LEVERAGE")
+		}
+		for _, value := range []struct {
+			field, value string
+			positive     bool
+		}{
+			{"ORDER_QTY", o.Qty, true}, {"CUM_EXEC_QTY", o.CumExecQty, false}, {"CUM_EXEC_VALUE", o.CumExecValue, false},
+		} {
+			if !decimal(value.value, value.positive) {
+				return nil, NewSpotResponseError(value.field)
+			}
+		}
+		if o.CumExecFee != "" && !decimal(o.CumExecFee, false) {
+			return nil, NewSpotResponseError("CUM_EXEC_FEE")
+		}
+		if o.AvgPrice != "" && !decimal(o.AvgPrice, false) {
+			return nil, NewSpotResponseError("AVG_PRICE")
+		}
+		if !identifier(o.OrderStatus, 64) {
+			return nil, NewSpotResponseError("ORDER_STATUS")
+		}
+		if !boundedText(o.RejectReason, 120, true) {
+			return nil, NewSpotResponseError("REJECT_REASON")
 		}
 		return &o, nil
 	}
@@ -545,15 +585,43 @@ func (c *Client) VenueExecutions(ctx context.Context, symbol, linkID, cursor str
 	q.Set("limit", "100")
 	var r ExecutionPage
 	if e := c.get(ctx, "/v5/execution/list", cursorQuery(q, cursor), true, &r); e != nil {
-		return r, e
+		return ExecutionPage{}, spotResponseReadFailure(e)
 	}
-	if r.Category != "spot" || r.List == nil || len(r.List) > 100 || !validCursor(r.NextPageCursor) || (r.NextPageCursor != "" && r.NextPageCursor == cursor) {
-		return ExecutionPage{}, ErrInvalidResponse
+	if r.Category != "spot" {
+		return ExecutionPage{}, NewSpotResponseError("CATEGORY")
+	}
+	if r.List == nil || len(r.List) > 100 {
+		return ExecutionPage{}, NewSpotResponseError("PAGE")
+	}
+	if !validCursor(r.NextPageCursor) || r.NextPageCursor != "" && r.NextPageCursor == cursor {
+		return ExecutionPage{}, NewSpotResponseError("CURSOR")
 	}
 	seen := map[string]bool{}
 	for _, x := range r.List {
-		if x.Symbol != symbol || x.OrderLinkID != linkID || !identifier(x.OrderID, 128) || !identifier(x.ExecID, 128) || seen[x.ExecID] || (x.Side != "Buy" && x.Side != "Sell") || x.OrderType != "Market" || !decimal(x.OrderQty, true) || !decimal(x.ExecPrice, true) || !decimal(x.ExecQty, true) || !decimal(x.ExecValue, true) || !decimal(x.ExecFee, false) || !coinName(x.FeeCurrency) {
-			return ExecutionPage{}, ErrInvalidResponse
+		// orderQty is non-spending order metadata. A zero value must not hide
+		// positive executions; their own quantities/value/fees and the exact
+		// original order still establish every reconciliation budget.
+		if x.Symbol != symbol || x.OrderLinkID != linkID || !identifier(x.OrderID, 128) || !identifier(x.ExecID, 128) || seen[x.ExecID] {
+			return ExecutionPage{}, NewSpotResponseError("IDENTITY")
+		}
+		if x.Side != "Buy" && x.Side != "Sell" {
+			return ExecutionPage{}, NewSpotResponseError("SIDE")
+		}
+		if x.OrderType != "Market" {
+			return ExecutionPage{}, NewSpotResponseError("ORDER_TYPE")
+		}
+		for _, value := range []struct {
+			field, value string
+			positive     bool
+		}{
+			{"ORDER_QTY", x.OrderQty, false}, {"EXEC_PRICE", x.ExecPrice, true}, {"EXEC_QTY", x.ExecQty, true}, {"EXEC_VALUE", x.ExecValue, true}, {"EXEC_FEE", x.ExecFee, false},
+		} {
+			if !decimal(value.value, value.positive) {
+				return ExecutionPage{}, NewSpotResponseError(value.field)
+			}
+		}
+		if !coinName(x.FeeCurrency) {
+			return ExecutionPage{}, NewSpotResponseError("FEE_CURRENCY")
 		}
 		seen[x.ExecID] = true
 	}

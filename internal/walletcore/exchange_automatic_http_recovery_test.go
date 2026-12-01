@@ -37,6 +37,7 @@ type automaticRecoveryHTTP struct {
 	withdrawal                               bybit.WithdrawalRequest
 	rejectFee, rejectWrite, loseAck, visible bool
 	invalidOrderCursor                       bool
+	invalidExecutionFee                      bool
 	getHMACs, postHMACs, orderLookups        int
 	orderPosts, transferPosts, withdrawPosts int
 	inputs, confirmations                    int
@@ -127,7 +128,14 @@ func (w *automaticRecoveryHTTP) RoundTrip(request *http.Request) (*http.Response
 			}
 			return response(map[string]any{"category": "spot", "list": rows, "nextPageCursor": cursor})
 		case "/v5/execution/list":
-			return response(bybit.ExecutionPage{Category: "spot", List: []bybit.Execution{{OrderID: "accepted-original-order", OrderLinkID: w.order.OrderLinkID, Symbol: "APTUSDT", Side: "Buy", OrderType: "Market", OrderQty: "100", ExecID: "original-fill", ExecQty: "26.49", ExecValue: "99.997101", ExecPrice: "3.7749", ExecFee: "0.02649", FeeCurrency: "APT", ExtraFees: json.RawMessage(`""`)}}})
+			// A quoteCoin Market Buy may report zero non-spending orderQty
+			// metadata. The actual positive fills, fees and original order still
+			// supply every spending and proceeds check, through real HTTP JSON.
+			fill := map[string]any{"orderId": "accepted-original-order", "orderLinkId": w.order.OrderLinkID, "symbol": "APTUSDT", "side": "Buy", "orderType": "Market", "orderQty": "0", "execId": "original-fill", "execQty": "26.49", "execValue": "99.997101", "execPrice": "3.7749", "execFee": "0.02649", "feeCurrency": "APT", "extraFees": ""}
+			if w.invalidExecutionFee {
+				fill["execFee"] = nil
+			}
+			return response(map[string]any{"category": "spot", "list": []map[string]any{fill}, "nextPageCursor": ""})
 		case "/v5/asset/transfer/query-inter-transfer-list":
 			return response(map[string]any{"list": []bybit.TransferRecord{{TransferID: w.transfer.TransferID, Coin: "APT", Amount: w.transfer.Amount, FromAccountType: "UNIFIED", ToAccountType: "FUND", Status: "SUCCESS"}}, "nextPageCursor": ""})
 		case "/v5/asset/withdraw/query-record":
@@ -178,7 +186,7 @@ func (w *automaticRecoveryHTTP) RoundTrip(request *http.Request) (*http.Response
 }
 
 func TestAutomaticHTTPFailuresResumeWithActualSignerAndOriginalOnlyRecovery(t *testing.T) {
-	for _, scenario := range []string{"typed-read-authorization", "typed-write-authorization", "accepted-order-lost-ack", "accepted-order-invalid-status"} {
+	for _, scenario := range []string{"typed-read-authorization", "typed-write-authorization", "accepted-order-lost-ack", "accepted-order-invalid-status", "accepted-order-invalid-executions"} {
 		t.Run(scenario, func(t *testing.T) {
 			dir, record, signed := stageThreeEncryptedFixture(t)
 			child := &supervisor.Child{Path: "/proc/self/exe", SelfRole: "--internal-signer", Data: dir, Environment: "mainnet"}
@@ -190,6 +198,7 @@ func TestAutomaticHTTPFailuresResumeWithActualSignerAndOriginalOnlyRecovery(t *t
 			c := &core{child: child, adapters: adapters, last: time.Now()}
 			t.Cleanup(c.lock)
 			w := &automaticRecoveryHTTP{t: t, c: c, record: record, rejectFee: scenario == "typed-read-authorization", rejectWrite: scenario == "typed-write-authorization", loseAck: scenario == "accepted-order-lost-ack", visible: scenario != "accepted-order-lost-ack", invalidOrderCursor: scenario == "accepted-order-invalid-status", balances: map[string]string{"FUND:USDT": "1535.606", "UNIFIED:USDT": "100", "FUND:APT": "7", "UNIFIED:APT": "9"}}
+			w.invalidExecutionFee = scenario == "accepted-order-invalid-executions"
 			var publicWire bytes.Buffer
 			c.publicChannel = &ipc.Channel{W: &publicWire}
 			child.OnPrompt = func(raw json.RawMessage) error {
@@ -270,10 +279,14 @@ func TestAutomaticHTTPFailuresResumeWithActualSignerAndOriginalOnlyRecovery(t *t
 				if err := c.childCallAt(c.epoch, "exchangeOperation", map[string]string{"id": stopped.Steps[2].OperationID}, &unsigned); err != nil || unsigned.State != "AUTHORIZED" || unsigned.RejectionCode != 0 || unsigned.ExternalID != "" || stopped.Code != "REQUEST_DENIED" || w.orderPosts != 0 || w.postHMACs != 0 {
 					t.Fatal("local POST denial became a remote rejection or reached HTTP", unsigned, stopped, err)
 				}
-			} else if scenario == "accepted-order-invalid-status" {
+			} else if scenario == "accepted-order-invalid-status" || scenario == "accepted-order-invalid-executions" {
 				id := stopped.Steps[2].OperationID
 				var original vault.ExchangeOperation
-				if err := c.childCallAt(c.epoch, "exchangeOperation", map[string]string{"id": id}, &original); err != nil || original.State != "PENDING" || original.ExternalID != "accepted-original-order" || stopped.Code != "EXCHANGE_READ_ORDER_STATUS__PROVIDER_INVALID_RESPONSE" || w.orderPosts != 1 || w.postHMACs != 1 {
+				wantCode := "EXCHANGE_READ_ORDER_STATUS__SPOT_CURSOR"
+				if scenario == "accepted-order-invalid-executions" {
+					wantCode = "EXCHANGE_READ_EXECUTIONS__SPOT_EXEC_FEE"
+				}
+				if err := c.childCallAt(c.epoch, "exchangeOperation", map[string]string{"id": id}, &original); err != nil || original.State != "PENDING" || original.ExternalID != "accepted-original-order" || stopped.Code != wantCode || w.orderPosts != 1 || w.postHMACs != 1 {
 					t.Fatal("invalid status erased an acknowledged original or its precise failure", original, stopped, err)
 				}
 				for range 2 {
@@ -283,6 +296,7 @@ func TestAutomaticHTTPFailuresResumeWithActualSignerAndOriginalOnlyRecovery(t *t
 					}
 				}
 				w.invalidOrderCursor = false
+				w.invalidExecutionFee = false
 			} else {
 				id := stopped.Steps[2].OperationID
 				var original vault.ExchangeOperation

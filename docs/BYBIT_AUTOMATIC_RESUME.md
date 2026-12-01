@@ -204,6 +204,18 @@ cover both endpoints and directions, malformed cursors and foreign records.
 An actual-signer recovery test preserves an acknowledged order through an invalid
 status read and completes it after fresh Resume with one order POST total.
 
+Order-status and execution-read validation now retains a fixed field category,
+such as `EXCHANGE_READ_EXECUTIONS__SPOT_ORDER_QTY`, `SPOT_FEE_CURRENCY` or
+`SPOT_EXTRA_FEES`, instead of losing every shape mismatch in one generic code.
+These diagnostics contain authored field names only; authenticated response
+values, credentials and JSON never enter the error. A zero execution `orderQty`
+is accepted as non-spending metadata, while the exact original order, positive
+actual fill quantities/value, complete fees and approved spend remain checked.
+No missing field or unknown fee becomes zero. This addresses a reproducible
+response shape; it does not establish which field occurred in a user response
+that was not captured. Check or Resume retains the original acknowledged order
+and reconciles it without a replacement order or another deposit.
+
 New workflows show and retain the executable ask (Buy) or bid (Sell) above
 Estimated received. This optional encrypted policy field binds the original
 reference price independently of rounded asset lots. Before a new order, fresh

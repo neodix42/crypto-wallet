@@ -114,6 +114,12 @@ Provider delivery can precede Ethereum finalized-block confirmation; neither
 observation substitutes for the other, and the original source keeps reconciling
 after verified delivery until its reservation is resolved. Last-check times and
 original source/delivery/refund transaction identities accompany these steps.
+Each status poll checks provider/destination observations first with a bounded
+20-second budget, then checks the original source even if the provider read failed.
+TON source checks have up to 25 seconds for the paced exact jetton trace; other
+source checks retain their eight-second budget, all inside the overall
+45-second read deadline. A source timeout cannot erase a verified payout or
+release an unresolved source reservation.
 Successful status checks update the matching saved-swap row as well as the open
 progress view. Verified delivery queues a read-only refresh of the receiving
 wallet's transaction history; a verified refund refreshes the source wallet.
@@ -225,6 +231,13 @@ Raw quote payloads and market prices are not retained in these notes.
 The fixed smoke cases log their observation time, exact provider asset IDs and
 SDK quote digest. They do not save live deposit addresses, quote prices or outputs.
 No verification rule was relaxed to make the BTC responses pass.
+
+At 18:37:52 UTC, the production client also accepted `SUCCESS` for the owner's
+already-funded TON USDT → Aptos APT swap. A separate read of the exact committed
+Aptos transaction verified 154.06906886 native APT credited to the owned
+recipient at 18:30:34 UTC, above its 153.23966348 APT minimum. This was a public
+read-only investigation of an existing user transaction, not a developer-funded
+mainnet test or evidence that every route settled live.
 
 1Click has no public testnet. No public-testnet transactions ran for this change:
 no native-approved funded test wallet, faucet issuance or transaction receipts

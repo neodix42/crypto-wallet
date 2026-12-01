@@ -183,14 +183,29 @@ func (c *core) statusIntents(ctx context.Context, epoch uint64, s *intentsSessio
 	if op.Signed == nil {
 		return view, nil
 	}
+	// Observe the provider and receiving chain first. Reserve a separate source
+	// budget below: a paced TON trace must neither hide a completed delivery nor
+	// be starved on every poll by an unavailable provider or receipt RPC.
+	var observationErr error
+	providerUnavailable := false
+	if record.State != "CONFIRMED" && record.State != "REFUNDED" {
+		providerCtx, stopProvider := context.WithTimeout(ctx, 20*time.Second)
+		providerUnavailable, observationErr = c.observeIntentsProvider(providerCtx, epoch, api, id, record)
+		stopProvider()
+	}
 	if op.State != "CONFIRMED" && op.State != "FAILED" && op.State != "CANCELLED" && op.State != "REPLACED" {
 		adapter, err := c.adapter(op.Plan.Account.Network)
 		if err != nil {
 			return view, err
 		}
-		// A slow source RPC must not consume the provider/destination observation
-		// budget on every poll and hide a completed swap indefinitely.
-		sourceCtx, stopSource := context.WithTimeout(ctx, 8*time.Second)
+		sourceBudget := 8 * time.Second
+		if op.Plan.Account.Network == "ton-mainnet" {
+			// Exact jetton confirmation needs up to eight checked public RPCs,
+			// each paced after the preceding response. Eight seconds can expire
+			// before that proof finishes even with a healthy network.
+			sourceBudget = 25 * time.Second
+		}
+		sourceCtx, stopSource := context.WithTimeout(ctx, sourceBudget)
 		receipt, readErr := adapter.Reconcile(sourceCtx, op.Plan, *op.Signed)
 		stopSource()
 		if readErr == nil && receipt.Identity == op.Signed.Identity {
@@ -211,21 +226,27 @@ func (c *core) statusIntents(ctx context.Context, epoch uint64, s *intentsSessio
 		return view, err
 	}
 	view.SourceObservedAt = s.sourceObserved[id]
-	if record.State == "CONFIRMED" || record.State == "REFUNDED" {
-		return view, nil
+	if observationErr != nil {
+		return view, observationErr
 	}
+	if providerUnavailable {
+		view.State = "UNKNOWN"
+		view.Message = "Provider status is temporarily unavailable. The original payment and last recorded result are retained; check this same swap later."
+	}
+	return view, nil
+}
+
+func (c *core) observeIntentsProvider(ctx context.Context, epoch uint64, api intentsAPI, id string, record *vault.IntentsSwap) (unavailable bool, err error) {
 	q, err := c.storedIntentsQuote(record.Binding.Quote)
 	if err != nil {
-		return view, intentsError(err)
+		return false, intentsError(err)
 	}
 	observed, err := api.Status(ctx, q.Quote.DepositAddress, q.Quote.DepositMemo)
 	if err != nil {
-		view.State = "UNKNOWN"
-		view.Message = "Provider status is temporarily unavailable. The original payment and last recorded result are retained; check this same swap later."
-		return view, nil
+		return true, nil
 	}
 	if !sameIntentsQuote(q, observed.QuoteResponse) {
-		return view, ipc.NewRequestError("INTENTS_STATE_INVALID")
+		return false, ipc.NewRequestError("INTENTS_STATE_INVALID")
 	}
 	state := "UNKNOWN"
 	switch observed.Status {
@@ -275,13 +296,11 @@ func (c *core) statusIntents(ctx context.Context, epoch uint64, s *intentsSessio
 		RefundHash   string         `json:"refundHash"`
 		Receipt      *model.Receipt `json:"receipt,omitempty"`
 	}{id, state, observed.Status, deliveryHash, refundHash, proof}, nil); err != nil {
-		return view, err
+		return false, err
 	}
 	record.State, record.ProviderStatus, record.DeliveryHash, record.RefundHash, record.Receipt = state, observed.Status, deliveryHash, refundHash, proof
 	record.UpdatedAt = c.intentsClock().Unix()
-	view, err = c.intentsView(epoch, *record)
-	view.SourceObservedAt = s.sourceObserved[id]
-	return view, err
+	return false, nil
 }
 
 func (c *core) verifyIntentsReceipt(ctx context.Context, account model.Account, asset model.Asset, minimum string, since int64, candidates []oneclick.TransactionDetails) (*model.Receipt, error) {

@@ -1943,10 +1943,16 @@ func verifiedExchangeExecutions(ctx context.Context, client exchangeAPI, request
 		validPair = identity.Valid("swap") && identity.Symbol == request.Symbol
 		baseCoin, feeCoin = identity.BaseCoin, identity.QuoteCoin
 	}
-	if !validPair {
-		return "", "", nil, errExchange
-	}
 	provider, _ := exchange.ProviderForEndpoint(client.Endpoint())
+	invalid := func(field string) error {
+		if provider.ID == "bybit" {
+			return bybit.NewSpotResponseError(field)
+		}
+		return errExchange
+	}
+	if !validPair {
+		return "", "", nil, invalid("IDENTITY")
+	}
 	if request.Side == "Buy" && provider.ID != "kucoin" {
 		feeCoin = baseCoin
 	}
@@ -1956,24 +1962,45 @@ func verifiedExchangeExecutions(ctx context.Context, client exchangeAPI, request
 			return "", "", nil, err
 		}
 		if page.Category != "spot" {
-			return "", "", nil, errExchange
+			return "", "", nil, invalid("CATEGORY")
 		}
 		for _, fill := range page.List {
-			if fill.OrderID != order.OrderID || fill.OrderLinkID != request.OrderLinkID || fill.Symbol != request.Symbol || fill.Side != request.Side || fill.OrderType != request.OrderType || seen[fill.ExecID] || fill.ExecID == "" {
-				return "", "", nil, errExchange
+			if fill.OrderID != order.OrderID || fill.OrderLinkID != request.OrderLinkID || fill.Symbol != request.Symbol || seen[fill.ExecID] || fill.ExecID == "" {
+				return "", "", nil, invalid("IDENTITY")
+			}
+			if fill.Side != request.Side {
+				return "", "", nil, invalid("SIDE")
+			}
+			if fill.OrderType != request.OrderType {
+				return "", "", nil, invalid("ORDER_TYPE")
 			}
 			seen[fill.ExecID] = true
 			qty, e := exchangeAtomic(fill.ExecQty)
 			value, f := exchangeAtomic(fill.ExecValue)
 			fee, g := exchangeAtomic(fill.ExecFee)
 			price, h := exchangeAtomic(fill.ExecPrice)
-			if e != nil || f != nil || g != nil || h != nil || qty.Sign() <= 0 || value.Sign() <= 0 || price.Sign() <= 0 || fill.FeeCurrency != feeCoin {
-				return "", "", nil, errExchange
+			if e != nil || qty.Sign() <= 0 {
+				return "", "", nil, invalid("EXEC_QTY")
+			}
+			if f != nil || value.Sign() <= 0 {
+				return "", "", nil, invalid("EXEC_VALUE")
+			}
+			if g != nil {
+				return "", "", nil, invalid("EXEC_FEE")
+			}
+			if h != nil || price.Sign() <= 0 {
+				return "", "", nil, invalid("EXEC_PRICE")
+			}
+			if fill.FeeCurrency != feeCoin {
+				return "", "", nil, invalid("FEE_CURRENCY")
 			}
 			if request.LimitPrice != "" {
 				limit, err := exchangeAtomic(request.LimitPrice)
-				if err != nil || request.Side == "Buy" && price.Cmp(limit) > 0 || request.Side == "Sell" && price.Cmp(limit) < 0 || fill.OrderQty != "" && !sameExchangeAmount(fill.OrderQty, request.BaseQty) {
-					return "", "", nil, errExchange
+				if err != nil || request.Side == "Buy" && price.Cmp(limit) > 0 || request.Side == "Sell" && price.Cmp(limit) < 0 {
+					return "", "", nil, invalid("EXEC_PRICE")
+				}
+				if fill.OrderQty != "" && !sameExchangeAmount(fill.OrderQty, request.BaseQty) {
+					return "", "", nil, invalid("ORDER_QTY")
 				}
 			}
 			base.Add(base, qty)
@@ -1984,14 +2011,20 @@ func verifiedExchangeExecutions(ctx context.Context, client exchangeAPI, request
 			fees[fill.FeeCurrency].Add(fees[fill.FeeCurrency], fee)
 			extraFees, err := bybit.ExecutionExtraFees(fill.ExtraFees)
 			if err != nil {
+				if provider.ID == "bybit" {
+					return "", "", nil, invalid("EXTRA_FEES")
+				}
 				return "", "", nil, err
 			}
 			for _, extra := range extraFees {
 				if extra.FeeCoin != feeCoin {
-					return "", "", nil, errExchange
+					return "", "", nil, invalid("FEE_CURRENCY")
 				}
 				tax, err := exchangeAtomic(extra.Fee)
 				if err != nil {
+					if provider.ID == "bybit" {
+						return "", "", nil, invalid("EXTRA_FEES")
+					}
 					return "", "", nil, err
 				}
 				fees[feeCoin].Add(fees[feeCoin], tax)
@@ -2006,8 +2039,11 @@ func verifiedExchangeExecutions(ctx context.Context, client exchangeAPI, request
 			if err != nil {
 				return "", "", nil, err
 			}
-			if !sameExchangeAmount(baseText, order.CumExecQty) || !sameExchangeAmount(quoteText, order.CumExecValue) {
-				return "", "", nil, errExchange
+			if !sameExchangeAmount(baseText, order.CumExecQty) {
+				return "", "", nil, invalid("CUM_EXEC_QTY")
+			}
+			if !sameExchangeAmount(quoteText, order.CumExecValue) {
+				return "", "", nil, invalid("CUM_EXEC_VALUE")
 			}
 			out := map[string]string{}
 			for coin, fee := range fees {
@@ -2029,7 +2065,7 @@ func verifiedExchangeExecutions(ctx context.Context, client exchangeAPI, request
 				received = base
 			}
 			if charged := fees[feeCoin]; charged != nil && charged.Cmp(received) > 0 {
-				return "", "", nil, errExchange
+				return "", "", nil, invalid("EXEC_FEE")
 			}
 			if request.Side == "Sell" {
 				if base.Cmp(spend) > 0 || order.OrderStatus == "Filled" && base.Cmp(spend) != 0 {
@@ -2047,10 +2083,13 @@ func verifiedExchangeExecutions(ctx context.Context, client exchangeAPI, request
 			return baseText, quoteText, out, nil
 		}
 		if cursors[page.NextPageCursor] || len(page.List) == 0 {
-			return "", "", nil, errExchange
+			if len(page.List) == 0 {
+				return "", "", nil, invalid("PAGE")
+			}
+			return "", "", nil, invalid("CURSOR")
 		}
 		cursors[page.NextPageCursor] = true
 		cursor = page.NextPageCursor
 	}
-	return "", "", nil, errExchange
+	return "", "", nil, invalid("CURSOR")
 }

@@ -81,6 +81,12 @@ func exchangeReadFailure(stage string, err error) error {
 	var metadata *bybit.CoinMetadataError
 	var record *bybit.DepositRecordError
 	var credit *exchangeDepositCreditError
+	var spot *bybit.SpotResponseError
+	if (stage == "EXECUTIONS" || stage == "ORDER_STATUS") && code == "PROVIDER_INVALID_RESPONSE" && !errors.Is(err, bybit.ErrAuthorization) && errors.As(err, &spot) && spot != nil {
+		// Field() admits only the reviewed fixed categories; never inspect the
+		// original error text or an authenticated provider value.
+		code = "SPOT_" + spot.Field()
+	}
 	if stage == "BALANCE" && errors.As(err, &balance) && balance != nil {
 		switch balance.Field {
 		case "SHAPE", "ACCOUNT_TYPE", "ACCOUNT_ID", "MEMBER_ID", "MEMBER_ID_MISSING", "MEMBER_ID_TYPE", "MEMBER_ID_MISMATCH", "COIN", "WALLET", "TRANSFER", "SAFE", "LTV":

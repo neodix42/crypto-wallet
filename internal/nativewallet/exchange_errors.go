@@ -31,7 +31,20 @@ func exchangeReadReason(code string) (string, bool) {
 	if stage == "TRANSFER_STATUS" {
 		name = "Reading the original internal transfer's status"
 	}
-	if strings.HasPrefix(cause, "BALANCE_") {
+	if strings.HasPrefix(cause, "SPOT_") {
+		field := map[string]string{
+			"SPOT_RESPONSE": "JSON envelope or field representation", "SPOT_PAGE": "record list", "SPOT_CURSOR": "pagination cursor",
+			"SPOT_CATEGORY": "unleveraged spot category", "SPOT_IDENTITY": "original order, request or execution identity",
+			"SPOT_SIDE": "Buy or Sell direction", "SPOT_ORDER_TYPE": "order type", "SPOT_ORDER_QTY": "original order quantity",
+			"SPOT_MARKET_UNIT": "baseCoin or quoteCoin unit", "SPOT_LEVERAGE": "unleveraged account flag",
+			"SPOT_CUM_EXEC_QTY": "cumulative executed quantity", "SPOT_CUM_EXEC_VALUE": "cumulative executed value",
+			"SPOT_CUM_EXEC_FEE": "cumulative trading fee", "SPOT_AVG_PRICE": "average execution price", "SPOT_ORDER_STATUS": "order status",
+			"SPOT_REJECT_REASON": "rejection field", "SPOT_EXEC_PRICE": "execution price", "SPOT_EXEC_QTY": "execution quantity",
+			"SPOT_EXEC_VALUE": "execution value", "SPOT_EXEC_FEE": "execution fee", "SPOT_FEE_CURRENCY": "fee currency",
+			"SPOT_EXTRA_FEES": "extra trading-fee or tax details",
+		}[cause]
+		reason = "Bybit's original spot-order response has a missing, invalid or inconsistent " + field + ". The original request and any acknowledged order remain recorded. Check that original swap after updating; a failed read does not prove the trade failed or authorize another order. Provider values and response JSON are not displayed."
+	} else if strings.HasPrefix(cause, "BALANCE_") {
 		reason = map[string]string{
 			"BALANCE_SHAPE":              "Bybit's single-coin balance result or balance object is missing or has an invalid type.",
 			"BALANCE_ACCOUNT_TYPE":       "Bybit's balance does not identify the requested Funding or Unified account type.",
