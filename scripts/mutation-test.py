@@ -19,6 +19,9 @@ sys.path.insert(0, str(ROOT / 'scripts'))
 SPEC = importlib.util.spec_from_file_location('wallet_mutation', ROOT / 'scripts/mutation.py')
 mutation = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(mutation)
+STAKING_SPEC = importlib.util.spec_from_file_location('near_staking_mutation', ROOT / 'scripts/near-staking-mutation.py')
+staking = importlib.util.module_from_spec(STAKING_SPEC)
+STAKING_SPEC.loader.exec_module(staking)
 
 
 class MutationReportIsolation(unittest.TestCase):
@@ -152,6 +155,26 @@ class SourceAndControlIsolation(unittest.TestCase):
                 self.assertEqual((ROOT/filename).read_text().count(before),1,
                                  'critical mutant no longer targets one reviewed guard')
                 self.assertNotEqual(before,after)
+
+    def test_all_staking_mutants_have_one_current_source_location(self):
+        # The normal helper suite must catch a stale secondary campaign guard
+        # before CI reaches the isolated staking mutation run.
+        self.assertEqual(len(staking.MUTANTS), 8)
+        self.assertEqual(len({item['id'] for item in staking.MUTANTS}), 8)
+        for item in staking.MUTANTS:
+            with self.subTest(name=item['id']):
+                contents = (ROOT / item['path']).read_text()
+                for before, after in item['changes']:
+                    self.assertEqual(contents.count(before), 1,
+                                     'staking mutant no longer targets one reviewed guard')
+                    self.assertNotEqual(before, after)
+                    contents = contents.replace(before, after, 1)
+
+    def test_staking_password_mutant_changes_only_the_exact_hmac_condition(self):
+        item, = [item for item in staking.MUTANTS if item['id'] == 'staking-current-app-password']
+        before = '\n\t\t\tif len(in) != 1 || !hmac.Equal(in[0], e.password) {'
+        after = '\n\t\t\tif len(in) != 1 || (!hmac.Equal(in[0], e.password) && false) {'
+        self.assertEqual(item['changes'], [(before, after)])
 
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix='wallet-mutant-source-')
