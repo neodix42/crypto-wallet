@@ -23,6 +23,7 @@ type bybitAutomaticSwapStep struct {
 type bybitAutomaticSwapResult struct {
 	ID, State, Symbol, Side                              string
 	OriginalDepositID                                    string
+	WithdrawalState                                      string `json:"withdrawalState,omitempty"`
 	Stage, Progress                                      int
 	SourceAccountID, SourceAssetID, TargetAssetID        string
 	TargetAccountID, WithdrawalNetwork, WithdrawalChain  string
@@ -35,6 +36,8 @@ type bybitAutomaticSwapResult struct {
 }
 
 type bybitAutomaticSwapUI struct {
+	idleStopped                 bool
+	withdrawalBootstrap         bool
 	pending                     *swapPendingUI
 	result                      *bybitAutomaticSwapResult
 	generation, revision        uint64
@@ -89,7 +92,7 @@ func (a *App) bybitScreenAction(id string) bool {
 }
 
 func automaticSwapActive(r *bybitAutomaticSwapUI) bool {
-	return r != nil && (r.starting || r.uncertain || r.result != nil && (r.result.State == "RUNNING" || r.result.State == "WAITING"))
+	return r != nil && (r.starting || r.uncertain || r.result != nil && (r.result.State == "RUNNING" || r.result.State == "WAITING" || !r.idleStopped && r.result.State != "CANCELLED" && r.result.WithdrawalState == "PENDING"))
 }
 
 func (a *App) automaticSwapDefaults() {
@@ -258,10 +261,16 @@ func (a *App) bybitAutomaticSwapPage() []webui.Node {
 	nodes = append(nodes, row(wallet, from), row(market, side), a.button("autoSwapRefreshMarkets", "Refresh spot markets", locked || a.state.Locked || !a.state.RecoveryConfirmed))
 	nodes = append(nodes, a.automaticWithdrawalNodes(locked)...)
 	nodes = append(nodes, row(value, slippage))
-	nodes = append(nodes, label("Keep the wallet unlocked while the swap runs. The existing five-minute inactivity lock and closing the app stop future stages; submitted original operations remain recorded."))
+	nodes = append(nodes, label("Inactivity locking is paused while this swap is active. Manual Lock or closing the app still stops future stages; original operations remain recorded. Ordinary inactivity locking resumes after the swap finishes or is stopped."))
 	nodes = append(nodes, a.freeAutomaticReadNodes()...)
 	if !connected {
-		nodes = append(nodes, label("Connect your Bybit account in Settings → Exchange to estimate and execute an automatic swap."))
+		if connection.Configured {
+			nodes = append(nodes, label(exchangeConnectionSummary(a.exchange)))
+		} else if r.result != nil && automaticSwapHasOriginal(*r.result) {
+			nodes = append(nodes, label("Current Bybit connection verification is unavailable. The original swap and operation IDs remain recorded; check their status without creating another request."))
+		} else {
+			nodes = append(nodes, label("Connect your Bybit account in Settings → Exchange to estimate and execute an automatic swap."))
+		}
 	}
 	if !valid {
 		nodes = append(nodes, label(routeReason))
@@ -366,6 +375,23 @@ func validAutomaticSwapResult(result bybitAutomaticSwapResult, account, source, 
 	default:
 		return false
 	}
+	if result.WithdrawalState != "" {
+		if result.Stage != 5 || result.Progress < 4 || result.State == "QUOTED" || result.Steps[4].OperationID == "" {
+			return false
+		}
+		switch result.WithdrawalState {
+		case "PENDING", "FAILED", "UNACKNOWLEDGED", "UNSIGNED":
+			if result.Progress != 4 || result.State == "COMPLETED" {
+				return false
+			}
+		case "CONFIRMED":
+			if result.State != "COMPLETED" || result.Progress != 5 {
+				return false
+			}
+		default:
+			return false
+		}
+	}
 	for index, step := range result.Steps {
 		if step.Number != index+1 || step.Label == "" {
 			return false
@@ -449,26 +475,30 @@ func (a *App) bybitAutomaticSwapAction(id string) bool {
 	}
 	switch id {
 	case "autoSwapExecute":
+		r.idleStopped = false
 		if a.automaticSwapQuoteBound(r) {
 			r.starting = true
 			a.automaticSwapCall("exchangeAutomaticSwapExecute", "Execute automatic Bybit swap", true)
 		}
 	case "autoSwapStatus":
+		r.idleStopped = false
 		a.automaticSwapCall("exchangeAutomaticSwapStatus", "Read automatic swap status", false)
 	case "autoSwapResume":
+		r.idleStopped = false
 		connection, _, valid := a.freeTrackingStatus()
 		if automaticSwapResumable(r) && valid && connection.Provider == "bybit" && connection.Connected {
 			r.starting = true
 			a.automaticSwapCall("exchangeAutomaticSwapResume", "Resume automatic Bybit swap", true)
 		}
 	case "autoSwapCancel":
+		r.withdrawalBootstrap = false
 		r.driving = false
 		a.automaticSwapCall("exchangeAutomaticSwapCancel", "Stop automatic Bybit swap", false)
 	}
 	return true
 }
 
-func (a *App) automaticSwapCall(method, title string, advance bool) {
+func (a *App) automaticSwapCall(method, title string, advance bool, backgroundRead ...bool) {
 	r := a.autoSwap
 	if r == nil || r.result == nil || a.busy || r.checking {
 		return
@@ -478,6 +508,8 @@ func (a *App) automaticSwapCall(method, title string, advance bool) {
 	r.lastTick = time.Now()
 	var result bybitAutomaticSwapResult
 	handledPending := false
+	quiet := len(backgroundRead) > 0 && backgroundRead[0] && method == "exchangeAutomaticSwapStatus" && !advance
+	var quietError error
 	a.workWithFeedback(title, func(g uint64) (func(), error) {
 		err := a.callAt(g, method, map[string]string{"id": prior.ID}, &result)
 		destination := wizardDestination{AccountID: prior.TargetAccountID, AssetID: prior.TargetAssetID, Address: prior.ReturnAddress, Network: prior.WithdrawalNetwork, Chain: prior.WithdrawalChain}
@@ -506,6 +538,10 @@ func (a *App) automaticSwapCall(method, title string, advance bool) {
 				r.reason = "An earlier payment reserves this source wallet. Open its original record before starting another deposit."
 			}, nil
 		}
+		if quiet && err != nil {
+			quietError = err
+			return nil, nil
+		}
 		return func() {
 			if a.autoSwap != r {
 				return
@@ -517,24 +553,39 @@ func (a *App) automaticSwapCall(method, title string, advance bool) {
 			} else if result.Code != "" || result.State != "RUNNING" && result.State != "WAITING" {
 				r.driving = false
 			} else if !r.driving {
-				r.reason = "Automatic progression remains stopped. Checking status does not restart it. Stop the automatic swap, then use Resume automatic swap to review and approve the remaining stages."
+				if automaticWithdrawalOriginal(result) && result.WithdrawalState == "PENDING" {
+					r.reason = "Checking the original acknowledged withdrawal read-only. No replacement request or new approval is needed; Stop ends this tracking."
+				} else {
+					r.reason = "Automatic progression remains stopped. Checking status does not restart it. Stop the automatic swap, then use Resume automatic swap to review and approve the remaining stages."
+				}
 			}
 		}, err
 	}, func(err error) {
 		if a.autoSwap != r {
 			return
 		}
+		defer a.trackAutomaticIdle(r)
+		if quiet {
+			err = quietError
+		}
 		r.starting, r.checking = false, false
 		r.lastTick = time.Now()
+		if method == "exchangeAutomaticSwapCancel" && err == nil {
+			r.idleStopped = true
+		}
 		if handledPending {
 			r.driving, r.uncertain = false, false
 			return
 		}
 		if err != nil {
+			if method == "exchangeAutomaticSwapTick" && automaticWithdrawalOriginal(prior) && prior.WithdrawalState == "" {
+				r.withdrawalBootstrap = true
+			}
 			r.driving = false
 			r.uncertain = true
 			r.reason = "Automatic progression stopped. " + safeError(err) + " Check the original status or stop future stages; no request is resent."
 		} else if result.State == "STOPPED" || result.State == "CANCELLED" {
+			r.withdrawalBootstrap = false
 			a.notice("Automatic swap stopped. Original submitted operations remain recorded.")
 			// Read-only status/open returns the recorded failure for inline
 			// display; it is not another failed economic action.
@@ -542,6 +593,7 @@ func (a *App) automaticSwapCall(method, title string, advance bool) {
 				a.reportError(title, ipc.NewRequestError(result.Code))
 			}
 		} else if result.State == "COMPLETED" {
+			r.withdrawalBootstrap = false
 			a.notice("Automatic swap completed to the selected withdrawal wallet.")
 		} else {
 			a.notice("Automatic swap: " + result.State + ".")
@@ -556,7 +608,15 @@ func (a *App) nextBybitAutomaticSwap() bool {
 			return true
 		}
 	}
-	if r == nil || !r.driving || r.checking || r.generation != a.core.Generation() || a.busy || a.background || a.closed || a.state.Locked || !a.state.RecoveryConfirmed || r.result == nil || time.Since(r.lastTick) < 5*time.Second {
+	if r == nil || r.checking || r.generation != a.core.Generation() || a.busy || a.background || len(a.errorQueue) > 0 || a.closed || a.state.Locked || !a.state.RecoveryConfirmed || r.result == nil || time.Since(r.lastTick) < 5*time.Second {
+		return false
+	}
+	if !r.driving {
+		if !r.idleStopped && automaticWithdrawalOriginal(*r.result) && (r.withdrawalBootstrap || r.result.WithdrawalState == "PENDING") {
+			r.withdrawalBootstrap = false // A missing acknowledgment hint gets one exact read.
+			a.automaticSwapCall("exchangeAutomaticSwapStatus", "Check original Bybit withdrawal status", false, true)
+			return true
+		}
 		return false
 	}
 	if r.result.Code != "" || r.result.State != "RUNNING" && r.result.State != "WAITING" {
@@ -565,6 +625,22 @@ func (a *App) nextBybitAutomaticSwap() bool {
 	}
 	a.automaticSwapCall("exchangeAutomaticSwapTick", "Continue automatic Bybit swap", true)
 	return true
+}
+
+func automaticWithdrawalOriginal(result bybitAutomaticSwapResult) bool {
+	return result.Stage == 5 && result.Progress == 4 && len(result.Steps) == 5 && result.Steps[4].OperationID != "" && result.State != "COMPLETED" && result.State != "CANCELLED"
+}
+
+func automaticSwapHasOriginal(result bybitAutomaticSwapResult) bool {
+	if result.OriginalDepositID != "" {
+		return true
+	}
+	for _, step := range result.Steps {
+		if step.OperationID != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // Only the pre-deposit reservation guard can prove that this attempt made no

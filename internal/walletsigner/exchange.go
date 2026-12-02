@@ -15,6 +15,14 @@ func handleExchange(e *signer.Engine, method string, raw json.RawMessage) (json.
 	var out any
 	var err error
 	switch method {
+	case "exchangeAutomaticCompleteWithdrawal":
+		var in struct {
+			ID          strictjson.Text `json:"id"`
+			OperationID strictjson.Text `json:"operationId"`
+		}
+		if err = signer.DecodeBody(raw, &in); err == nil {
+			out, err = e.CompleteAutomaticWithdrawal(string(in.ID), string(in.OperationID))
+		}
 	case "exchangeAutomaticBalanceCheck":
 		var in struct {
 			WorkflowID strictjson.Text             `json:"workflowId"`

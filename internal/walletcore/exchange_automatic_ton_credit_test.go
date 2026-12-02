@@ -131,6 +131,7 @@ func automaticTON1000Coordinator(t *testing.T, leg string) (*core, *automaticTON
 	c.adapters = []model.Adapter{&wizardTONReceiptAdapter{publicAdapter: adapter, receipt: receipt}}
 	c.newExchange = func(endpoint string, authorize bybit.Authorizer) (exchangeAPI, error) {
 		api.endpoint, api.authorize = endpoint, authorize
+		checkpointAutomaticFixture(t, c, path)
 		return api, nil
 	}
 	return c, api, adapter, path, request

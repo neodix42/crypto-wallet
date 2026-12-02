@@ -229,6 +229,12 @@ func (c *core) advanceAutomaticSwapAt(epoch uint64, flow *automaticSwapFlow) {
 		return
 	}
 	if !flow.grantExpiry.After(time.Now()) {
+		if flow.view.Stage == 5 && len(flow.view.Steps) == 5 && flow.view.Steps[4].OperationID != "" {
+			if _, err := c.statusAutomaticSwapAt(epoch, flow); err != nil {
+				c.automaticSwapFailure(epoch, flow, err)
+			}
+			return
+		}
 		c.automaticSwapFailure(epoch, flow, ipc.NewRequestError("EXCHANGE_AUTOMATIC_APPROVAL_EXPIRED"))
 		return
 	}
@@ -323,6 +329,12 @@ func (c *core) advanceAutomaticSwapAt(epoch uint64, flow *automaticSwapFlow) {
 			step.OperationID = result.ID
 		}
 	}
+	if flow.view.Stage == 5 && step.OperationID != "" {
+		var original vault.ExchangeOperation
+		if readErr := c.childCallAt(epoch, "exchangeOperation", map[string]string{"id": step.OperationID}, &original); readErr == nil && automaticStageOperationMatches(flow, original, 5) {
+			c.observeAutomaticWithdrawalAt(epoch, flow, original)
+		}
+	}
 	if err != nil {
 		c.automaticSwapFailure(epoch, flow, err)
 		return
@@ -357,6 +369,15 @@ func (c *core) advanceAutomaticSwapAt(epoch uint64, flow *automaticSwapFlow) {
 		flow.outputBudget = value
 	} else if flow.view.Stage >= 4 {
 		value = flow.outputBudget
+	}
+	if flow.view.Stage == 5 {
+		// Balance comparisons only corroborate the exact terminal withdrawal.
+		// A missing read or expired telemetry grant cannot hide its completion.
+		_ = c.observeAutomaticBalanceAfterAt(ctx, epoch, client, flow, 5, value, true)
+		if err := c.completeAutomaticWithdrawalAt(epoch, flow); err != nil {
+			c.automaticSwapFailure(epoch, flow, err)
+		}
+		return
 	}
 	if err = c.observeAutomaticBalanceAfterAt(ctx, epoch, client, flow, flow.view.Stage, value, true); err != nil {
 		c.automaticSwapFailure(epoch, flow, err)

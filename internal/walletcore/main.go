@@ -56,32 +56,36 @@ type snapshot struct {
 	Revision           string                    `json:"revision"`
 }
 type core struct {
-	child           *supervisor.Child
-	adapters        []model.Adapter
-	adapterRevision uint64
-	mu              sync.Mutex
-	last            time.Time
-	epoch           uint64
-	active          bool
-	promptPending   bool
-	requestID       string
-	requestSession  string
-	requestEpoch    uint64
-	publicChannel   *ipc.Channel
-	sessionCtx      context.Context
-	sessionCancel   context.CancelFunc
-	historyScans    map[string]*historyScan
-	historyControls map[string]*historyControl
-	publicScans     map[string]publicContinuation
-	newExchange     exchangeFactory
-	marketData      marketPriceReader
-	inventory       *exchangeInventoryCache
-	transferOptions map[string]*exchangeTransferOptionsCache
-	automaticSwap   *automaticSwapFlow
-	intents         *intentsSession
-	newIntents      func() intentsAPI
-	intentsNow      func() time.Time
-	verifyIntents   func([]byte) (oneclick.QuoteResponse, error)
+	child            *supervisor.Child
+	adapters         []model.Adapter
+	adapterRevision  uint64
+	mu               sync.Mutex
+	last             time.Time
+	swapIdleHolds    map[string]bool
+	swapIdleRequests int
+	swapIdlePaused   bool
+	swapIdleIntents  string
+	epoch            uint64
+	active           bool
+	promptPending    bool
+	requestID        string
+	requestSession   string
+	requestEpoch     uint64
+	publicChannel    *ipc.Channel
+	sessionCtx       context.Context
+	sessionCancel    context.CancelFunc
+	historyScans     map[string]*historyScan
+	historyControls  map[string]*historyControl
+	publicScans      map[string]publicContinuation
+	newExchange      exchangeFactory
+	marketData       marketPriceReader
+	inventory        *exchangeInventoryCache
+	transferOptions  map[string]*exchangeTransferOptionsCache
+	automaticSwap    *automaticSwapFlow
+	intents          *intentsSession
+	newIntents       func() intentsAPI
+	intentsNow       func() time.Time
+	verifyIntents    func([]byte) (oneclick.QuoteResponse, error)
 }
 
 func (c *core) lock() {
@@ -95,6 +99,10 @@ func (c *core) lock() {
 func (c *core) endSession() {
 	c.epoch++
 	c.active = false
+	c.swapIdleHolds = nil
+	c.swapIdleRequests = 0
+	c.swapIdlePaused = false
+	c.swapIdleIntents = ""
 	c.promptPending = false
 	c.requestID, c.requestSession = "", ""
 	if c.sessionCancel != nil {
@@ -164,6 +172,9 @@ func (c *core) replyPrompt(m ipc.Message) error {
 func (c *core) lockIfIdle(now time.Time) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.active && c.pauseSwapIdleLocked(now) {
+		return false
+	}
 	if (!c.active && !c.promptPending) || now.Sub(c.last) < 5*time.Minute {
 		return false
 	}
@@ -469,6 +480,8 @@ func (c *core) handleAt(m ipc.Message, epoch uint64) (out any, err error) {
 		c.mu.Unlock()
 		if changed {
 			out, err = nil, errors.New("wallet session changed")
+		} else {
+			c.observeSwapIdleResult(epoch, m.Method, out)
 		}
 	}()
 	if cancellableReadMethod(m.Method) {
@@ -480,6 +493,9 @@ func (c *core) handleAt(m ipc.Message, epoch uint64) (out any, err error) {
 				out, err = nil, ipc.NewRequestError("REQUEST_CANCELLED")
 			}
 		}()
+	}
+	if m.Method == "intentsStopTracking" {
+		return c.stopIntentsTrackingAt(epoch, m.Body)
 	}
 	switch m.Method {
 	case "intentsAssets", "intentsQuote", "intentsReview", "intentsStatus", "intentsList":

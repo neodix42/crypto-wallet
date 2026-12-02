@@ -70,6 +70,9 @@ func (a *App) nextIntentsRead() {
 		return
 	}
 	sourceFinalizing := r.result != nil && intentsSourceNeedsFinality(*r.result)
+	if r.trackingStopped != "" && r.result != nil && r.trackingStopped == r.result.ID {
+		return
+	}
 	if r.result != nil && r.result.State != "PREVIEW" && (!intentsTerminal(r.result.State) || sourceFinalizing) && time.Since(r.statusChecked) >= 10*time.Second {
 		a.startIntentsRead("status", false)
 	}
@@ -107,12 +110,21 @@ func (a *App) startIntentsRead(kind string, user bool) {
 		request = q
 		method = "intentsQuote"
 	case "status":
+		if user {
+			r.trackingStopped = ""
+			if r.result != nil {
+				a.trackIntentsIdle(r, *r.result)
+			}
+		}
 		if r.result == nil || r.result.State == "PREVIEW" && !r.uncertain {
 			return
 		}
 		request = map[string]string{"id": r.result.ID}
 		method = "intentsStatus"
 	case "open":
+		if user {
+			r.trackingStopped = ""
+		}
 		if r.openingWorkflow == "" || r.openingOperation == nil {
 			return
 		}
@@ -177,6 +189,7 @@ func (a *App) startIntentsRead(kind string, user bool) {
 					err = ipc.NewRequestError("PROVIDER_INVALID_RESPONSE")
 				}
 				if err == nil {
+					r.idleUncertain = false
 					r.result = &flow
 					r.pending = nil
 					r.uncertain = false
@@ -269,6 +282,7 @@ func (a *App) startIntentsRead(kind string, user bool) {
 					err = ipc.NewRequestError("PROVIDER_INVALID_RESPONSE")
 				}
 				if err == nil {
+					r.idleUncertain = false
 					r.result = &flow
 					r.pending = nil
 					r.uncertain = false
@@ -283,6 +297,7 @@ func (a *App) startIntentsRead(kind string, user bool) {
 					err = ipc.NewRequestError("PROVIDER_INVALID_RESPONSE")
 				}
 				if err == nil {
+					r.idleUncertain = false
 					r.result = &flow
 					r.pending = nil
 					r.uncertain = false

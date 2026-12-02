@@ -74,7 +74,9 @@ func TestAutomaticDeleteThroughActualSignerIPCRetainsEncryptedOriginals(t *testi
 			}
 			id := record.ID
 			if current {
-				if _, err := call("exchangeAutomaticSwapStatus", map[string]string{"id": id}); err != nil {
+				// Install the saved session metadata without performing the
+				// explicit Status action's newly authorized original API read.
+				if _, err := c.restoreAutomaticSwapAt(c.epoch, id); err != nil {
 					t.Fatal(err)
 				}
 				// A newly executed view keeps its quote ID while the saved
@@ -84,16 +86,28 @@ func TestAutomaticDeleteThroughActualSignerIPCRetainsEncryptedOriginals(t *testi
 				c.automaticSwap.view.ID = id
 				c.automaticSwap.active.Store(true)
 			}
+			if current {
+				c.setSwapIdleHold(c.epoch, "bybit/"+id, true)
+			}
 			if _, err := call("exchangeAutomaticSwapDelete", map[string]string{"id": id}); err == nil || confirms != 1 {
 				t.Fatal("declined delete succeeded or omitted fresh confirmation", err, confirms)
 			}
 			if current && (c.automaticSwap.view.State != "CANCELLED" || c.automaticSwap.active.Load()) {
 				t.Fatal("declined delete left an active or misleading current view")
 			}
+			if current && c.swapIdleHolds["bybit/"+id] {
+				t.Fatal("declined delete stopped the flow but retained idle hold")
+			}
+			if current {
+				c.setSwapIdleHold(c.epoch, "bybit/"+id, true)
+			}
 			approve = true
 			out, err := call("exchangeAutomaticSwapDelete", map[string]string{"id": id})
 			if err != nil || out.(automaticSwapDeleteResult) != (automaticSwapDeleteResult{ID: id, WorkflowID: record.ID, Deleted: true}) || confirms != 2 || c.automaticSwap != nil {
 				t.Fatal("confirmed delete did not archive exact original", out, err, confirms)
+			}
+			if c.swapIdleHolds["bybit/"+id] {
+				t.Fatal("deleting current quote alias retained invisible idle hold")
 			}
 			wireResult, err := publicJSON(out)
 			if err != nil || string(wireResult) != `{"id":"`+id+`","workflowId":"`+record.ID+`","deleted":true}` {

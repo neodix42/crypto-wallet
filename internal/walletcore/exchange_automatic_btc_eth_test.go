@@ -201,6 +201,7 @@ func automaticNativeMatrixCoordinator(t *testing.T, baseCoin, side string) (*cor
 	}
 	c.newExchange = func(endpoint string, authorize bybit.Authorizer) (exchangeAPI, error) {
 		api.endpoint, api.authorize = endpoint, authorize
+		checkpointAutomaticFixture(t, c, path)
 		return api, nil
 	}
 	request := map[string]string{"sourceAccountId": api.source.ID, "sourceAssetId": sourceAsset.ID, "targetAccountId": api.target.ID, "targetAssetId": targetAsset.ID, "withdrawalChain": api.coins[targetAsset.Symbol].Chains[0].Chain, "amount": api.originalAmount, "slippage": "0.5", "symbol": baseCoin + "USDT", "side": side}

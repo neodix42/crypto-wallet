@@ -60,6 +60,7 @@ func (c *core) deleteAutomaticSwapAt(epoch uint64, id string) (automaticSwapDele
 				flow.cancelSequence.Add(1)
 				flow.cancelled.Store(true)
 				flow.deleted = true
+				delete(c.swapIdleHolds, "bybit/"+flow.view.ID)
 				c.automaticSwap = nil
 				c.mu.Unlock()
 				result.WorkflowID, result.Deleted = id, true
@@ -83,12 +84,14 @@ func (c *core) deleteAutomaticSwapAt(epoch uint64, id string) (automaticSwapDele
 			_ = c.childCallAt(epoch, "exchangeAutomaticCancel", struct {
 				WorkflowID string `json:"workflowId"`
 			}{workflowID}, nil)
+			c.setSwapIdleHold(epoch, "bybit/"+flow.view.ID, false)
 			flow.view.State, flow.view.Code = "CANCELLED", ""
 			flow.view.Message = "Automatic swap stopped. Its saved workflow and all original operations remain in history."
 		}
 		return result, err
 	}
 	if matched {
+		c.setSwapIdleHold(epoch, "bybit/"+flow.view.ID, false)
 		flow.deleted = true
 		c.mu.Lock()
 		if c.epoch == epoch && c.automaticSwap == flow {

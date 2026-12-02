@@ -24,6 +24,22 @@ const automaticChildBranches = `
  elif method=='exchangeAutomaticBalanceCheck':
   state.setdefault('automaticBalanceChecks',[]).append(body['check']);output={}
  elif method=='exchangeAutomaticSaved':output=state.get('automaticRecords',[])
+ elif method=='exchangeAutomaticCompleteWithdrawal':
+  record=next((r for r in state.get('automaticRecords',[]) if r['id']==body['id']),None)
+  original=next((o for o in state.get('exchangeOps',[]) if o['id']==body['operationId']),None)
+  if not record or not original or original['kind']!='withdraw' or original['state']!='CONFIRMED' or not original.get('externalId'):error='SYNTHETIC_DENIED'
+  elif record['stageIds'][4]!=body['operationId']:error='SYNTHETIC_DENIED'
+  elif record['nextStage']==6:output=record
+  else:
+   value=json.loads(original['payload'])['amount']
+   record['nextStage']=6;record['stageAmounts'][4]=value;record['budget']=value
+   record['pendingStage']=0;record['pendingId']='';record['pendingAmount']='';record['preparedStage']=0;record['preparedId']=''
+   checks={c['stage']:c for c in state.get('automaticBalanceChecks',[])}
+   if checks:record['balanceChecks']=list(checks.values())
+   output=record
+   state['automaticCompletions']=state.get('automaticCompletions',0)+1
+  if output is not None and 'automaticCompletionOverrides' in state:
+   output=dict(output);output.update(state['automaticCompletionOverrides'])
  elif method=='exchangeAutomaticResume':
   state['automaticResumes']=state.get('automaticResumes',0)+1
   output={'id':body['id'],'expiresAt':int(time.time())+1800}
@@ -127,6 +143,7 @@ func automaticCoordinator(t *testing.T) (*core, *automaticFixtureAPI, *publicAda
 	script = strings.Replace(script, "elif method in ['sign','signBybitDeposit','signIntents']:", "elif method in ['sign','signBybitDeposit','signIntents','signAutomaticDeposit']:", 1)
 	script = strings.Replace(script, "elif method=='exchangeAuthorize':", "elif method in ['exchangeAuthorize','exchangeAutomaticAuthorize']:", 1)
 	script = strings.Replace(script, "elif method in ['exchangePrepare','exchangePrepareCurrentFunds']:", "elif method in ['exchangePrepare','exchangePrepareCurrentFunds','exchangeAutomaticPrepare']:\n  if method=='exchangeAutomaticPrepare':body=body['intent'];method='exchangePrepareCurrentFunds'", 1)
+	script = strings.Replace(script, "  state.setdefault('exchangeOps',[]).append(output)", "  state.setdefault('exchangeOps',[]).append(output)\n  if request['method']=='exchangeAutomaticPrepare':\n   saved=next((r for r in state.get('automaticRecords',[]) if r['id']==request['body']['workflowId']),None)\n   if saved and request['body']['stage']==5:\n    saved['stageIds'][4]=ident;saved['pendingStage']=5;saved['pendingId']=ident;saved['pendingAmount']=payload['amount']", 1)
 	script = strings.Replace(script, "'method':method,'body':output", "'method':request['method'],'body':output", 1)
 	if err := os.WriteFile(c.child.Path, []byte(script), 0700); err != nil {
 		t.Fatal(err)
@@ -139,9 +156,19 @@ func automaticCoordinator(t *testing.T) (*core, *automaticFixtureAPI, *publicAda
 	api := &automaticFixtureAPI{fixtureExchangeAPI: base, credited: true, depositAmount: "200"}
 	c.newExchange = func(endpoint string, authorize bybit.Authorizer) (exchangeAPI, error) {
 		base.endpoint, base.authorize = endpoint, authorize
+		checkpointAutomaticFixture(t, c, path)
 		return api, nil
 	}
 	return c, api, adapter, path
+}
+
+func checkpointAutomaticFixture(t *testing.T, c *core, path string) {
+	t.Helper()
+	if flow := c.automaticSwap; flow != nil && flow.view.Stage == 5 && flow.view.Steps[4].OperationID == "" {
+		// Model the durable stage-5 checkpoint the real signer already
+		// maintains, before the synthetic original withdrawal is prepared.
+		saveAutomaticFixtureRecord(t, c, path)
+	}
 }
 
 func automaticQuote(t *testing.T, c *core) automaticSwapView {

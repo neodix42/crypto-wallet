@@ -1855,7 +1855,12 @@ func (c *core) reconcileExchangeAt(epoch uint64, client exchangeAPI, operation v
 			result.Message = "The original withdrawal status could not be verified. Its original identity is retained; the request was not sent again."
 			break
 		}
-		if len(page.Rows) != 1 || page.NextPageCursor != "" {
+		// Bybit may include generic pagination metadata for an exact, globally
+		// unique withdrawID query. Its bounded client already checks that every
+		// returned row has that ID; the original acknowledgement and all record
+		// fields below still have to match. A cursor alone cannot hide this
+		// exact withdrawal's successful result or cause another withdrawal.
+		if len(page.Rows) != 1 || provider.ID != "bybit" && page.NextPageCursor != "" {
 			break
 		}
 		record := page.Rows[0]

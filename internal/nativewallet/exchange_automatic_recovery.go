@@ -27,7 +27,7 @@ type automaticSwapSavedUI struct {
 }
 
 func automaticSwapResumable(r *bybitAutomaticSwapUI) bool {
-	if r == nil || r.result == nil || r.starting || r.checking || r.driving || r.uncertain || r.result.State != "STOPPED" && r.result.State != "CANCELLED" {
+	if r == nil || r.result == nil || automaticSwapActive(r) || r.checking || r.driving || r.result.State != "STOPPED" && r.result.State != "CANCELLED" {
 		return false
 	}
 	// Durable workflows retain their original deposit ID even when unsigned.
@@ -287,6 +287,8 @@ func (a *App) openSavedAutomaticSwap(id string) {
 		copy.Steps = append([]bybitAutomaticSwapStep(nil), saved.Steps...)
 		r.result, r.generation, r.driving, r.uncertain, r.reason = &copy, a.core.Generation(), false, false, ""
 		r.pending = nil
+		r.idleStopped = false
+		a.trackAutomaticIdle(r)
 		r.connection, _, _ = a.freeTrackingStatus()
 		r.endpoint = a.exchangeEndpoint()
 		a.fields["autoSwapAccount"], a.fields["autoSwapSourceAsset"], a.fields["autoSwapAmount"] = saved.SourceAccountID, saved.SourceAssetID, saved.Amount

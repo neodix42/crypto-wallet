@@ -12,6 +12,9 @@ import (
 )
 
 type intentsUI struct {
+	idleUncertain                              bool
+	reviewing                                  bool
+	trackingStopped                            string
 	pending                                    *swapPendingUI
 	revision, serial                           uint64
 	cancel                                     context.CancelFunc
@@ -135,6 +138,8 @@ func (a *App) intentsAction(id, value string) bool {
 		}
 	case "intentsReview":
 		a.reviewIntents()
+	case "intentsStopTracking":
+		a.stopIntentsTracking()
 	case "intentsCancelRead":
 		a.stopIntentsReads()
 		a.intentsData().reason = "The observation was cancelled. Original payments are unchanged."
@@ -143,17 +148,12 @@ func (a *App) intentsAction(id, value string) bool {
 		if a.intentsData().uncertain {
 			return true
 		}
-		a.stopIntentsReads()
 		r := a.intentsData()
-		r.result = nil
-		r.pending = nil
-		r.openingWorkflow, r.openingOperation = "", nil
-		r.uncertain = false
-		r.reason = ""
-		delete(r.readReasons, "quote")
-		delete(r.readReasons, "status")
-		r.revision++
-		a.render()
+		if r.result != nil && nativeIntentsIdleActive(*r.result) && r.trackingStopped != r.result.ID {
+			a.stopIntentsTracking(func() { a.clearIntentsDraft(r) })
+		} else {
+			a.clearIntentsDraft(r)
+		}
 	default:
 		if strings.HasPrefix(id, "intentsOpen/") {
 			a.openSavedIntents(strings.TrimPrefix(id, "intentsOpen/"))
@@ -258,6 +258,8 @@ func (a *App) reviewIntents() {
 	original := *r.result
 	r.pending = nil
 	r.uncertain = true
+	r.reviewing = true
+	r.idleUncertain = false
 	a.workWithFeedback("Review Near intents swap", func(generation uint64) (func(), error) {
 		var out intentsFlow
 		if err := a.callAt(generation, "intentsReview", map[string]string{"id": original.ID}, &out); err != nil {
@@ -279,11 +281,13 @@ func (a *App) reviewIntents() {
 		return func() {
 			if a.intents == r {
 				if !a.validIntentsFlow(out) || !intentsSameBinding(original, out) || out.State == "PREVIEW" {
+					r.idleUncertain = true
 					r.reason = "The review returned an inconsistent result. Check the original swap before another payment."
 					a.reportError("Review Near intents swap", ipc.NewRequestError("PROVIDER_INVALID_RESPONSE"))
 					return
 				}
 				if !a.rememberIntentsFlow(r, out) {
+					r.idleUncertain = true
 					a.reportError("Review Near intents swap", ipc.NewRequestError("PROVIDER_INVALID_RESPONSE"))
 					return
 				}
@@ -296,7 +300,9 @@ func (a *App) reviewIntents() {
 			}
 		}, nil
 	}, func(err error) {
+		r.reviewing = false
 		if a.intents == r && err != nil {
+			r.idleUncertain = ipc.PublicErrorCode(err) == "REQUEST_FAILED_STATE_UNKNOWN"
 			r.reason = "The review did not return a verified result. Check this original swap before trying another payment. " + safeError(err)
 			r.statusChecked = time.Time{}
 		}
@@ -322,8 +328,10 @@ func (a *App) openSavedIntents(id string) {
 			}
 			a.stopIntentsReads()
 			copy := saved
+			r.trackingStopped = ""
 			r.result = &copy
 			r.pending = nil
+			a.selectIntentsIdle(r, copy)
 			r.openingWorkflow, r.openingOperation = "", nil
 			r.uncertain = false
 			r.reason = ""
@@ -442,6 +450,9 @@ func (a *App) intentsPage() []webui.Node {
 		if r.uncertain {
 			nodes = append(nodes, label("The original payment may need a status check. A new review cannot repeat this payment."))
 		}
+		if nativeIntentsIdleActive(*flow) {
+			nodes = append(nodes, a.button("intentsStopTracking", "Stop tracking", locked || r.trackingStopped == flow.ID))
+		}
 		nodes = append(nodes, row(a.button("intentsReview", "Review swap", locked || r.loading || r.uncertain || flow.State != "PREVIEW" || flow.ExpiresAt <= time.Now().Unix()), a.button("intentsStatus", "Check original swap status", locked || r.loading || flow.State == "PREVIEW" && !r.uncertain), a.button("intentsNew", "New swap", locked || r.loading || r.uncertain)))
 	}
 	nodes = append(nodes, heading("Saved swaps"), a.button("intentsRefreshSaved", "Refresh saved swaps", locked || r.loading))
@@ -455,4 +466,21 @@ func (a *App) intentsPage() []webui.Node {
 		nodes = append(nodes, a.button("intentsOlder", "Load older swaps", locked || r.loading))
 	}
 	return nodes
+}
+
+func (a *App) clearIntentsDraft(r *intentsUI) {
+	if a.intents != r {
+		return
+	}
+	a.stopIntentsReads()
+	r.result = nil
+	r.pending = nil
+	r.openingWorkflow, r.openingOperation = "", nil
+	r.uncertain = false
+	r.idleUncertain = false
+	r.reason = ""
+	delete(r.readReasons, "quote")
+	delete(r.readReasons, "status")
+	r.revision++
+	a.render()
 }

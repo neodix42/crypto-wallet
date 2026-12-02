@@ -113,6 +113,15 @@ inline with **Check original transaction status**. See
 [source-payment recovery](SWAP_PENDING_RECOVERY.md). Polling does not insert a
 "Reading Near intents…" row or hide route warnings, keeping the form stable.
 
+Inactivity locking pauses while an approved swap is being funded or its funded
+original is being tracked, including when you visit another wallet page. It
+returns to the normal five-minute interval when tracking finishes or you select
+**Stop tracking**. That button stops runtime observation without cancelling,
+resending or deleting the original payment. **Check original swap status** or
+opening the saved swap resumes read-only tracking. Opening this page, listing
+saved swaps and previews alone do not pause locking. Manual **Lock** and closing
+the app remain available and retain the original operations for recovery.
+
 Status requests use the original deposit address **and memo**. The embedded
 signed quote must match the saved complete request and quote. Status and payout
 hashes themselves are provider observations, not covered by the quote signature.

@@ -135,6 +135,8 @@ type App struct {
 	monitorState                          string
 	appearance                            webui.Appearance
 	statusUntil, lastActivity, lastStatus time.Time
+	swapIdleHolds                         map[string]bool
+	swapIdlePaused                        bool
 	balanceQueue                          []string
 	balanceRefresh                        *balanceRefreshState
 	balanceSerial                         uint64
@@ -343,6 +345,8 @@ func (a *App) lock() {
 	a.exchange = nil
 	a.wizard = nil
 	a.autoSwap = nil
+	a.swapIdleHolds = nil
+	a.swapIdlePaused = false
 	a.intents = nil
 	a.clearAddressBook()
 	a.quote = nil
@@ -373,7 +377,7 @@ func (a *App) tick() {
 		a.lock()
 		return
 	}
-	if time.Since(a.lastActivity) >= 5*time.Minute && (!a.state.Locked || a.busy) {
+	if !a.pauseSwapIdle(time.Now()) && time.Since(a.lastActivity) >= 5*time.Minute && (!a.state.Locked || a.busy) {
 		a.lock()
 		return
 	}

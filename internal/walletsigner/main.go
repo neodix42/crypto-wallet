@@ -163,7 +163,7 @@ func handle(e *signer.Engine, m ipc.Message, environment string) (json.RawMessag
 		return handleIntents(e, m.Method, m.Body)
 	case "addressBook", "saveAddress", "removeAddress":
 		return handleAddressBook(e, m.Method, m.Body)
-	case "exchangeStatus", "exchangeConnect", "exchangeSelect", "exchangeDisconnect", "exchangePrepare", "exchangePrepareCurrentFunds", "exchangePrepareVenue", "exchangeAuthorize", "exchangeOperation", "exchangeCancel", "exchangeCancelConfirmed", "exchangeAuth", "exchangeUpdate", "exchangeReject", "exchangeWizardSave", "exchangeWizardCancel", "exchangeWizardDepositConfirmed", "exchangeAutomaticBegin", "exchangeAutomaticPrepare", "exchangeAutomaticAuthorize", "exchangeAutomaticAdvance", "exchangeAutomaticCancel", "exchangeAutomaticSaved", "exchangeAutomaticResume", "exchangeAutomaticDelete", "exchangeAutomaticRecover", "exchangeAutomaticBalanceCheck":
+	case "exchangeStatus", "exchangeConnect", "exchangeSelect", "exchangeDisconnect", "exchangePrepare", "exchangePrepareCurrentFunds", "exchangePrepareVenue", "exchangeAuthorize", "exchangeOperation", "exchangeCancel", "exchangeCancelConfirmed", "exchangeAuth", "exchangeUpdate", "exchangeReject", "exchangeWizardSave", "exchangeWizardCancel", "exchangeWizardDepositConfirmed", "exchangeAutomaticBegin", "exchangeAutomaticPrepare", "exchangeAutomaticAuthorize", "exchangeAutomaticAdvance", "exchangeAutomaticCancel", "exchangeAutomaticSaved", "exchangeAutomaticResume", "exchangeAutomaticDelete", "exchangeAutomaticRecover", "exchangeAutomaticBalanceCheck", "exchangeAutomaticCompleteWithdrawal":
 		return handleExchange(e, m.Method, m.Body)
 	case "create", "import":
 		var b struct {

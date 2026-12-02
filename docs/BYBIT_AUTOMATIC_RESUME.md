@@ -37,12 +37,31 @@ requests are reconciled by original ID; they never receive another signature.
 Only a provably unsigned cancelled draft can be replaced after fresh approval.
 Later stage budgets use only the checked original credit or actual net fills.
 
-Check status and Open saved swap return the stored stop code for inline review,
-without reopening a failure dialog for that past attempt. An explicit Execute,
+Check status and Open saved swap reconcile an existing original exchange request
+read-only, including a withdrawal still pending after automatic polling stopped.
+They keep past errors inline without reopening a failure dialog. A confirmed
+original final withdrawal finishes its saved workflow even after approval expiry,
+Stop or restart; no new approval or withdrawal is created. Earlier stages do not
+advance to another economic request from a status read. An explicit Execute,
 Resume or continuing stage still reports a new failure. A response with a failure
 code cannot enable background progression, even if it also says Running or
 Waiting. A transport failure stops progression until a successful original-status
 read clears the uncertainty; only fresh approval can resume future stages.
+
+Bybit can include an opaque pagination cursor alongside one withdrawal selected
+by its exact acknowledged withdrawal ID. That cursor does not invalidate an
+otherwise exact record. The withdrawal ID, asset, chain, address and memo still
+have to match, and its reported status must establish completion. A confirmation
+email, wallet balance change or unrelated incoming transfer cannot supply that
+identity. Final balance snapshots remain corroborating telemetry; an unavailable
+balance read cannot hold an independently confirmed original withdrawal open.
+
+Inactivity locking pauses while the automatic exchange workflow is active,
+including its waiting stages and navigation to other pages. Completion or
+**Stop automatic swap** restores the normal five-minute interval from that point.
+Opening Exchange or requesting a quote alone does not pause locking. Manual
+**Lock**, closing the app and the workflow's spending-approval expiry retain
+their existing effects; submitted operations stay recorded for read-only checks.
 
 Authorization, connection and network errors keep their fixed classified causes
 through the private signer and Bybit client. Provider or private error text stays

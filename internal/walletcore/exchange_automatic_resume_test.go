@@ -93,7 +93,15 @@ func saveAutomaticFixtureRecord(t *testing.T, c *core, path string) vault.Automa
 	if record.Budget == "" {
 		record.Budget = f.view.Amount
 	}
-	record.StageAmounts[0], record.StageAmounts[2] = f.inputBudget, f.outputBudget
+	if f.view.Stage >= 4 && f.outputBudget != "" {
+		record.Budget = f.outputBudget
+	}
+	for i := 0; i < f.view.Progress; i++ {
+		record.StageAmounts[i] = f.inputBudget
+		if i >= 2 {
+			record.StageAmounts[i] = f.outputBudget
+		}
+	}
 	for i, step := range f.view.Steps {
 		record.StageIDs[i] = step.OperationID
 	}

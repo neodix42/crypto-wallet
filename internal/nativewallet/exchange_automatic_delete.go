@@ -126,6 +126,8 @@ func (a *App) deletePendingAutomaticSwap(id string) {
 			r.saved.unavailableSwaps = unavailable
 			r.saved.updateUnavailableReason()
 			if r.result != nil && (r.result.ID == id || r.result.ID == result.WorkflowID || sameAutomaticSwapOriginal(selectedCopy, *r.result)) {
+				a.setSwapIdleHold("bybit/"+r.result.ID, false)
+				r.idleStopped = true
 				r.result, r.driving, r.uncertain, r.reason = nil, false, false, ""
 				r.pending = nil
 				delete(a.fields, "autoSwapOriginalDeposit")

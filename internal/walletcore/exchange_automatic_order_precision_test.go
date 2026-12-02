@@ -54,6 +54,7 @@ func automaticOrderPrecisionCoordinator(t *testing.T, side, fee string) (*core, 
 	}
 	c.newExchange = func(endpoint string, authorize bybit.Authorizer) (exchangeAPI, error) {
 		api.endpoint, api.authorize = endpoint, authorize
+		checkpointAutomaticFixture(t, c, path)
 		return api, nil
 	}
 	return c, api, adapter, path, request

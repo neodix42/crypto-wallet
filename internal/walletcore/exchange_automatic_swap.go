@@ -38,6 +38,7 @@ type automaticSwapView struct {
 	TargetAssetID        string                        `json:"targetAssetId"`
 	WithdrawalNetwork    string                        `json:"withdrawalNetwork"`
 	WithdrawalChain      string                        `json:"withdrawalChain"`
+	WithdrawalState      string                        `json:"withdrawalState,omitempty"`
 	SourceCoin           string                        `json:"sourceCoin"`
 	TargetCoin           string                        `json:"targetCoin"`
 	Symbol               string                        `json:"symbol"`
@@ -152,6 +153,7 @@ func (c *core) exchangeAutomaticSwapAt(message ipc.Message, epoch uint64) (any, 
 		// Set before waiting for an in-flight read: no later stage may begin.
 		flow.cancelSequence.Add(1)
 		flow.cancelled.Store(true)
+		c.setSwapIdleHold(epoch, "bybit/"+flow.view.ID, false)
 	}
 	flow.mu.Lock()
 	defer flow.mu.Unlock()
@@ -159,7 +161,7 @@ func (c *core) exchangeAutomaticSwapAt(message ipc.Message, epoch uint64) (any, 
 		return nil, ipc.NewRequestError("EXCHANGE_STATE_INVALID")
 	}
 	if message.Method == "exchangeAutomaticSwapStatus" {
-		return cloneAutomaticSwapView(flow.view), nil
+		return c.statusAutomaticSwapAt(epoch, flow)
 	}
 	if message.Method == "exchangeAutomaticSwapResume" {
 		return c.resumeAutomaticSwapAt(epoch, flow, cancelSequence)
@@ -226,7 +228,7 @@ func (c *core) markAutomaticSwapOperation(epoch uint64, workflowID string, stage
 func (c *core) quoteAutomaticSwapAt(epoch uint64, request automaticSwapQuoteRequest) (automaticSwapView, error) {
 	c.mu.Lock()
 	old := c.automaticSwap
-	busy := old != nil && old.active.Load()
+	busy := old != nil && old.active.Load() || c.bybitIdleHeldLocked()
 	c.mu.Unlock()
 	if busy {
 		return automaticSwapView{}, ipc.NewRequestError("EXCHANGE_STATE_INVALID")
@@ -428,7 +430,7 @@ func (c *core) quoteAutomaticSwapAt(epoch uint64, request automaticSwapQuoteRequ
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if !c.active || c.epoch != epoch || c.automaticSwap != old || old != nil && old.active.Load() {
+	if !c.active || c.epoch != epoch || c.automaticSwap != old || old != nil && old.active.Load() || c.bybitIdleHeldLocked() {
 		return automaticSwapView{}, ipc.NewRequestError("EXCHANGE_STATE_INVALID")
 	}
 	c.automaticSwap = flow

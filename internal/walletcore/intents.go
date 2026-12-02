@@ -325,6 +325,10 @@ func (c *core) reviewIntents(ctx context.Context, epoch uint64, s *intentsSessio
 			return intentsFlow{}, ipc.NewRequestError("PAYMENT_PENDING")
 		}
 	}
+	c.selectIntentsIdle(epoch, draft.view)
+	finishIdleRequest := c.beginSwapIdleRequest(epoch)
+	defer finishIdleRequest()
+	defer c.refreshIntentsIdleHold(epoch, id)
 	draft.started = true
 	// Once review starts, that identity cannot produce another payment even if
 	// the response, approval or broadcast acknowledgement is lost.
@@ -407,6 +411,7 @@ func (c *core) reviewIntents(ctx context.Context, epoch uint64, s *intentsSessio
 		return intentsFlow{}, err
 	}
 	delete(s.drafts, id)
+	c.setSwapIdleHold(epoch, "intents/"+id, true)
 	draft.view.State = "PREPARED"
 	if _, err = c.paymentAt("sendIntentsDeposit", p.ID, epoch); err != nil {
 		return intentsFlow{}, err

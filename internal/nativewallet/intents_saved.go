@@ -42,6 +42,7 @@ func (a *App) rememberIntentsFlow(r *intentsUI, flow intentsFlow) bool {
 	}
 	r.savedChecked = time.Time{}
 	a.refreshIntentsReceiptHistory(r, flow)
+	a.selectIntentsIdle(r, flow)
 	return true
 }
 
@@ -94,5 +95,5 @@ func (a *App) refreshIntentsReceiptHistory(r *intentsUI, flow intentsFlow) {
 }
 
 func intentsSourceNeedsFinality(flow intentsFlow) bool {
-	return (flow.State == "CONFIRMED" || flow.State == "REFUNDED") && !journal.Terminal(flow.SourceState)
+	return flow.DepositOperationID != "" && intentsTerminal(flow.State) && !journal.Terminal(flow.SourceState)
 }

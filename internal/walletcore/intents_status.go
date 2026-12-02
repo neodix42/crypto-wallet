@@ -162,6 +162,7 @@ func (c *core) statusIntents(ctx context.Context, epoch uint64, s *intentsSessio
 	if err != nil {
 		return view, err
 	}
+	c.selectIntentsIdle(epoch, view)
 	view.SourceObservedAt = s.sourceObserved[id]
 	if next := s.poll[id]; !next.IsZero() && c.intentsClock().Before(next) {
 		return view, nil

@@ -25,6 +25,9 @@ func TestDeletePendingAutomaticSwapRemovesOnlyConfirmedSelectedWorkflow(t *testi
 				r.result, r.generation = &selected, backend.Generation()
 				a.fields["autoSwapOriginalDeposit"] = "original-payment"
 			}
+			if r.result != nil {
+				a.setSwapIdleHold("bybit/"+r.result.ID, true)
+			}
 			calls := 0
 			backend.handler = func(_ uint64, method string, body, out any) error {
 				calls++
@@ -42,6 +45,9 @@ func TestDeletePendingAutomaticSwapRemovesOnlyConfirmedSelectedWorkflow(t *testi
 			ui.apply(t)
 			if calls != 1 || len(r.saved.swaps) != 1 || r.saved.swaps[0].ID != other.ID || r.saved.swaps[0].Steps[0].OperationID != "original-payment" || r.result != nil || r.driving || !r.saved.checked.IsZero() || a.fields["autoSwapOriginalDeposit"] != "" {
 				t.Fatal("deletion changed another workflow, retained deleted selection or resumed stages", r)
+			}
+			if a.swapIdleHolds["bybit/"+selected.ID] {
+				t.Fatal("deleted current workflow retained idle hold")
 			}
 			// A stale button cannot delete it again or dispatch another action.
 			a.bybitAutomaticSwapAction(button.ID)

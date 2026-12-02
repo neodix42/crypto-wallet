@@ -65,7 +65,7 @@ func TestBybitAutomaticScreenNavigationIsBybitOnlyAndHasNoEconomicAuthority(t *t
 	if address, found := findNode(page, "autoSwapReturnAddress"); !found || address.Value != account.Address {
 		t.Fatal("automatic return address is not the original owned address", address)
 	}
-	if !strings.Contains(viewText(page), "five-minute inactivity lock") {
+	if !strings.Contains(viewText(page), "Inactivity locking is paused") || !strings.Contains(viewText(page), "Manual Lock") {
 		t.Fatal("automatic screen omitted unlock/session limit")
 	}
 	a.fields["exchangeProvider"] = "binance"
