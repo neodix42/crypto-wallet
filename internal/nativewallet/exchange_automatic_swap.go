@@ -611,8 +611,13 @@ func (a *App) nextBybitAutomaticSwap() bool {
 	if r == nil || r.checking || r.generation != a.core.Generation() || a.busy || a.background || len(a.errorQueue) > 0 || a.closed || a.state.Locked || !a.state.RecoveryConfirmed || r.result == nil || time.Since(r.lastTick) < 5*time.Second {
 		return false
 	}
+	if !r.idleStopped && automaticWithdrawalOriginal(*r.result) && r.result.WithdrawalState == "PENDING" {
+		r.withdrawalBootstrap = false
+		a.automaticSwapCall("exchangeAutomaticSwapStatus", "Check original Bybit withdrawal status", false, true)
+		return true
+	}
 	if !r.driving {
-		if !r.idleStopped && automaticWithdrawalOriginal(*r.result) && (r.withdrawalBootstrap || r.result.WithdrawalState == "PENDING") {
+		if !r.idleStopped && automaticWithdrawalOriginal(*r.result) && r.withdrawalBootstrap {
 			r.withdrawalBootstrap = false // A missing acknowledgment hint gets one exact read.
 			a.automaticSwapCall("exchangeAutomaticSwapStatus", "Check original Bybit withdrawal status", false, true)
 			return true

@@ -218,3 +218,41 @@ func TestPendingFinalWithdrawalCannotBeReplacedUntilExplicitStop(t *testing.T) {
 		t.Fatal("explicit Stop did not permit separate new estimate")
 	}
 }
+
+func TestDrivingAcknowledgedWithdrawalUsesQuietOriginalStatusThroughReadFailure(t *testing.T) {
+	a, ui, backend, flow := nativeFinalWithdrawalFixture(t)
+	flow.WithdrawalState = "PENDING"
+	r := a.autoSwap
+	r.result = &flow
+	r.driving = true
+	a.trackAutomaticIdle(r)
+	reads := 0
+	backend.handler = func(_ uint64, method string, body, out any) error {
+		if method != "exchangeAutomaticSwapStatus" || !reflect.DeepEqual(body, map[string]string{"id": flow.ID}) {
+			t.Error("acknowledged final tracking ticked/replayed/requested new authority", method, body)
+			return errors.New("forbidden")
+		}
+		reads++
+		if reads == 1 {
+			return ipc.NewRequestError("NETWORK_TIMEOUT")
+		}
+		flow.State, flow.Progress, flow.WithdrawalState = "COMPLETED", 5, "CONFIRMED"
+		flow.Steps[4].State = "completed"
+		return answer(out, flow)
+	}
+	if !a.nextBybitAutomaticSwap() {
+		t.Fatal("acknowledged driving final withdrawal did not read status")
+	}
+	ui.apply(t)
+	if reads != 1 || len(a.errorQueue) != 0 || r.result.ID != flow.ID || r.result.Steps[4].OperationID != flow.Steps[4].OperationID || !a.swapIdleHolds["bybit/"+flow.ID] {
+		t.Fatal("temporary original read failure blocked tracking/erased identity/released active hold")
+	}
+	r.lastTick = time.Now().Add(-6 * time.Second)
+	if !a.nextBybitAutomaticSwap() {
+		t.Fatal("quiet final status failure could not recover automatically")
+	}
+	ui.apply(t)
+	if reads != 2 || len(a.errorQueue) != 0 || r.driving || r.result.State != "COMPLETED" || len(a.swapIdleHolds) != 0 || a.nextBybitAutomaticSwap() {
+		t.Fatal("verified original completion retained polling/authority/notice")
+	}
+}
