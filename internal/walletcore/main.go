@@ -770,6 +770,13 @@ func (c *core) paymentAt(method, id string, epoch uint64) (any, error) {
 
 // workflowID is an internal signer capability, never a public payment flag.
 func (c *core) paymentAtAutomatic(method, id string, epoch uint64, workflowID string) (any, error) {
+	return c.paymentAtOriginal(method, id, epoch, workflowID, nil)
+}
+
+// expected is used only by an explicit swap action's read-only original-payment
+// preflight. Public Send/Retry/Reconcile retain their existing authorization and
+// timeout behavior; this never supplies a signing or resubmission capability.
+func (c *core) paymentAtOriginal(method, id string, epoch uint64, workflowID string, expected *journal.Operation) (any, error) {
 	var operation journal.Operation
 	if err := c.childCallAt(epoch, "operation", struct {
 		ID string `json:"id"`
@@ -778,6 +785,9 @@ func (c *core) paymentAtAutomatic(method, id string, epoch uint64, workflowID st
 	}
 	if operation.Plan.ID != id || id == "" {
 		return nil, errors.New("unknown payment")
+	}
+	if expected != nil && (method != "reconcile" || workflowID != "" || !swapReconciliationEligible(operation) || !sameSwapOriginal(*expected, operation)) {
+		return nil, errors.New("original swap reservation changed")
 	}
 	op := &operation
 	a, e := c.adapter(op.Plan.Account.Network)
@@ -817,7 +827,11 @@ func (c *core) paymentAtAutomatic(method, id string, epoch uint64, workflowID st
 	if op.Signed == nil {
 		return nil, errors.New("payment has no signed artifact")
 	}
-	ctx, cancel := c.networkContextAt(45*time.Second, epoch)
+	budget := 45 * time.Second
+	if expected != nil {
+		budget = 25 * time.Second
+	}
+	ctx, cancel := c.networkContextAt(budget, epoch)
 	defer cancel()
 	var r model.Receipt
 	if method == "reconcile" {
@@ -854,7 +868,38 @@ func (c *core) paymentAtAutomatic(method, id string, epoch uint64, workflowID st
 		r, e = a.Submit(ctx, op.Plan, *op.Signed)
 	}
 	if e != nil {
+		if expected != nil {
+			return nil, e
+		}
 		r = model.Receipt{Identity: op.Signed.Identity, State: "UNKNOWN", Detail: "Submission or query failed; reconcile original identity. No new payment was created."}
+	}
+	if expected != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		r = bitcoinReconciliationReceipt(operation, r)
+		if !validSwapReconciliationReceipt(operation, r) {
+			return nil, errors.New("original swap receipt unavailable")
+		}
+		var current journal.Operation
+		if err := c.childCallAt(epoch, "operation", struct {
+			ID string `json:"id"`
+		}{id}, &current); err != nil {
+			return nil, err
+		}
+		if !sameSwapOriginal(operation, current) {
+			return nil, errors.New("original swap reservation changed during query")
+		}
+		var currentAccount model.Account
+		if err := c.childCallAt(epoch, "account", struct {
+			AccountID string `json:"accountId"`
+		}{operation.Plan.Account.ID}, &currentAccount); err != nil {
+			return nil, err
+		}
+		if !sameSwapAccount(operation.Plan.Account, currentAccount) {
+			return nil, errors.New("original swap source ownership changed during query")
+		}
+		return c.recordAt(id, r, epoch)
 	}
 	return c.recordAt(id, bitcoinReconciliationReceipt(operation, r), epoch)
 }

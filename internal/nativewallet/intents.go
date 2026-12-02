@@ -367,7 +367,7 @@ func (a *App) intentsPage() []webui.Node {
 	if account, owned := a.account(a.fields["intentsSourceAccount"]); owned {
 		nodes = append(nodes, node("address", "intentsRefund", "Refund address", account.Address))
 	}
-	if !r.loading && !r.assetsChecked.IsZero() {
+	if !r.assetsChecked.IsZero() {
 		if len(input.Options) == 0 {
 			nodes = append(nodes, label("No reviewed sending and refund route is available for the selected paying wallet."))
 		}
@@ -393,9 +393,6 @@ func (a *App) intentsPage() []webui.Node {
 	}
 	_, canQuote := a.intentsRequest()
 	nodes = append(nodes, row(a.button("intentsRefreshAssets", "Refresh supported assets", locked || r.loading), a.button("intentsQuote", "Get quote", locked || immutable || r.uncertain || r.loading || !canQuote), a.button("intentsCancelRead", "Cancel read", locked || !r.loading)))
-	if r.loading {
-		nodes = append(nodes, label("Reading Near intents…"))
-	}
 	if r.reason != "" {
 		nodes = append(nodes, label(r.reason))
 	}

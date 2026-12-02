@@ -28,11 +28,18 @@ func TestIntentsKnownAccountReservationKeepsDryPreviewAndNeverAllocatesExecutabl
 			stored := readPublicState(t, f.path)
 			stored["ops"] = []journal.Operation{original}
 			writePublicState(t, f.path, stored)
+			code, reads := "PAYMENT_PENDING", 0
+			if swapReconciliationEligible(original) {
+				// Execute now authorizes one exact earlier submitted-payment
+				// read. An unavailable provider must retain this dry preview.
+				f.adapter.reconcileError = true
+				code, reads = "PAYMENT_PENDING_UNAVAILABLE", 1
+			}
 			before, _ := json.Marshal(readPublicState(t, f.path)["ops"])
 			_, err := f.c.handle(message("intentsReview", map[string]string{"id": quote.ID}))
 			after, _ := json.Marshal(readPublicState(t, f.path)["ops"])
-			if publicRequestErrorCode(err) != "PAYMENT_PENDING" || !bytes.Equal(before, after) || len(f.api.requests) != 1 || !f.api.requests[0].Dry || f.adapter.prepares != 0 || f.adapter.submits != 0 || f.adapter.reconciles != 0 || f.c.intents.drafts[quote.ID].started {
-				t.Fatal("known original was changed, implicitly reconciled, or consumed a dry preview", err)
+			if publicRequestErrorCode(err) != code || !bytes.Equal(before, after) || len(f.api.requests) != 1 || !f.api.requests[0].Dry || f.adapter.prepares != 0 || f.adapter.submits != 0 || f.adapter.reconciles != reads || f.c.intents.drafts[quote.ID].started {
+				t.Fatal("unresolved original was changed, re-sent, or consumed a dry preview", err)
 			}
 			// A separate explicit resolution can release the original. Only a
 			// later explicit Review may allocate fresh executable terms and send.
@@ -53,7 +60,7 @@ func TestIntentsKnownAccountReservationKeepsDryPreviewAndNeverAllocatesExecutabl
 				}
 			}
 			view := f.call(t, "intentsReview", quote.ID)
-			if view.DepositOperationID == "" || view.DepositOperationID == original.Plan.ID || len(f.api.requests) != 2 || f.api.requests[1].Dry || f.adapter.prepares != 1 || f.adapter.submits != 1 || f.adapter.reconciles != 0 {
+			if view.DepositOperationID == "" || view.DepositOperationID == original.Plan.ID || len(f.api.requests) != 2 || f.api.requests[1].Dry || f.adapter.prepares != 1 || f.adapter.submits != 1 || f.adapter.reconciles != reads {
 				t.Fatal("explicit fresh review could not continue after original resolution, or replayed it", view)
 			}
 		})

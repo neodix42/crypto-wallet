@@ -105,6 +105,13 @@ the existing payment dialog, retains the original bytes and approval policy.
 The public swap ID and the adapter's canonical source-payment ID are separate:
 the journal preserves both and never replaces the adapter's transaction-plan ID.
 Saved asset labels remain visible when the live catalogue is unavailable.
+An explicit new **Review swap** first checks the exact earlier submitted source
+payment read-only, on the current page. Confirmed terminal source evidence can
+release its reservation before the new swap's own review; it never repeats the
+earlier transfer or asks for its approval. Uncertain results remain visible
+inline with **Check original transaction status**. See
+[source-payment recovery](SWAP_PENDING_RECOVERY.md). Polling does not insert a
+"Reading Near intents…" row or hide route warnings, keeping the form stable.
 
 Status requests use the original deposit address **and memo**. The embedded
 signed quote must match the saved complete request and quote. Status and payout

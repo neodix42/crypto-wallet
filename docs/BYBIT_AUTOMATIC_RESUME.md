@@ -233,6 +233,15 @@ Old records without a captured reference retain their original policy and do
 not acquire an invented price. Reconciliation of an already submitted order
 never applies a new quote or places a replacement order.
 
+### Earlier source payments
+
+Before a new **Execute** prepares a deposit, the coordinator checks an earlier
+signed, possibly submitted source payment by its original identity. This stays
+on the Automatic Swap page and never approves, signs or resends the old payment.
+Only durably verified terminal source status releases its reservation. Otherwise
+the original details and **Check original transaction status** remain inline;
+see [source-payment recovery](SWAP_PENDING_RECOVERY.md).
+
 ### Delete a pending workflow
 
 The **Delete pending swap** button asks for confirmation of that exact saved

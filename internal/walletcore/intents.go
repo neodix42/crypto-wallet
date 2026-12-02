@@ -307,7 +307,8 @@ func (c *core) reviewIntents(ctx context.Context, epoch uint64, s *intentsSessio
 		return intentsFlow{}, ipc.NewRequestError("INTENTS_QUOTE_EXPIRED")
 	}
 	// A known earlier reservation must not consume this dry preview or allocate
-	// an executable deposit address. This lookup never reconciles or cancels it.
+	// an executable deposit address. An explicit Review may check the exact
+	// earlier submitted payment once, without signing, resending or cancelling it.
 	{
 		account, asset, _, err := c.intentsAsset(draft.source.ID, draft.input.ID)
 		if err != nil {
@@ -316,7 +317,7 @@ func (c *core) reviewIntents(ctx context.Context, epoch uint64, s *intentsSessio
 		if account.Address != draft.source.Address || asset != draft.input {
 			return intentsFlow{}, ipc.NewRequestError("INTENTS_STATE_INVALID")
 		}
-		reservation, err := c.accountPaymentReservationAt(epoch, account)
+		reservation, err := c.swapPaymentReservationAt(epoch, account)
 		if err != nil {
 			return intentsFlow{}, ipc.NewRequestError("PAYMENT_PENDING_UNAVAILABLE")
 		}

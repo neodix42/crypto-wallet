@@ -19,6 +19,7 @@ func TestAutomaticDeleteUnstartedBlockedAttemptPreservesOriginalReservation(t *t
 		t.Run(state, func(t *testing.T) {
 			c, api, adapter, path := automaticCoordinator(t)
 			quote := automaticQuote(t, c)
+			adapter.receiptState = "UNKNOWN" // The original remains unresolved after its permitted read.
 			flow := c.automaticSwap
 			plan := flow.plan
 			plan.ID, plan.Nonce = "older-original-payment", "42"
@@ -40,6 +41,25 @@ func TestAutomaticDeleteUnstartedBlockedAttemptPreservesOriginalReservation(t *t
 				if step.OperationID != "" {
 					t.Fatal("blocked attempt created an original operation", step)
 				}
+			}
+			var checked journal.Operation
+			if err := c.childCallAt(c.epoch, "operation", map[string]string{"id": plan.ID}, &checked); err != nil {
+				t.Fatal(err)
+			}
+			immutable := checked
+			immutable.State, immutable.Receipt = original.State, original.Receipt
+			wantOriginal, _ := json.Marshal(original)
+			gotOriginal, _ := json.Marshal(immutable)
+			if !bytes.Equal(wantOriginal, gotOriginal) {
+				t.Fatal("explicit Execute's original-status check changed the plan, digest or signed bytes")
+			}
+			eligible := state == "SUBMITTING" || state == "SUBMITTED" || state == "UNKNOWN" || state == "REORGED"
+			if eligible {
+				if adapter.reconciles != 1 || checked.State != "UNKNOWN" || checked.Receipt == nil || checked.Receipt.Identity != original.Signed.Identity || checked.Receipt.State != "UNKNOWN" {
+					t.Fatal("explicit Execute did not retain the checked unresolved original")
+				}
+			} else if adapter.reconciles != 0 || checked.State != original.State || checked.Receipt != nil {
+				t.Fatal("unsigned or never-submitted original was automatically checked or changed")
 			}
 			if state == "REORGED" {
 				if cancelled := automaticCall(t, c, "exchangeAutomaticSwapCancel", quote.ID); cancelled.State != "CANCELLED" {
@@ -75,10 +95,13 @@ func TestAutomaticDeleteUnstartedBlockedAttemptPreservesOriginalReservation(t *t
 			if err = c.childCallAt(c.epoch, "operation", map[string]string{"id": plan.ID}, &retained); err != nil {
 				t.Fatal(err)
 			}
-			want, _ := json.Marshal(original)
+			want, _ := json.Marshal(checked)
 			got, _ := json.Marshal(retained)
 			if !bytes.Equal(want, got) {
-				t.Fatal("discard or fresh attempt rewrote the older signed/unsigned operation")
+				t.Fatal("discard or fresh attempt rewrote the checked older signed/unsigned original")
+			}
+			if eligible && adapter.reconciles != 2 || !eligible && adapter.reconciles != 0 {
+				t.Fatal("fresh Execute replayed an operation or skipped its exact original read")
 			}
 		})
 	}

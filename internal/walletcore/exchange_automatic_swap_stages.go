@@ -138,7 +138,7 @@ func (c *core) beginAutomaticSwapAt(epoch uint64, flow *automaticSwapFlow) {
 		c.automaticSwapFailure(epoch, flow, ipc.NewRequestError("EXCHANGE_WITHDRAW_UNAVAILABLE"))
 		return
 	}
-	reservation, err := c.accountPaymentReservationAt(epoch, flow.plan.Account)
+	reservation, err := c.swapPaymentReservationAt(epoch, flow.plan.Account)
 	if err != nil {
 		c.automaticSwapFailure(epoch, flow, ipc.NewRequestError("PAYMENT_PENDING_UNAVAILABLE"))
 		return

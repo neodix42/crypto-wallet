@@ -18,6 +18,7 @@ type swapPendingUI struct {
 	expectedID      string
 	expectedManaged string
 	response        pendingPaymentResponse
+	lastObserved    *journal.Operation
 	reason          string
 }
 
@@ -107,6 +108,8 @@ func (a *App) applySwapPending(accountID string, response pendingPaymentResponse
 	if response.Operation != nil {
 		pending.expectedID = response.Operation.Plan.ID
 		pending.expectedManaged = response.ManagedIntents
+		copy := *response.Operation
+		pending.lastObserved = &copy
 	}
 	if response.Operation == nil {
 		pending.reason = "This wallet has no unresolved local payment. Request a fresh quote before reviewing another swap."
@@ -126,12 +129,21 @@ func (a *App) swapPendingNodes(kind string, pending *swapPendingUI) []webui.Node
 	if pending.reason != "" {
 		nodes = append(nodes, label(pending.reason))
 	}
+	if pending.response.Operation == nil && pending.lastObserved != nil && owned && a.walletHistoryOperation(account, *pending.lastObserved) {
+		nodes = append(nodes, label("Last checked original payment"), label(a.pendingSummary(*pending.lastObserved)))
+	}
 	if op := pending.response.Operation; op != nil && owned && a.validPendingOriginal(account, pending.response, op.Plan.ID) {
 		nodes = append(nodes, label(a.pendingSummary(*op)))
 		if workflow := pending.response.ManagedIntents; workflow != "" {
 			nodes = append(nodes, label("Near intents workflow: "+workflow))
 		}
-		nodes = append(nodes, a.button("swapPendingResolve/"+kind, "Open / resolve original payment", a.busy || a.state.Locked || !a.state.RecoveryConfirmed))
+		if swapPendingStatusEligible(op.State) {
+			nodes = append(nodes, a.button("swapPendingCheck/"+kind, "Check original transaction status", a.busy || a.state.Locked || !a.state.RecoveryConfirmed))
+		} else if op.State == "PREPARED" || op.State == "AWAITING_CONFIRMATION" {
+			nodes = append(nodes, a.button("swapPendingResolve/"+kind, "Resolve original unsigned payment", a.busy || a.state.Locked || !a.state.RecoveryConfirmed))
+		} else {
+			nodes = append(nodes, label("The original signed payment has not reached a state eligible for a read-only status check. It remains recorded; this page does not sign or broadcast it."))
+		}
 	}
 	nodes = append(nodes, a.button("swapPendingRefresh/"+kind, "Refresh original pending payment", a.busy || !owned || a.state.Locked || !a.state.RecoveryConfirmed))
 	return nodes
@@ -139,7 +151,7 @@ func (a *App) swapPendingNodes(kind string, pending *swapPendingUI) []webui.Node
 
 func (a *App) swapPendingAction(id, value string) bool {
 	action, kind, ok := strings.Cut(id, "/")
-	if !ok || action != "swapPendingResolve" && action != "swapPendingRefresh" {
+	if !ok || action != "swapPendingResolve" && action != "swapPendingRefresh" && action != "swapPendingCheck" {
 		return false
 	}
 	var pending *swapPendingUI
@@ -157,13 +169,30 @@ func (a *App) swapPendingAction(id, value string) bool {
 		return true
 	}
 	expectedID := pending.expectedID
-	if action == "swapPendingResolve" {
-		if expectedID != "" && pending.response.Operation != nil && a.validPendingOriginal(account, pending.response, expectedID) {
+	original := pending.response.Operation
+	checkStatus := action == "swapPendingCheck" || action == "swapPendingResolve" && original != nil && swapPendingStatusEligible(original.State)
+	if action == "swapPendingResolve" && !checkStatus {
+		if expectedID != "" && original != nil && (original.State == "PREPARED" || original.State == "AWAITING_CONFIRMATION") && a.validPendingOriginal(account, pending.response, expectedID) {
 			a.openOriginalPendingPayment(account.ID, expectedID)
 		}
 		return true
 	}
-	a.workWithFeedback("Reading the original pending payment…", func(g uint64) (func(), error) {
+	if checkStatus && (expectedID == "" || original == nil || !swapPendingStatusEligible(original.State) || !a.validPendingOriginal(account, pending.response, expectedID)) {
+		return true
+	}
+	title := "Reading the original pending payment…"
+	if checkStatus {
+		title = "Checking the original transaction status…"
+	}
+	a.workWithFeedback(title, func(g uint64) (func(), error) {
+		var receipt model.Receipt
+		var checkErr error
+		if checkStatus {
+			checkErr = a.callAt(g, "reconcile", map[string]string{"id": expectedID}, &receipt)
+			if checkErr == nil && !validSwapPendingReceipt(*original, receipt) {
+				checkErr = ipc.NewRequestError("PROVIDER_INVALID_RESPONSE")
+			}
+		}
 		response, readErr := a.readSwapPending(g, account.ID)
 		return func() {
 			var current **swapPendingUI
@@ -177,13 +206,34 @@ func (a *App) swapPendingAction(id, value string) bool {
 				return
 			}
 			// A different operation cannot silently replace the explicitly selected one.
-			if readErr == nil && response.Operation != nil && !a.validPendingOriginal(account, response, expectedID) {
+			if readErr == nil && !a.validPendingOriginal(account, response, expectedID) {
 				readErr = ipc.NewRequestError("PAYMENT_PENDING_UNAVAILABLE")
 			}
 			*current = a.applySwapPending(account.ID, response, readErr)
+			if (*current).lastObserved == nil {
+				(*current).lastObserved = pending.lastObserved
+			}
+			if checkStatus && checkErr == nil && (*current).lastObserved != nil {
+				copy := *(*current).lastObserved
+				copy.State = receipt.State
+				copy.Receipt = &model.Receipt{Identity: receipt.Identity, State: receipt.State}
+				(*current).lastObserved = &copy
+			}
 			if expectedID != "" {
 				(*current).expectedID = expectedID
 				(*current).expectedManaged = pending.expectedManaged
+			}
+			if checkStatus {
+				if checkErr != nil {
+					(*current).reason = "The original transaction status could not be verified. " + safeError(checkErr) + " No payment was signed or broadcast."
+				} else if readErr != nil {
+					(*current).reason = "The original transaction status was read, but its wallet reservation could not be verified. Refresh the saved details before continuing. No payment was signed or broadcast."
+				} else if journal.Terminal(receipt.State) && response.Operation == nil {
+					(*current).reason = "Original transaction status: " + receipt.State + ". Its wallet reservation is released. Review your new swap when ready; no new payment was prepared or sent by this check."
+				} else {
+					(*current).reason = "Original transaction status: " + receipt.State + ". Its reservation remains unresolved. No payment was signed or broadcast."
+				}
+				a.refreshWalletLocalHistory(account.ID)
 			}
 		}, nil
 	}, nil)
@@ -204,4 +254,25 @@ func (a *App) openOriginalPendingPayment(accountID, expectedID string) {
 		return
 	}
 	a.resolvePendingPaymentMode(account, nil, a.planRevision, expectedID, true)
+}
+
+// These states already have a possible on-chain outcome. A check reads only the
+// original identity; signed-but-unsent bytes never acquire retry authority here.
+func swapPendingStatusEligible(state string) bool {
+	switch state {
+	case "SUBMITTING", "SUBMITTED", "UNKNOWN", "REORGED":
+		return true
+	}
+	return false
+}
+
+func validSwapPendingReceipt(original journal.Operation, receipt model.Receipt) bool {
+	if receipt.Identity == "" || !historyText(receipt.Identity, 512) || original.Receipt != nil && original.Receipt.Identity != "" && receipt.Identity != original.Receipt.Identity {
+		return false
+	}
+	switch receipt.State {
+	case "CONFIRMED", "FAILED", "REPLACED", "SUBMITTED", "UNKNOWN", "REORGED":
+		return true
+	}
+	return false
 }
