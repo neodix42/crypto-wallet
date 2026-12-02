@@ -1,5 +1,9 @@
 # Resume an Automatic Swap
 
+If the first deposit stage stops with `PAYMENT_PENDING`, resolve the paying
+wallet's original operation before estimating another swap. Deleting the blocked
+attempt does not clear that older payment. [Pending payment recovery](SWAP_PENDING_RECOVERY.md).
+
 Automatic Swap distinguishes an original on-chain payment from Bybit's credited
 deposit record. A confirmation email and an exchange balance do not identify the
 exact credited payment. The app matches the checked transaction, coin, network,

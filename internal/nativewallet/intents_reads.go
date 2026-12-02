@@ -178,6 +178,7 @@ func (a *App) startIntentsRead(kind string, user bool) {
 				}
 				if err == nil {
 					r.result = &flow
+					r.pending = nil
 					r.uncertain = false
 					r.reason = ""
 					r.openingWorkflow = ""
@@ -269,7 +270,9 @@ func (a *App) startIntentsRead(kind string, user bool) {
 				}
 				if err == nil {
 					r.result = &flow
+					r.pending = nil
 					r.uncertain = false
+					r.reason = ""
 				}
 			case "status":
 				r.statusChecked = time.Now()
@@ -281,6 +284,7 @@ func (a *App) startIntentsRead(kind string, user bool) {
 				}
 				if err == nil {
 					r.result = &flow
+					r.pending = nil
 					r.uncertain = false
 					r.reason = ""
 				}

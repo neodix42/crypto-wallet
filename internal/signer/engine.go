@@ -13,6 +13,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/decred/dcrd/chaincfg/v3"
@@ -63,6 +64,7 @@ type Engine struct {
 	intentsVerify            func([]byte) (oneclick.QuoteResponse, error) // trusted Go test seam; never IPC-configurable
 	intentsNow               func() time.Time
 	intentsSigningAuth       *intentsSigningAuthorization
+	signingInProgress        atomic.Bool // retained across Lock until the current Sign returns
 }
 type Snapshot struct {
 	Locked             bool                      `json:"locked"`
@@ -794,6 +796,10 @@ func (e *Engine) canAuthorize() bool {
 }
 
 func (e *Engine) Sign(id string) (model.Signed, error) {
+	if !e.signingInProgress.CompareAndSwap(false, true) {
+		return model.Signed{}, ErrDenied
+	}
+	defer e.signingInProgress.Store(false)
 	if !e.canAuthorize() {
 		return model.Signed{}, ErrDenied
 	}
@@ -801,6 +807,8 @@ func (e *Engine) Sign(id string) (model.Signed, error) {
 	if intentErr != nil {
 		return model.Signed{}, intentErr
 	}
+	signingOwner := e.data
+	signingEnvironment := e.Environment
 	intentCapability := e.intentsSigningAuth
 	if intent != nil {
 		if intentCapability == nil || intentCapability.id != id {
@@ -825,6 +833,10 @@ func (e *Engine) Sign(id string) (model.Signed, error) {
 			return model.Signed{}, err
 		}
 	}
+	// Capture the original authorization path before any native callback can
+	// revoke or replace mutable capabilities. Ordinary recovery revocation still
+	// cancels its exact unsigned review; it never permits signing.
+	ordinarySigning := intent == nil && deposit == nil && e.automaticDepositSigning == nil
 	for i := range e.data.Operations {
 		o := &e.data.Operations[i]
 		if o.Plan.ID != id {
@@ -895,7 +907,7 @@ func (e *Engine) Sign(id string) (model.Signed, error) {
 		accepted := false
 		if e.automaticDepositSigning != nil {
 			if deposit == nil || !e.automaticDepositApproved(e.automaticDepositSigning, p) {
-				return model.Signed{}, ErrDenied
+				return model.Signed{}, e.rejectUnsignedSigning(signingOwner, signingEnvironment, p, depositGeneration, approvedIntent, ordinarySigning, ErrDenied)
 			}
 			accepted = true
 		} else {
@@ -904,36 +916,35 @@ func (e *Engine) Sign(id string) (model.Signed, error) {
 		if deposit != nil {
 			current, err := e.bybitDepositOperation(deposit, "AWAITING_CONFIRMATION", depositGeneration)
 			if err != nil {
-				return model.Signed{}, err
+				return model.Signed{}, e.rejectUnsignedSigning(signingOwner, signingEnvironment, p, depositGeneration, approvedIntent, ordinarySigning, err)
 			}
 			o = current
 		}
 		if intentCapability != nil {
 			current, err := e.intentsAuthorizationOperation(intentCapability, "AWAITING_CONFIRMATION", depositGeneration)
 			if err != nil {
-				return model.Signed{}, err
+				return model.Signed{}, e.rejectUnsignedSigning(signingOwner, signingEnvironment, p, depositGeneration, approvedIntent, ordinarySigning, err)
 			}
 			o = current
 		}
 		if !accepted {
-			o.State = "CANCELLED"
-			return model.Signed{}, e.cancelError()
+			return model.Signed{}, e.rejectUnsignedSigning(signingOwner, signingEnvironment, p, depositGeneration, approvedIntent, ordinarySigning, ErrDenied)
 		}
-		if !e.canAuthorize() {
-			return model.Signed{}, e.cancelOperation(o)
+		if !e.canAuthorize() || e.data != signingOwner {
+			return model.Signed{}, e.rejectUnsignedSigning(signingOwner, signingEnvironment, p, depositGeneration, approvedIntent, ordinarySigning, ErrDenied)
 		}
 		if deposit == nil && intentCapability == nil {
 			in, err := e.UI.Input(passwordTitle, "Storage password")
-			if err != nil {
-				return model.Signed{}, e.cancelOperation(o)
-			}
 			defer wipeInputs(in)
+			if err != nil {
+				return model.Signed{}, e.rejectUnsignedSigning(signingOwner, signingEnvironment, p, depositGeneration, approvedIntent, ordinarySigning, ErrDenied)
+			}
 			if len(in) != 1 || !hmac.Equal(in[0], e.password) {
-				return model.Signed{}, e.cancelOperation(o)
+				return model.Signed{}, e.rejectUnsignedSigning(signingOwner, signingEnvironment, p, depositGeneration, approvedIntent, ordinarySigning, ErrDenied)
 			}
 		}
-		if p.Expires <= time.Now().Unix() || !e.canAuthorize() || journal.Digest(p) != o.Digest || journal.Digest(o.Plan) != o.Digest {
-			return model.Signed{}, e.cancelOperation(o)
+		if p.Expires <= time.Now().Unix() || !e.canAuthorize() || e.data != signingOwner || journal.Digest(p) != o.Digest || journal.Digest(o.Plan) != o.Digest {
+			return model.Signed{}, e.rejectUnsignedSigning(signingOwner, signingEnvironment, p, depositGeneration, approvedIntent, ordinarySigning, ErrDenied)
 		}
 		if intent != nil {
 			current, _, checkErr := e.intentsSigning(id)
@@ -984,24 +995,97 @@ func (e *Engine) Sign(id string) (model.Signed, error) {
 	return model.Signed{}, ErrDenied
 }
 
-// CancelPrepared releases only an unsigned plan which has not entered native
-// authorization. Signed, ambiguous and in-flight records retain reservations.
+// This is used only at rejected approval checks before seed access or signing.
+// Release that exact unsigned reservation, never an operation from a replaced
+// wallet, an altered plan, a signed outcome or an uncertain encrypted write.
+func (e *Engine) rejectUnsignedSigning(owner *vault.Data, environment string, plan model.Plan, generation uint64, binding []byte, ordinary bool, cause error) error {
+	if owner == nil || e.data != owner || e.Environment != environment || e.persistFailed || !ordinary && !e.data.RecoveryConfirmed || e.data.Generation != generation || !e.currentSigningAccount(plan.Account) {
+		return cause
+	}
+	if len(binding) != 0 {
+		found := false
+		for _, record := range e.data.Intents {
+			if record.Binding.PaymentID == plan.ID {
+				current, err := json.Marshal(record.Binding)
+				if err != nil || !bytes.Equal(current, binding) || !e.currentSigningAccount(record.Binding.Source) || !e.currentSigningAccount(record.Binding.Target) {
+					return cause
+				}
+				found = true
+			}
+		}
+		if !found {
+			return cause
+		}
+	}
+	if cap := e.bybitDepositSigning; cap != nil {
+		if e.data.Exchange == nil || e.data.Exchange != cap.exchange || e.data.Environment != cap.environment || e.data.Exchange.Selected() != "bybit" {
+			return cause
+		}
+		credential := e.data.Exchange.Credential("bybit")
+		if credential == nil || credential.Endpoint != cap.endpoint || vault.ExchangeCredentialID(credential) != cap.credential {
+			return cause
+		}
+	}
+	digest := journal.Digest(plan)
+	for i := range e.data.Operations {
+		op := &e.data.Operations[i]
+		if op.Plan.ID != plan.ID {
+			continue
+		}
+		if op.State != "AWAITING_CONFIRMATION" || op.Signed != nil || op.Receipt != nil {
+			return cause
+		}
+		if op.Digest != digest || journal.Digest(op.Plan) != digest {
+			// Preserve the last durable original and quarantine corrupted
+			// in-memory approval data without attempting an encrypted rewrite.
+			e.Lock()
+			return cause
+		}
+		if err := op.Transition("CANCELLED"); err != nil {
+			return err
+		}
+		if err := e.persist(); err != nil {
+			return err
+		}
+		return cause
+	}
+	return cause
+}
+
+func (e *Engine) currentSigningAccount(original model.Account) bool {
+	account, err := e.account(original.ID)
+	account.Hidden, original.Hidden = false, false
+	current, currentErr := json.Marshal(account)
+	want, wantErr := json.Marshal(original)
+	return err == nil && currentErr == nil && wantErr == nil && bytes.Equal(current, want)
+}
+
+// CancelPrepared explicitly releases an unsigned preview or a stale unsigned
+// approval after Sign has returned. Live authorization, signed, ambiguous and
+// uncertain-write records always retain their original reservations.
 func (e *Engine) CancelPrepared(id string) error {
+	if !e.signingInProgress.CompareAndSwap(false, true) {
+		return ErrDenied
+	}
+	defer e.signingInProgress.Store(false)
 	if e.data == nil || e.persistFailed {
 		return ErrDenied
 	}
 	for i := range e.data.Operations {
 		o := &e.data.Operations[i]
 		if o.Plan.ID == id {
+			if !e.currentSigningAccount(o.Plan.Account) || o.Signed != nil || o.Receipt != nil || journal.Digest(o.Plan) != o.Digest {
+				return ErrDenied
+			}
 			if o.State == "CANCELLED" {
-				if _, err := e.account(o.Plan.Account.ID); err != nil || o.Signed != nil || journal.Digest(o.Plan) != o.Digest {
-					return ErrDenied
-				}
 				// A previous denied/cancelled approval already durably released
 				// this exact unsigned operation. Acknowledge it without a rewrite.
 				return nil
 			}
-			if o.State != "PREPARED" || o.Signed != nil {
+			if o.State != "PREPARED" && o.State != "AWAITING_CONFIRMATION" {
+				return ErrDenied
+			}
+			if o.State == "AWAITING_CONFIRMATION" && (e.intentsSigningAuth != nil || e.bybitDepositSigning != nil || e.automaticDepositSigning != nil || e.automaticPreparing != nil || e.automaticSwap != nil || e.bybitDepositPreparations[id] != nil) {
 				return ErrDenied
 			}
 			if err := o.Transition("CANCELLED"); err != nil {

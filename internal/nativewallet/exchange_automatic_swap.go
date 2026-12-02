@@ -35,6 +35,7 @@ type bybitAutomaticSwapResult struct {
 }
 
 type bybitAutomaticSwapUI struct {
+	pending                     *swapPendingUI
 	result                      *bybitAutomaticSwapResult
 	generation, revision        uint64
 	starting, checking, driving bool
@@ -168,6 +169,7 @@ func (a *App) bybitAutomaticSwapField(key, value string) bool {
 	a.fields[key] = value
 	r.revision++
 	r.result, r.reason = nil, ""
+	r.pending = nil
 	if key == "autoSwapAccount" {
 		delete(a.fields, "autoSwapSourceAsset")
 		delete(a.fields, "autoSwapTargetAsset")
@@ -272,6 +274,7 @@ func (a *App) bybitAutomaticSwapPage() []webui.Node {
 		nodes = append(nodes, label(markets.catalogueReason))
 	}
 	nodes = append(nodes, a.button("autoSwapQuote", "Estimate swap", !connected || locked || !valid || !positive || !validSlippage))
+	nodes = append(nodes, a.swapPendingNodes("bybit", r.pending)...)
 	if r.result == nil {
 		return nodes
 	}
@@ -423,6 +426,7 @@ func (a *App) bybitAutomaticSwapAction(id string) bool {
 		revision := r.revision
 		endpoint := a.exchangeEndpoint()
 		r.result, r.reason = nil, ""
+		r.pending = nil
 		a.work("Estimate automatic Bybit swap", func(g uint64) (func(), error) {
 			var result bybitAutomaticSwapResult
 			err := a.callAt(g, "exchangeAutomaticSwapQuote", body, &result)
@@ -473,17 +477,41 @@ func (a *App) automaticSwapCall(method, title string, advance bool) {
 	r.checking = true
 	r.lastTick = time.Now()
 	var result bybitAutomaticSwapResult
+	handledPending := false
 	a.workWithFeedback(title, func(g uint64) (func(), error) {
 		err := a.callAt(g, method, map[string]string{"id": prior.ID}, &result)
 		destination := wizardDestination{AccountID: prior.TargetAccountID, AssetID: prior.TargetAssetID, Address: prior.ReturnAddress, Network: prior.WithdrawalNetwork, Chain: prior.WithdrawalChain}
 		if err == nil && (result.ID != prior.ID || result.OriginalDepositID != prior.OriginalDepositID || result.Symbol != prior.Symbol || result.Side != prior.Side || !validAutomaticSwapResult(result, prior.SourceAccountID, prior.SourceAssetID, prior.TargetAssetID, destination)) {
 			err = ipc.NewRequestError("PROVIDER_INVALID_RESPONSE")
 		}
+		pendingGuard := ipc.PublicErrorCode(err) == "PAYMENT_PENDING" && method == "exchangeAutomaticSwapExecute"
+		if err == nil && result.Code == "PAYMENT_PENDING" && automaticSwapHasNoOriginal(result) {
+			pendingGuard = true
+		}
+		if pendingGuard {
+			handledPending = true
+			response, readErr := a.readSwapPending(g, prior.SourceAccountID)
+			return func() {
+				if a.autoSwap != r {
+					return
+				}
+				if err == nil {
+					r.result = &result
+				} else {
+					r.result = nil // A known pre-deposit refusal consumes the UI estimate.
+					r.revision++
+				}
+				r.driving, r.uncertain = false, false
+				r.pending = a.applySwapPending(prior.SourceAccountID, response, readErr)
+				r.reason = "An earlier payment reserves this source wallet. Open its original record before starting another deposit."
+			}, nil
+		}
 		return func() {
 			if a.autoSwap != r {
 				return
 			}
 			r.result, r.generation, r.reason, r.uncertain = &result, g, "", false
+			r.pending = nil
 			if advance {
 				r.driving = result.Code == "" && (result.State == "RUNNING" || result.State == "WAITING")
 			} else if result.Code != "" || result.State != "RUNNING" && result.State != "WAITING" {
@@ -498,6 +526,10 @@ func (a *App) automaticSwapCall(method, title string, advance bool) {
 		}
 		r.starting, r.checking = false, false
 		r.lastTick = time.Now()
+		if handledPending {
+			r.driving, r.uncertain = false, false
+			return
+		}
 		if err != nil {
 			r.driving = false
 			r.uncertain = true
@@ -533,4 +565,18 @@ func (a *App) nextBybitAutomaticSwap() bool {
 	}
 	a.automaticSwapCall("exchangeAutomaticSwapTick", "Continue automatic Bybit swap", true)
 	return true
+}
+
+// Only the pre-deposit reservation guard can prove that this attempt made no
+// original payment. A later-stage failure retains its ordinary uncertainty.
+func automaticSwapHasNoOriginal(result bybitAutomaticSwapResult) bool {
+	if result.Stage != 1 || result.Progress != 0 || result.OriginalDepositID != "" || len(result.Steps) != 5 {
+		return false
+	}
+	for _, step := range result.Steps {
+		if step.OperationID != "" {
+			return false
+		}
+	}
+	return result.State == "STOPPED" || result.State == "CANCELLED"
 }

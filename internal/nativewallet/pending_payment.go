@@ -96,6 +96,10 @@ func (a *App) resolvePendingPayment(account model.Account, draft *model.Transfer
 }
 
 func (a *App) resolvePendingPaymentExpected(account model.Account, draft *model.Transfer, revision uint64, expectedID string) {
+	a.resolvePendingPaymentMode(account, draft, revision, expectedID, expectedID != "")
+}
+
+func (a *App) resolvePendingPaymentMode(account model.Account, draft *model.Transfer, revision uint64, expectedID string, explicit bool) {
 	if a.closed || a.state.Locked || !a.state.RecoveryConfirmed || a.busy || a.active != "wallet/"+account.ID {
 		return
 	}
@@ -107,7 +111,7 @@ func (a *App) resolvePendingPaymentExpected(account model.Account, draft *model.
 		var response pendingPaymentResponse
 		err := a.callAt(g, "pendingPayment", map[string]string{"accountId": account.ID}, &response)
 		return func() {
-			if response.Operation != nil && (!a.walletHistoryOperation(account, *response.Operation) || journal.Terminal(response.Operation.State) || expectedID != "" && response.Operation.Plan.ID != expectedID) {
+			if !a.validPendingOriginal(account, response, expectedID) {
 				invalidOperation = true
 				return
 			}
@@ -133,20 +137,33 @@ func (a *App) resolvePendingPaymentExpected(account model.Account, draft *model.
 			}
 			return
 		}
+		if explicit {
+			a.rememberPendingObservation(*operation)
+		}
 		if managedIntents != "" {
-			a.openManagedIntents(managedIntents, *operation)
+			if explicit {
+				a.resolveManagedIntentsPending(managedIntents, *operation, revision)
+			} else {
+				a.openManagedIntents(managedIntents, *operation)
+			}
 			return
 		}
-		if operation.State == "PREPARED" {
+		if operation.State == "PREPARED" || explicit && operation.State == "AWAITING_CONFIRMATION" {
 			plan := operation.Plan
-			if expectedID != "" {
-				cancelChoice, e := newPendingChoice("Cancel unsigned preview", "Cancel only this original unsigned preview. Nothing is signed or broadcast; the saved record remains.")
+			if expectedID != "" || explicit {
+				cancelLabel := "Cancel unsigned preview"
+				cancelSummary := "Cancel only this original unsigned preview. Nothing is signed or broadcast; the saved record remains."
+				if operation.State == "AWAITING_CONFIRMATION" {
+					cancelLabel = "Cancel unsigned approval"
+					cancelSummary = "Cancel only this original unsigned approval. The signer refuses cancellation while an approval is still active or signed bytes exist."
+				}
+				cancelChoice, e := newPendingChoice(cancelLabel, cancelSummary)
 				if e != nil {
 					return
 				}
 				choices := []uiprompt.PendingChoice{}
 				reviewID := ""
-				if plan.Expires > time.Now().Unix() {
+				if operation.State == "PREPARED" && plan.Expires > time.Now().Unix() {
 					review, e := newPendingChoice("Review original payment", "Open the exact original approval and current-password dialog. No replacement payment is prepared.")
 					if e != nil {
 						return
@@ -283,8 +300,9 @@ func (a *App) pendingPaymentEvent(kind, id string) bool {
 	}
 	account, ok := a.account(id)
 	if ok && !a.state.Locked && a.state.RecoveryConfirmed && !a.busy && a.active == "wallet/"+id {
-		a.forcePendingPayments(account.ID)
-		a.nextPendingPayments()
+		if !account.Hidden {
+			a.resolvePendingPaymentMode(account, nil, a.planRevision, "", true)
+		}
 	}
 	return true
 }

@@ -8,6 +8,21 @@ type automaticSwapDeleteResult struct {
 	Deleted    bool   `json:"deleted"`
 }
 
+// A failed preflight can stop before the signer creates a workflow or payment.
+// Discarding that session-local attempt must never cancel the older operation
+// that blocked it, or stand in for archiving an operation-bearing workflow.
+func automaticSwapUnstartedAttempt(flow *automaticSwapFlow) bool {
+	if flow.workflowID != "" || flow.active.Load() || !flow.grantExpiry.IsZero() || flow.recoverDeposit || flow.view.OriginalDepositID != "" || flow.view.Stage != 1 || flow.view.Progress != 0 || flow.view.State != "STOPPED" && flow.view.State != "CANCELLED" || len(flow.view.Steps) != 5 || len(flow.view.BalanceChecks) != 0 || flow.inputBudget != "" || flow.outputBudget != "" {
+		return false
+	}
+	for i, step := range flow.view.Steps {
+		if step.Number != i+1 || step.OperationID != "" || i == 0 && step.State != "stopped" || i > 0 && step.State != "pending" {
+			return false
+		}
+	}
+	return true
+}
+
 func (c *core) deleteAutomaticSwapAt(epoch uint64, id string) (automaticSwapDeleteResult, error) {
 	result := automaticSwapDeleteResult{ID: id}
 	c.mu.Lock()
@@ -30,8 +45,25 @@ func (c *core) deleteAutomaticSwapAt(epoch uint64, id string) (automaticSwapDele
 		defer flow.mu.Unlock()
 		matched = flow.epoch == epoch && (flow.view.ID == id || flow.workflowID == id)
 		if matched {
-			if flow.workflowID == "" || flow.view.State == "QUOTED" || flow.view.State == "COMPLETED" {
+			if flow.deleted || flow.view.State == "QUOTED" || flow.view.State == "COMPLETED" {
 				return result, ipc.NewRequestError("EXCHANGE_STATE_INVALID")
+			}
+			if flow.workflowID == "" {
+				if !automaticSwapUnstartedAttempt(flow) {
+					return result, ipc.NewRequestError("EXCHANGE_STATE_INVALID")
+				}
+				c.mu.Lock()
+				if !c.active || c.epoch != epoch || c.automaticSwap != flow {
+					c.mu.Unlock()
+					return result, ipc.NewRequestError("EXCHANGE_STATE_INVALID")
+				}
+				flow.cancelSequence.Add(1)
+				flow.cancelled.Store(true)
+				flow.deleted = true
+				c.automaticSwap = nil
+				c.mu.Unlock()
+				result.WorkflowID, result.Deleted = id, true
+				return result, nil
 			}
 			workflowID = flow.workflowID
 			flow.cancelSequence.Add(1)

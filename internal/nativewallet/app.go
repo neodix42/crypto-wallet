@@ -1270,6 +1270,9 @@ func (a *App) event(e webui.Event) {
 	if a.busy {
 		return
 	}
+	if a.swapPendingAction(e.ID, e.Value) {
+		return
+	}
 	if a.intentsAction(e.ID, e.Value) {
 		return
 	}
@@ -2090,9 +2093,8 @@ func (a *App) walletPage(account model.Account) webui.Page {
 		}
 		page.Nodes = append(page.Nodes, a.paymentFeeNodes(account)...)
 		page.Nodes = append(page.Nodes, a.button("prepare/"+account.ID, "Send payment", !a.state.RecoveryConfirmed || !validation.RecipientValid || !validation.AmountValid))
-		if a.hasPendingPayment(account) {
-			page.Nodes = append(page.Nodes, a.button("pendingPayment/"+account.ID, "Check pending payment", !a.state.RecoveryConfirmed))
-		}
+		// A reservation may be older than the displayed history page.
+		page.Nodes = append(page.Nodes, a.button("pendingPayment/"+account.ID, "Check pending payment", !a.state.RecoveryConfirmed))
 	}
 	if account.Family == "evm" || account.Family == "near" || len(network.Assets) > 1 {
 		page.Nodes = append(page.Nodes, a.walletAssets(account, asset)...)

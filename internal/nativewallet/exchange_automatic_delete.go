@@ -127,6 +127,7 @@ func (a *App) deletePendingAutomaticSwap(id string) {
 			r.saved.updateUnavailableReason()
 			if r.result != nil && (r.result.ID == id || r.result.ID == result.WorkflowID || sameAutomaticSwapOriginal(selectedCopy, *r.result)) {
 				r.result, r.driving, r.uncertain, r.reason = nil, false, false, ""
+				r.pending = nil
 				delete(a.fields, "autoSwapOriginalDeposit")
 			}
 			r.revision++

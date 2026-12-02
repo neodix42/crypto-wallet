@@ -12,6 +12,7 @@ import (
 )
 
 type intentsUI struct {
+	pending                                    *swapPendingUI
 	revision, serial                           uint64
 	cancel                                     context.CancelFunc
 	loading                                    bool
@@ -145,6 +146,7 @@ func (a *App) intentsAction(id, value string) bool {
 		a.stopIntentsReads()
 		r := a.intentsData()
 		r.result = nil
+		r.pending = nil
 		r.openingWorkflow, r.openingOperation = "", nil
 		r.uncertain = false
 		r.reason = ""
@@ -191,6 +193,7 @@ func (a *App) intentsField(key, value string) bool {
 	r := a.intentsData()
 	r.revision++
 	r.result = nil
+	r.pending = nil
 	r.openingWorkflow, r.openingOperation = "", nil
 	r.reason = ""
 	delete(r.readReasons, "quote")
@@ -253,10 +256,24 @@ func (a *App) reviewIntents() {
 		return
 	}
 	original := *r.result
+	r.pending = nil
 	r.uncertain = true
 	a.workWithFeedback("Review Near intents swap", func(generation uint64) (func(), error) {
 		var out intentsFlow
 		if err := a.callAt(generation, "intentsReview", map[string]string{"id": original.ID}, &out); err != nil {
+			if ipc.PublicErrorCode(err) == "PAYMENT_PENDING" {
+				response, readErr := a.readSwapPending(generation, original.SourceAccountID)
+				return func() {
+					if a.intents != r {
+						return
+					}
+					r.result = nil // A new review requires a fresh quote after resolving this original.
+					r.uncertain = false
+					r.reason = "An earlier payment reserves this source wallet. Resolve its original record, then request a fresh quote."
+					r.pending = a.applySwapPending(original.SourceAccountID, response, readErr)
+					r.revision++
+				}, nil
+			}
 			return nil, err
 		}
 		return func() {
@@ -306,6 +323,7 @@ func (a *App) openSavedIntents(id string) {
 			a.stopIntentsReads()
 			copy := saved
 			r.result = &copy
+			r.pending = nil
 			r.openingWorkflow, r.openingOperation = "", nil
 			r.uncertain = false
 			r.reason = ""
@@ -386,6 +404,7 @@ func (a *App) intentsPage() []webui.Node {
 			nodes = append(nodes, label(reason))
 		}
 	}
+	nodes = append(nodes, a.swapPendingNodes("intents", r.pending)...)
 	if r.openingWorkflow != "" {
 		nodes = append(nodes, a.button("intentsStatus", "Check original swap status", locked || r.loading))
 	}

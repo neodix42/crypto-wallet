@@ -1,5 +1,9 @@
 # Wallet-to-wallet Near intents swaps
 
+For `PAYMENT_PENDING`, use the original-payment panel to identify and resolve the
+paying wallet's saved operation. [Pending payment recovery](SWAP_PENDING_RECOVERY.md)
+describes unsigned cancellation and original-only status checks.
+
 Open **Near intents** in the main window's top-right header, beside Import.
 The page is independent of Exchange and preserves the selected Main/Imported
 wallet. Use existing owned paying, receiving and refund wallets; a BTC-to-ETH

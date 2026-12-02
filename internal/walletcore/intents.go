@@ -306,6 +306,24 @@ func (c *core) reviewIntents(ctx context.Context, epoch uint64, s *intentsSessio
 	if draft == nil || draft.started || draft.view.ExpiresAt <= c.intentsClock().Unix() {
 		return intentsFlow{}, ipc.NewRequestError("INTENTS_QUOTE_EXPIRED")
 	}
+	// A known earlier reservation must not consume this dry preview or allocate
+	// an executable deposit address. This lookup never reconciles or cancels it.
+	{
+		account, asset, _, err := c.intentsAsset(draft.source.ID, draft.input.ID)
+		if err != nil {
+			return intentsFlow{}, err
+		}
+		if account.Address != draft.source.Address || asset != draft.input {
+			return intentsFlow{}, ipc.NewRequestError("INTENTS_STATE_INVALID")
+		}
+		reservation, err := c.accountPaymentReservationAt(epoch, account)
+		if err != nil {
+			return intentsFlow{}, ipc.NewRequestError("PAYMENT_PENDING_UNAVAILABLE")
+		}
+		if reservation != nil {
+			return intentsFlow{}, ipc.NewRequestError("PAYMENT_PENDING")
+		}
+	}
 	draft.started = true
 	// Once review starts, that identity cannot produce another payment even if
 	// the response, approval or broadcast acknowledgement is lost.
@@ -340,7 +358,13 @@ func (c *core) reviewIntents(ctx context.Context, epoch uint64, s *intentsSessio
 	if account.Address != draft.source.Address || asset != draft.input {
 		return intentsFlow{}, ipc.NewRequestError("INTENTS_STATE_INVALID")
 	}
-	if reservation, err := c.accountPaymentReservationAt(epoch, account); err != nil || reservation != nil {
+	// Keep the second check: another original can reserve this account while
+	// the executable quote is in flight. Never infer availability from preview.
+	reservation, err := c.accountPaymentReservationAt(epoch, account)
+	if err != nil {
+		return intentsFlow{}, ipc.NewRequestError("PAYMENT_PENDING_UNAVAILABLE")
+	}
+	if reservation != nil {
 		return intentsFlow{}, ipc.NewRequestError("PAYMENT_PENDING")
 	}
 	if err = c.checkIntentsStorage(ctx, account, asset, adapter); err != nil {

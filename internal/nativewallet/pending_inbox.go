@@ -108,6 +108,19 @@ func pendingOperationFingerprint(operation journal.Operation) [32]byte {
 	return sha256.Sum256(raw)
 }
 
+// A deliberate check acknowledges this exact observed state for ambient inbox
+// purposes. Explicit Check continues to load the original regardless of Seen.
+func (a *App) rememberPendingObservation(operation journal.Operation) {
+	if a.pendingInbox.Seen == nil {
+		a.pendingInbox.Seen = map[string][32]byte{}
+	}
+	if a.pendingInbox.SeenOwners == nil {
+		a.pendingInbox.SeenOwners = map[string]string{}
+	}
+	a.pendingInbox.Seen[operation.Plan.ID] = pendingOperationFingerprint(operation)
+	a.pendingInbox.SeenOwners[operation.Plan.ID] = operation.Plan.Account.ID
+}
+
 // Only local, public journal pages are read. No provider, signature or ledger
 // transition is requested; complete paging is required before announcing empty.
 func readPendingOperations(ctx context.Context, core backend, generation uint64, accountID string) ([]journal.Operation, error) {
@@ -383,8 +396,7 @@ func (a *App) showPendingOperations(operations []journal.Operation) {
 			// pages available through More. An unrelated metadata revision must
 			// not reopen unchanged operations; explicit Check always can.
 			for _, operation := range operations {
-				a.pendingInbox.Seen[operation.Plan.ID] = pendingOperationFingerprint(operation)
-				a.pendingInbox.SeenOwners[operation.Plan.ID] = operation.Plan.Account.ID
+				a.rememberPendingObservation(operation)
 			}
 		}
 		if !accepted {

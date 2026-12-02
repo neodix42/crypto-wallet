@@ -44,3 +44,43 @@ func (a *App) intentsPendingNodes(account model.Account) []webui.Node {
 	}
 	return nodes
 }
+
+// Managed originals never enter the generic Send/Retry resolver. Cancellation
+// is offered only for unsigned preparation/approval states; the signer also
+// refuses any original whose approval is still active or whose bytes are signed.
+func (a *App) resolveManagedIntentsPending(workflow string, operation journal.Operation, revision uint64) {
+	account, owned := a.account(operation.Plan.Account.ID)
+	if !owned || account.Hidden || !a.validPendingOriginal(account, pendingPaymentResponse{Operation: &operation, ManagedIntents: workflow}, operation.Plan.ID) {
+		return
+	}
+	open, err := newPendingChoice("Open original Near intents swap", "Read this original workflow's status. No payment is signed, broadcast or replaced.")
+	if err != nil {
+		return
+	}
+	choices := []uiprompt.PendingChoice{open}
+	cancelID := ""
+	if (operation.State == "PREPARED" || operation.State == "AWAITING_CONFIRMATION") && operation.Signed == nil {
+		label := "Cancel unsigned preview"
+		summary := "Cancel only this original unsigned payment. Keep its saved record; no replacement payment is prepared."
+		if operation.State == "AWAITING_CONFIRMATION" {
+			label = "Cancel unsigned approval"
+			summary = "Cancel only this original unsigned approval. The signer refuses cancellation while an approval is still active or signed bytes exist."
+		}
+		cancel, err := newPendingChoice(label, summary)
+		if err != nil {
+			return
+		}
+		choices, cancelID = append(choices, cancel), cancel.ID
+	}
+	selected, accepted, _ := a.pendingChoiceDialog("Original Near intents payment", a.pendingSummary(operation)+"\nNear intents workflow: "+workflow, choices)
+	if !accepted || a.active != "wallet/"+account.ID {
+		return
+	}
+	if selected == open.ID {
+		a.openManagedIntents(workflow, operation)
+		return
+	}
+	if cancelID != "" && selected == cancelID {
+		a.cancelPendingPayment(account, operation.Plan.ID, nil, revision)
+	}
+}

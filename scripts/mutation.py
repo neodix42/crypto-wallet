@@ -4,6 +4,9 @@ are INVALID, never counted as killed. Surviving mutants fail the command."""
 import argparse,hashlib,json,os,pathlib,shutil,signal,subprocess,tempfile,time
 from evidence_binding import go_sources
 root=pathlib.Path(__file__).resolve().parents[1]
+# Keep the independent live-signing exclusion in both control and mutant.
+# This compound mutant targets locked-session denial, not concurrent signing.
+signing_header='func (e *Engine) Sign(id string) (model.Signed, error) {\n\tif !e.signingInProgress.CompareAndSwap(false, true) {\n\t\treturn model.Signed{}, ErrDenied\n\t}\n\tdefer e.signingInProgress.Store(false)\n'
 mutants=[
  ('prompt-identity-binding','internal/uiprompt/prompt.go','r.PromptID != p.ID','false','./internal/uiprompt'),
  ('electron-recorded-word-verification','internal/uiprompt/prompt.go','subtle.ConstantTimeCompare(value, words[positions[i]]) != 1','subtle.ConstantTimeCompare(value, words[positions[i]]) < 0','./internal/uiprompt'),
@@ -17,15 +20,15 @@ mutants=[
  # Intents lookup both reject nil wallet data. Bypass BOTH for this explicit
  # compound policy mutant; deleting just one remains correctly denied.
  ('locked-signing','internal/signer/engine.go',
-  'func (e *Engine) Sign(id string) (model.Signed, error) {\n\tif !e.canAuthorize() {\n\t\treturn model.Signed{}, ErrDenied\n\t}\n\tintent, intentQuote, intentErr := e.intentsSigning(id)',
-  'func (e *Engine) Sign(id string) (model.Signed, error) {\n\tif false {\n\t\treturn model.Signed{}, ErrDenied\n\t}\n\tintent, intentQuote, intentErr := func() (*vault.IntentsSwap, oneclick.QuoteResponse, error) {\n\t\tif e.data == nil {\n\t\t\treturn nil, oneclick.QuoteResponse{}, nil\n\t\t}\n\t\treturn e.intentsSigning(id)\n\t}()',
+  signing_header+'\tif !e.canAuthorize() {\n\t\treturn model.Signed{}, ErrDenied\n\t}\n\tintent, intentQuote, intentErr := e.intentsSigning(id)',
+  signing_header+'\tif false {\n\t\treturn model.Signed{}, ErrDenied\n\t}\n\tintent, intentQuote, intentErr := func() (*vault.IntentsSwap, oneclick.QuoteResponse, error) {\n\t\tif e.data == nil {\n\t\t\treturn nil, oneclick.QuoteResponse{}, nil\n\t\t}\n\t\treturn e.intentsSigning(id)\n\t}()',
   './internal/signer'),
  ('recovery-authorization','internal/signer/engine.go','return e.data != nil && !e.persistFailed && e.data.RecoveryConfirmed','return e.data != nil && !e.persistFailed','./internal/signer'),
  ('recorded-phrase-confirmation','internal/signer/engine.go','if !ui.Recovery("Record recovery phrase — Go signer", phrase) {','if false && !ui.Recovery("Record recovery phrase — Go signer", phrase) {','./internal/signer'),
  ('unlock-recovery-durability','internal/signer/engine.go','if changed {\n\t\t// Recovery transitions must be durable','if false && changed {\n\t\t// Recovery transitions must be durable','./internal/signer'),
  ('nonce-reservation','internal/journal/journal.go','o.Plan.Account.ID == p.Account.ID && !Terminal(o.State)','o.Plan.Account.ID == p.Account.ID && false','./internal/journal ./internal/signer'),
  ('ambiguous-resign','internal/journal/journal.go','s == "CANCELLED" || s == "FAILED"','s == "UNKNOWN" || s == "CANCELLED" || s == "FAILED"','./internal/journal ./internal/signer'),
- ('password-reauthentication','internal/signer/engine.go','if len(in) != 1 || !hmac.Equal(in[0], e.password) {\n\t\t\t\treturn model.Signed{}, e.cancelOperation(o)','if len(in) != 1 {\n\t\t\t\treturn model.Signed{}, e.cancelOperation(o)','./internal/signer'),
+ ('password-reauthentication','internal/signer/engine.go','\n\t\t\tif len(in) != 1 || !hmac.Equal(in[0], e.password) {','\n\t\t\tif len(in) != 1 {','./internal/signer'),
  ('backup-ready-state-and-reentry','internal/signer/engine.go','if !e.canAuthorize() || e.backupInProgress {','if false {','./internal/signer'),
  ('backup-explicit-confirmation','internal/signer/engine.go','if !accepted {\n\t\treturn nil\n\t}\n\tin, err := e.UI.Input("Confirm app password to back up recovery phrase"','if false && !accepted {\n\t\treturn nil\n\t}\n\tin, err := e.UI.Input("Confirm app password to back up recovery phrase"','./internal/signer'),
  ('backup-app-password-reauthentication','internal/signer/engine.go','if len(in) != 1 || !hmac.Equal(in[0], e.password) {\n\t\treturn ErrDenied\n\t}\n\t// Authentication inputs are no longer needed while the words are displayed.','if len(in) != 1 {\n\t\treturn ErrDenied\n\t}\n\t// Authentication inputs are no longer needed while the words are displayed.','./internal/signer'),

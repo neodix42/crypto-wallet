@@ -27,7 +27,22 @@ type automaticSwapSavedUI struct {
 }
 
 func automaticSwapResumable(r *bybitAutomaticSwapUI) bool {
-	return r != nil && r.result != nil && !r.starting && !r.checking && !r.driving && !r.uncertain && (r.result.State == "STOPPED" || r.result.State == "CANCELLED")
+	if r == nil || r.result == nil || r.starting || r.checking || r.driving || r.uncertain || r.result.State != "STOPPED" && r.result.State != "CANCELLED" {
+		return false
+	}
+	// Durable workflows retain their original deposit ID even when unsigned.
+	// A preflight stopped without any original ID has no saved policy to resume.
+	// Starting that attempt again requires a fresh estimate after its blocker resolves.
+	result := r.result
+	if result.Stage == 1 && result.Progress == 0 && result.OriginalDepositID == "" && len(result.Steps) == 5 {
+		for _, step := range result.Steps {
+			if step.OperationID != "" {
+				return true
+			}
+		}
+		return false
+	}
+	return true
 }
 
 func (a *App) automaticSwapSavedNodes(locked bool) []webui.Node {
@@ -271,6 +286,7 @@ func (a *App) openSavedAutomaticSwap(id string) {
 		copy := saved
 		copy.Steps = append([]bybitAutomaticSwapStep(nil), saved.Steps...)
 		r.result, r.generation, r.driving, r.uncertain, r.reason = &copy, a.core.Generation(), false, false, ""
+		r.pending = nil
 		r.connection, _, _ = a.freeTrackingStatus()
 		r.endpoint = a.exchangeEndpoint()
 		a.fields["autoSwapAccount"], a.fields["autoSwapSourceAsset"], a.fields["autoSwapAmount"] = saved.SourceAccountID, saved.SourceAssetID, saved.Amount
