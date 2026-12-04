@@ -2,7 +2,10 @@ package walletcore
 
 import (
 	"bytes"
+	"context"
+	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,6 +14,7 @@ import (
 	"time"
 
 	"github.com/decred/base58"
+	"localwallet/internal/chains/chainutil"
 	"localwallet/internal/chains/near"
 	"localwallet/internal/model"
 )
@@ -19,6 +23,25 @@ type nearTokenRPCState struct {
 	queries                       atomic.Int32
 	fail, registered, balanceFail atomic.Bool
 	lowGas                        atomic.Bool
+	recipientUnregistered         atomic.Bool
+}
+
+func TestNEARTokenPaymentQuoteKeepsCancellationProviderAndPreconditionReasons(t *testing.T) {
+	for _, test := range []struct {
+		cause error
+		code  string
+	}{
+		{near.ErrTokenNativeFundsInsufficient, "NEAR_TOKEN_NATIVE_FUNDS_INSUFFICIENT"},
+		{near.ErrTokenStorageUnsupported, "NEAR_TOKEN_STORAGE_UNSUPPORTED"},
+		{near.ErrTokenPolicyChanged, "NEAR_TOKEN_POLICY_CHANGED"},
+		{near.ErrTokenObservationUnavailable, "NEAR_TOKEN_OBSERVATION_UNAVAILABLE"},
+		{errors.Join(near.ErrTokenObservationUnavailable, context.Canceled), "REQUEST_CANCELLED"},
+		{errors.Join(near.ErrTokenObservationUnavailable, &chainutil.HTTPError{Status: 429}), "PROVIDER_RATE_LIMITED"},
+	} {
+		if code := publicRequestErrorCode(paymentQuoteError(test.cause)); code != test.code {
+			t.Fatal("NEAR token fee quote hid its specific failure cause", code, test.code)
+		}
+	}
 }
 
 func nearTokenCoordinator(t *testing.T) (*core, string, model.Account, *nearTokenRPCState) {
@@ -90,7 +113,16 @@ func nearTokenCoordinatorFor(t *testing.T, network, contract, symbol, hash strin
 					data = `{"min":"1250000000000000000000","max":"1250000000000000000000"}`
 				case "storage_balance_of":
 					data = `null`
-					if state.registered.Load() {
+					registered := state.registered.Load()
+					if state.recipientUnregistered.Load() {
+						raw, _ := base64.StdEncoding.DecodeString(p["args_base64"])
+						var args struct {
+							AccountID string `json:"account_id"`
+						}
+						_ = json.Unmarshal(raw, &args)
+						registered = registered && args.AccountID == account.Address
+					}
+					if registered {
 						data = `{"total":"1250000000000000000000","available":"0"}`
 					}
 				default:
@@ -239,6 +271,48 @@ func TestNEARUSDTDefaultMaxAndTransferKeepSixDecimalsAndSeparateNativeGas(t *tes
 	}
 	if len(readPublicState(t, path)["ops"].([]any)) != 1 {
 		t.Fatal("explicit USDT send did not use ordinary durable preparation")
+	}
+}
+
+func TestNEARUSDTNewRecipientQuoteMaxAndPrepareIncludeExactStorageDeposit(t *testing.T) {
+	c, path, account, rpc := nearTokenCoordinatorFor(t, "near-mainnet", near.USDTContract, "USDt", near.USDTCodeHash)
+	rpc.registered.Store(true)
+	rpc.recipientUnregistered.Store(true)
+	request := model.Transfer{AccountID: account.ID, Asset: near.USDTAsset, Recipient: "new-recipient.near", Amount: "1.234567"}
+	for _, maximum := range []bool{false, true} {
+		quoted, err := c.handle(message("quotePayment", map[string]any{"accountId": request.AccountID, "asset": request.Asset, "recipient": request.Recipient, "amount": request.Amount, "maximum": maximum}))
+		if err != nil {
+			t.Fatal("new recipient could not obtain a read-only exact quote", err)
+		}
+		plan := quoted.(model.Plan)
+		var payload near.Payload
+		if json.Unmarshal(plan.Payload, &payload) != nil || payload.Token == nil || payload.Token.RegistrationDeposit != "1250000000000000000000" || payload.Token.Deposit != "1" || plan.Recipient != request.Recipient || plan.FeeAsset != "near-mainnet:native" || plan.Amount != map[bool]string{false: "1234567", true: "123456789"}[maximum] {
+			t.Fatal("new-recipient quote mixed USDT, native gas or exact storage registration", plan)
+		}
+		reserve, err := maximumNativeReserve(plan)
+		if err != nil || reserve.String() != "2250000000000000000001" {
+			t.Fatal("Max omitted the recipient registration or owned account storage reserve", reserve, err)
+		}
+	}
+	if len(readPublicState(t, path)["ops"].([]any)) != 0 {
+		t.Fatal("new-recipient fee/Max quote prepared a payment")
+	}
+	rpc.lowGas.Store(true)
+	if _, err := c.handle(message("prepare", request)); err == nil || publicRequestErrorCode(err) != "NEAR_TOKEN_NATIVE_FUNDS_INSUFFICIENT" {
+		t.Fatal("insufficient native gas/storage did not provide its exact public reason", err)
+	}
+	if _, err := c.handle(message("quotePayment", map[string]any{"accountId": request.AccountID, "asset": request.Asset, "recipient": request.Recipient, "amount": request.Amount, "maximum": false})); err == nil || publicRequestErrorCode(err) != "NEAR_TOKEN_NATIVE_FUNDS_INSUFFICIENT" {
+		t.Fatal("read-only quote replaced native funds failure with a provider fee failure", err)
+	}
+	rpc.lowGas.Store(false)
+	prepared, err := c.handle(message("prepare", request))
+	if err != nil {
+		t.Fatal("new recipient send preparation failed", err)
+	}
+	plan := prepared.(model.Plan)
+	var payload near.Payload
+	if json.Unmarshal(plan.Payload, &payload) != nil || payload.Token == nil || payload.Token.RegistrationDeposit != "1250000000000000000000" || len(readPublicState(t, path)["ops"].([]any)) != 1 {
+		t.Fatal("explicit Send did not retain one exact sponsored transfer operation", plan)
 	}
 }
 

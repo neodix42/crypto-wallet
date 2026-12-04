@@ -83,7 +83,7 @@ func TestLocalNEP141TokenCycle(t *testing.T) {
 	if err := base.SetEndpoint("near-localnet", endpoint); err != nil {
 		t.Fatal(err)
 	}
-	accounts := make([]model.Account, 2)
+	accounts := make([]model.Account, 3)
 	for i := range accounts {
 		var err error
 		accounts[i], err = base.Derive(seed, uint32(i), "near-localnet")
@@ -114,8 +114,10 @@ func TestLocalNEP141TokenCycle(t *testing.T) {
 	if err = engine.Create("testnet", 12, true); err != nil {
 		t.Fatal("real phrase import", err)
 	}
-	if err = engine.AddAccount(1); err != nil {
-		t.Fatal("derive second account group", err)
+	for index := uint32(1); index < uint32(len(accounts)); index++ {
+		if err = engine.AddAccount(index); err != nil {
+			t.Fatal("derive additional account group", err)
+		}
 	}
 	for _, account := range accounts {
 		found := false
@@ -161,6 +163,9 @@ func TestLocalNEP141TokenCycle(t *testing.T) {
 		}
 		summary := ui.summaries[len(ui.summaries)-1]
 		exactAuthority := []string{details.Token.Policy.Asset.Contract, details.Token.Policy.CodeHash, details.Token.Method, near.TokenGas, details.Token.Deposit, p.Account.Address, p.Recipient, "Estimated fee reserve (NEAR protocol has no signed fee cap): " + p.MaxFee + " " + p.FeeAsset}
+		if details.Token.RegistrationDeposit != "" {
+			exactAuthority = append(exactAuthority, "Recipient storage registration", "storage_deposit", details.Token.RegistrationDeposit, "Registration only: true")
+		}
 		switch details.Token.Method {
 		case "storage_deposit":
 			if details.Token.Args != `{"account_id":"`+p.Account.Address+`","registration_only":true}` {
@@ -290,8 +295,10 @@ func TestLocalNEP141TokenCycle(t *testing.T) {
 		out, _ := amount.Parse("12.345678", policy.Asset.Decimals)
 		back, _ := amount.Parse("1.234567", policy.Asset.Decimals)
 		transfer := model.Transfer{AccountID: accounts[0].ID, Asset: policy.Asset.ID, Recipient: accounts[1].Address, Amount: out}
-		if _, e = adapter.Prepare(ctx, accounts[0], transfer); e == nil || !strings.Contains(e.Error(), "not registered") {
-			t.Fatal("unregistered recipient accepted", e)
+		preview, e := adapter.Prepare(ctx, accounts[0], transfer)
+		var previewPayload near.Payload
+		if e != nil || json.Unmarshal(preview.Payload, &previewPayload) != nil || previewPayload.Token == nil || previewPayload.Token.RegistrationDeposit != storage.MinDeposit {
+			t.Fatal("unregistered recipient did not obtain an exact sponsored preview", e)
 		}
 		register, e := adapter.PrepareTokenRegistration(ctx, accounts[1], policy.Asset.ID)
 		if e != nil || register.Amount != storage.MinDeposit {
@@ -324,6 +331,35 @@ func TestLocalNEP141TokenCycle(t *testing.T) {
 			t.Fatal("two-way token accounting differs")
 		}
 		expected[policy.Asset.Contract] = []string{owner.String(), receiver.String()}
+	}
+	// Exercise the user's exact case: transfer into a fresh token recipient,
+	// registering it first in the same signed transaction, then send it back.
+	// Existing single-action cycles above remain independent controls.
+	sponsoredPolicy := policies[0]
+	freshStorage, e := adapter.TokenStorage(ctx, accounts[2], sponsoredPolicy.Asset.ID)
+	if e != nil || freshStorage.Registered {
+		t.Fatal("third public fixture is not an unregistered recipient", freshStorage, e)
+	}
+	sponsored, e := adapter.Prepare(ctx, accounts[0], model.Transfer{AccountID: accounts[0].ID, Asset: sponsoredPolicy.Asset.ID, Recipient: accounts[2].Address, Amount: "1"})
+	var sponsoredPayload near.Payload
+	if e != nil || json.Unmarshal(sponsored.Payload, &sponsoredPayload) != nil || sponsoredPayload.Token == nil || sponsoredPayload.Token.RegistrationDeposit != freshStorage.MinDeposit {
+		t.Fatal("new-recipient send failed to bind exact registration deposit", e)
+	}
+	execute(sponsored)
+	freshStorage, e = adapter.TokenStorage(ctx, accounts[2], sponsoredPolicy.Asset.ID)
+	if e != nil || !freshStorage.Registered || balance(accounts[2], sponsoredPolicy.Asset.ID).String() != "1" {
+		t.Fatal("sponsored batch did not register and credit the new recipient", freshStorage, e)
+	}
+	returned, e := adapter.Prepare(ctx, accounts[2], model.Transfer{AccountID: accounts[2].ID, Asset: sponsoredPolicy.Asset.ID, Recipient: accounts[0].Address, Amount: "1"})
+	if e != nil {
+		t.Fatal(e)
+	}
+	execute(returned)
+	if balance(accounts[2], sponsoredPolicy.Asset.ID).Sign() != 0 {
+		t.Fatal("sponsored recipient return duplicated token funds")
+	}
+	for _, policy := range policies {
+		expected[policy.Asset.Contract] = append(expected[policy.Asset.Contract], "0")
 	}
 	// The node accepts the exact original token call; its HTTP acknowledgment is
 	// then discarded by an owned proxy. Reconcile, never re-sign or resend.
@@ -441,7 +477,7 @@ func TestLocalNEP141TokenCycle(t *testing.T) {
 	receiver, _ := new(big.Int).SetString(expected[policy.Asset.Contract][1], 10)
 	owner.Sub(owner, big.NewInt(1))
 	receiver.Add(receiver, big.NewInt(1))
-	expected[policy.Asset.Contract] = []string{owner.String(), receiver.String()}
+	expected[policy.Asset.Contract] = []string{owner.String(), receiver.String(), "0"}
 	if balance(accounts[0], policy.Asset.ID).Cmp(owner) != 0 || balance(accounts[1], policy.Asset.ID).Cmp(receiver) != 0 {
 		t.Fatal("lost acknowledgment duplicated token movement")
 	}
@@ -455,8 +491,8 @@ func TestLocalNEP141TokenCycle(t *testing.T) {
 			}
 		}
 	}
-	if confirmedCount != 7 {
-		t.Fatal("fresh signer did not restore seven confirmed real calls", confirmedCount)
+	if confirmedCount != 9 {
+		t.Fatal("fresh signer did not restore nine confirmed real operations", confirmedCount)
 	}
 	ciphertext, e := files.Read("vault.lwv")
 	if e != nil {
@@ -491,8 +527,8 @@ func TestLocalNEP141TokenCycle(t *testing.T) {
 	if e = os.WriteFile(path, append(raw, '\n'), 0600); e != nil {
 		t.Fatal(e)
 	}
-	if len(records) != 7 {
+	if len(records) != 9 {
 		t.Fatal(errors.New("required real registrations/transfers were not all executed"))
 	}
-	t.Log("PASS: two official NEP-141 contracts (6/18 decimals), two self registrations, four out/back transfers and one accepted/lost-ack original reconciliation; all seven calls password-approved and encrypted-journaled by real signer, fresh-signer UNKNOWN/reservation/recovery, exact receipt/balance checks and read-only history of the final token movement verified")
+	t.Log("PASS: two official NEP-141 contracts (6/18 decimals), two self registrations, four legacy out/back transfers, a sponsored two-action new-recipient transfer and return, and one accepted/lost-ack original reconciliation; all nine operations password-approved and encrypted-journaled by real signer, fresh-signer UNKNOWN/reservation/recovery, exact receipt/balance/history checks")
 }

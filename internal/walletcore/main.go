@@ -1134,7 +1134,11 @@ func maximumNativeReserve(p model.Plan) (*big.Int, error) {
 		}
 		reserve = x.StorageReserve
 		if x.Token != nil {
-			deposit = x.Token.Deposit
+			var err error
+			deposit, err = near.TokenNativeDeposit(*x.Token)
+			if err != nil {
+				return nil, err
+			}
 		}
 	case "ton":
 		var x ton.Payload

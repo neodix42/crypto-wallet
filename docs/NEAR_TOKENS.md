@@ -30,9 +30,13 @@ For an additional token:
    A sender may register the receiving address instead. Fund the implicit wallet
    with native NEAR before asking it to register or send.
 5. **Send** uses whole-token decimal amounts: `1.25` means 1.25 tokens at their
-   approved precision. Both sender and recipient must already be registered.
-   Native NEAR pays gas and the transfer's one-yocto deposit. Every payment has
-   its own exact approval/password and durable operation identity.
+   approved precision. The sender must be registered. If the recipient is new
+   to the token, the reviewed transaction first registers that exact recipient,
+   then transfers the tokens. Its fresh storage minimum is displayed separately
+   from gas and paid in native NEAR (currently 0.00125 NEAR for USDT). Native
+   NEAR also pays gas and the transfer's one-yocto deposit. Every payment has
+   its own exact approval/password and durable operation identity; previews and
+   Max never register an address or send funds.
 
 This follows [NEAR's fungible-token interface](https://docs.near.org/primitives/ft/standard),
 [NEP-141](https://github.com/near/NEPs/blob/master/neps/nep-0141.md),
@@ -41,10 +45,14 @@ This follows [NEAR's fungible-token interface](https://docs.near.org/primitives/
 
 ## Exact supported behavior
 
-The signer reconstructs one Borsh FunctionCall targeting the approved contract.
-It permits only `ft_transfer` with canonical recipient/amount arguments, exactly
-one yoctoNEAR and fixed 30 Tgas, or `storage_deposit` with the owned account,
-`registration_only: true`, the observed exact storage minimum and fixed 30 Tgas.
+The signer reconstructs exact Borsh FunctionCalls targeting the approved contract.
+It permits `ft_transfer` with canonical recipient/amount arguments, exactly
+one yoctoNEAR and fixed 30 Tgas, or a separately approved `storage_deposit` with
+the owned account, `registration_only: true`, the observed exact storage minimum
+and fixed 30 Tgas. A new-recipient transfer adds one fixed `storage_deposit`
+before `ft_transfer` in the same transaction. Its beneficiary is always the
+transfer's exact recipient, its deposit is the observed minimum, and each call
+has 30 Tgas. No caller-selected extra methods, beneficiaries or actions exist.
 Storage registration is capped at one NEAR and requires a positive standard
 minimum. Unknown/malformed storage requirements cannot authorize spending.
 No arbitrary methods, `ft_transfer_call`, callbacks, unregister, storage
@@ -79,7 +87,10 @@ Full-access keys, nonce reservations, expiry, native account storage reserve and
 current gas checks remain required. NEAR does not sign a maximum gas price; the
 displayed fee reserve is an estimate. Signed bytes are saved before submission.
 Success requires the original transaction and complete successful receipt graph,
-plus the exact token-transfer event or standard self-registration result. An
+plus the exact token-transfer event or standard self-registration result. A
+sponsored transfer also requires both exact ordered actions in the checked
+transaction. Registration becoming available before execution may refund the
+unused deposit; a changed storage minimum requires a fresh approval. An
 ambiguous response retains UNKNOWN and its reservation. Reconcile the original
 operation using **Check pending payment** in that wallet’s Send form; do not create a replacement payment.
 The local journal includes these token operations. The wallet transaction table
@@ -101,6 +112,16 @@ make test-near-tokens
 make test-near-tokens-local
 make test-near-tokens-gui
 ```
+
+The local oracle executes nine approved operations, including registering and
+paying a fresh recipient in one signed two-action transaction, then sending the
+token back. The official NEAR SDK independently reconstructs every signed byte;
+the sandbox independently checks actual storage, receipts and balances.
+
+Token and native-NEAR shortages, invalid storage requirements and changed token
+policies have fixed public explanations. Provider errors retain their transport
+category without exposing private RPC bodies. The fee preview keeps genuine
+provider-estimation failures, and reports other preparation failures by cause.
 
 The focused suite covers default visibility, six-decimal sends/Max, separate
 native charges, self registration, exact contract/code checks, history, phrase

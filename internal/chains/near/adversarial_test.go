@@ -205,9 +205,10 @@ func TestTP042BoundedPlanFields(t *testing.T) {
 		t.Fatal("network")
 	}
 	for _, r := range []execution{{Transaction: struct {
-		Hash     string `json:"hash"`
-		Signer   string `json:"signer_id"`
-		Receiver string `json:"receiver_id"`
+		Hash     string            `json:"hash"`
+		Signer   string            `json:"signer_id"`
+		Receiver string            `json:"receiver_id"`
+		Actions  []json.RawMessage `json:"actions"`
 	}{Hash: "wrong"}}, {Final: "FINAL", Status: json.RawMessage(`"Unknown"`)}, {Final: "FINAL", Status: json.RawMessage(`{}`)}} {
 		_, _ = receipt("id", r)
 	}
@@ -292,14 +293,16 @@ func TestTP012RPCEnvelopeAndRecoveryFaults(t *testing.T) {
 		}
 	}
 	_, _ = receipt("id", execution{Final: "FINAL", Status: json.RawMessage(`{}`), Transaction: struct {
-		Hash     string `json:"hash"`
-		Signer   string `json:"signer_id"`
-		Receiver string `json:"receiver_id"`
+		Hash     string            `json:"hash"`
+		Signer   string            `json:"signer_id"`
+		Receiver string            `json:"receiver_id"`
+		Actions  []json.RawMessage `json:"actions"`
 	}{Hash: "id"}})
 	_, _ = receipt("id", execution{Final: "FINAL", Status: json.RawMessage(`{"Unknown":""}`), Transaction: struct {
-		Hash     string `json:"hash"`
-		Signer   string `json:"signer_id"`
-		Receiver string `json:"receiver_id"`
+		Hash     string            `json:"hash"`
+		Signer   string            `json:"signer_id"`
+		Receiver string            `json:"receiver_id"`
+		Actions  []json.RawMessage `json:"actions"`
 	}{Hash: "id"}})
 }
 func TestTP060SubmissionFaultsStayUnknown(t *testing.T) {

@@ -75,12 +75,32 @@ func assertExactNEARTokenSignature(t *testing.T, plan model.Plan, signed model.S
 	if !bytes.Equal(key, base58.Decode(strings.TrimPrefix(plan.Account.PublicKey, "ed25519:"))) || binary.LittleEndian.Uint64(read(8)) != 42 || text() != token.Asset.Contract {
 		t.Fatal("source key, nonce or actual token contract changed")
 	}
-	if !bytes.Equal(read(32), make([]byte, 32)) || binary.LittleEndian.Uint32(read(4)) != 1 || read(1)[0] != 2 {
-		t.Fatal("token call changed block or action count/variant")
-	}
 	var payload near.Payload
 	if json.Unmarshal(plan.Payload, &payload) != nil || payload.Token == nil {
 		t.Fatal("invalid expected token plan")
+	}
+	actions := uint32(1)
+	if payload.Token.RegistrationDeposit != "" {
+		actions = 2
+	}
+	if !bytes.Equal(read(32), make([]byte, 32)) || binary.LittleEndian.Uint32(read(4)) != actions {
+		t.Fatal("token call changed block or action count")
+	}
+	if payload.Token.RegistrationDeposit != "" {
+		if read(1)[0] != 2 || text() != "storage_deposit" || text() != `{"account_id":"`+plan.Recipient+`","registration_only":true}` || binary.LittleEndian.Uint64(read(8)) != 30_000_000_000_000 {
+			t.Fatal("sponsored registration changed exact beneficiary, method, arguments or gas")
+		}
+		deposit, _ := new(big.Int).SetString(payload.Token.RegistrationDeposit, 10)
+		want := deposit.FillBytes(make([]byte, 16))
+		for l, h := 0, len(want)-1; l < h; l, h = l+1, h-1 {
+			want[l], want[h] = want[h], want[l]
+		}
+		if !bytes.Equal(read(16), want) {
+			t.Fatal("sponsored registration changed its exact native deposit")
+		}
+	}
+	if read(1)[0] != 2 {
+		t.Fatal("token call changed action variant")
 	}
 	if text() != payload.Token.Method || text() != payload.Token.Args || binary.LittleEndian.Uint64(read(8)) != 30_000_000_000_000 {
 		t.Fatal("signed method, arguments or gas differ from exact approval")

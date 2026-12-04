@@ -2,6 +2,8 @@ package walletsigner
 
 import (
 	"errors"
+	"localwallet/internal/chains/chainutil"
+	"localwallet/internal/chains/near"
 	"localwallet/internal/chains/ton"
 	"localwallet/internal/ipc"
 	"localwallet/internal/signer"
@@ -50,6 +52,17 @@ func requestErrorCode(err error) string {
 		}
 	}
 	if code := ipc.ClassifyErrorCode(err); code != "" && code != "REQUEST_FAILED_STATE_UNKNOWN" {
+		return code
+	}
+	var httpFailure *chainutil.HTTPError
+	if errors.As(err, &httpFailure) && httpFailure != nil {
+		return ipc.HTTPStatusErrorCode(httpFailure.Status)
+	}
+	var transportFailure *chainutil.TransportError
+	if errors.As(err, &transportFailure) && transportFailure != nil {
+		return "NETWORK_UNAVAILABLE"
+	}
+	if code := near.PublicTokenErrorCode(err); code != "" {
 		return code
 	}
 	return "REQUEST_DENIED"

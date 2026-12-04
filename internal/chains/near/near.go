@@ -488,7 +488,7 @@ func (a *Adapter) ValidatePlan(p model.Plan) error {
 		}
 	}
 	if d.Token != nil {
-		maxGas = 40_000_000_000_000
+		_, maxGas = tokenGasBounds(d.Token)
 	}
 	if e != nil || gas.Sign() == 0 || gas.Cmp(big.NewInt(maxGas)) > 0 {
 		return errInvalid
@@ -539,10 +539,26 @@ func transaction(p model.Plan) ([]byte, error) {
 	}
 	writeString(receiver)
 	buf.Write(base58.Decode(d.BlockHash))
-	_ = binary.Write(buf, binary.LittleEndian, uint32(1))
+	actionCount := uint32(1)
+	if d.Token != nil && d.Token.RegistrationDeposit != "" {
+		actionCount = 2
+	}
+	_ = binary.Write(buf, binary.LittleEndian, actionCount)
 	if d.Token != nil {
 		if e := validateToken(p, d); e != nil {
 			return nil, e
+		}
+		if d.Token.RegistrationDeposit != "" {
+			buf.WriteByte(2)
+			writeString("storage_deposit")
+			writeString(tokenRegistrationArgs(p.Recipient))
+			gas, _ := chainutil.Uint(TokenGas, 64)
+			_ = binary.Write(buf, binary.LittleEndian, gas)
+			deposit, _ := chainutil.Big(d.Token.RegistrationDeposit, 128)
+			encoded := deposit.FillBytes(make([]byte, 16))
+			for i := len(encoded) - 1; i >= 0; i-- {
+				buf.WriteByte(encoded[i])
+			}
 		}
 		buf.WriteByte(2)
 		writeString(d.Token.Method)
@@ -669,9 +685,10 @@ type execution struct {
 	Status      json.RawMessage `json:"status"`
 	Final       string          `json:"final_execution_status"`
 	Transaction struct {
-		Hash     string `json:"hash"`
-		Signer   string `json:"signer_id"`
-		Receiver string `json:"receiver_id"`
+		Hash     string            `json:"hash"`
+		Signer   string            `json:"signer_id"`
+		Receiver string            `json:"receiver_id"`
+		Actions  []json.RawMessage `json:"actions"`
 	} `json:"transaction"`
 	Outcome struct {
 		Block   string `json:"block_hash"`

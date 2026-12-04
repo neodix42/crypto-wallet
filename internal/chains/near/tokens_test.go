@@ -229,7 +229,14 @@ func tokenRPCExecution(p model.Plan, identity string) map[string]any {
 	} else {
 		raw = base64.StdEncoding.EncodeToString([]byte(`{"total":"` + d.Token.Deposit + `","available":"0"}`))
 	}
-	return map[string]any{"status": map[string]string{"SuccessValue": raw}, "final_execution_status": "FINAL", "transaction": map[string]string{"hash": identity, "signer_id": p.Account.Address, "receiver_id": d.Token.Policy.Asset.Contract}, "transaction_outcome": map[string]any{"block_hash": block, "outcome": map[string]any{"receipt_ids": []string{child}}}, "receipts_outcome": []any{map[string]any{"id": child, "block_hash": block, "outcome": map[string]any{"executor_id": d.Token.Policy.Asset.Contract, "status": map[string]string{"SuccessValue": raw}, "receipt_ids": []string{}, "logs": logs}}}}
+	transaction := map[string]any{"hash": identity, "signer_id": p.Account.Address, "receiver_id": d.Token.Policy.Asset.Contract}
+	if d.Token.RegistrationDeposit != "" {
+		call := func(method, args, deposit string) any {
+			return map[string]any{"FunctionCall": map[string]any{"method_name": method, "args": base64.StdEncoding.EncodeToString([]byte(args)), "deposit": deposit, "gas": json.Number(TokenGas)}}
+		}
+		transaction["actions"] = []any{call("storage_deposit", tokenRegistrationArgs(p.Recipient), d.Token.RegistrationDeposit), call("ft_transfer", d.Token.Args, "1")}
+	}
+	return map[string]any{"status": map[string]string{"SuccessValue": raw}, "final_execution_status": "FINAL", "transaction": transaction, "transaction_outcome": map[string]any{"block_hash": block, "outcome": map[string]any{"receipt_ids": []string{child}}}, "receipts_outcome": []any{map[string]any{"id": child, "block_hash": block, "outcome": map[string]any{"executor_id": d.Token.Policy.Asset.Contract, "status": map[string]string{"SuccessValue": raw}, "receipt_ids": []string{}, "logs": logs}}}}
 }
 func (f *tokenRPCFixture) transfer() model.Transfer {
 	return model.Transfer{AccountID: f.account.ID, Asset: f.policies[0].Asset.ID, Recipient: "receiver.testnet", Amount: "1234567"}
@@ -326,12 +333,9 @@ func TestNEP141TransferAndRegistrationPreflightFailuresNeverBroadcast(t *testing
 		})
 	}
 	f := newTokenRPC(t)
-	for _, sender := range []bool{true, false} {
-		f.senderRegistered = sender
-		f.recipientRegistered = !sender
-		if _, err := f.adapter.Prepare(context.Background(), f.account, f.transfer()); err == nil || !strings.Contains(err.Error(), "not registered") {
-			t.Fatal("missing registration accepted", err)
-		}
+	f.senderRegistered = false
+	if _, err := f.adapter.Prepare(context.Background(), f.account, f.transfer()); err == nil || !strings.Contains(err.Error(), "not registered") {
+		t.Fatal("missing sender registration accepted", err)
 	}
 	f.senderRegistered, f.recipientRegistered = true, true
 	for _, recipient := range []string{f.account.Address, f.policies[0].Asset.Contract} {

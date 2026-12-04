@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"localwallet/internal/amount"
+	"localwallet/internal/chains/near"
 	"localwallet/internal/chains/ton"
 	"localwallet/internal/ipc"
 	"localwallet/internal/model"
@@ -173,6 +174,9 @@ func (a *App) nextPaymentQuote() bool {
 			if err != nil {
 				if !errors.Is(err, context.Canceled) {
 					a.paymentQuote.Failure = safeError(err)
+					if ipc.ClassifyErrorCode(err) == "REQUEST_FAILED_STATE_UNKNOWN" {
+						a.paymentQuote.Failure = "The read-only fee estimate is unavailable. No payment was prepared or sent by this estimate."
+					}
 				}
 			} else {
 				a.paymentQuote.Plan = &plan
@@ -193,7 +197,9 @@ func (a *App) paymentFeeNodes(account model.Account) []webui.Node {
 		case q.Loading:
 			text = "Estimating transaction fee…"
 		case q.Failure != "":
-			text = "Fee estimate unavailable. " + q.Failure
+			// A token registration or balance prerequisite is not a provider
+			// fee failure. Keep its classified explanation without relabelling it.
+			text = q.Failure
 		case q.Plan != nil:
 			text = a.paymentFeeText(*q.Plan)
 			if q.Plan.Expires <= time.Now().Unix() {
@@ -221,6 +227,12 @@ func (a *App) paymentFeeText(plan model.Plan) string {
 		return "Unknown"
 	}
 	text := "Estimated transaction fee budget: " + format(plan.MaxFee, plan.FeeAsset) + " (rechecked before confirmation)"
+	if plan.Account.Family == "near" {
+		var payload near.Payload
+		if strictjson.Decode(plan.Payload, &payload) == nil && payload.Token != nil && payload.Token.RegistrationDeposit != "" {
+			text += "\nRecipient token storage deposit: " + format(payload.Token.RegistrationDeposit, plan.FeeAsset) + " (separate from network fee)"
+		}
+	}
 	if plan.Account.Family == "ton" {
 		var payload ton.Payload
 		if strictjson.Decode(plan.Payload, &payload) == nil {

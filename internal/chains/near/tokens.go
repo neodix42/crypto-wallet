@@ -154,14 +154,14 @@ func (a *Adapter) tokenView(ctx context.Context, network, contract, method, args
 		Height json.Number     `json:"block_height"`
 	}
 	if err := a.rpc(ctx, network, "query", map[string]string{"request_type": "call_function", "block_id": block.Hash, "account_id": contract, "method_name": method, "args_base64": base64.StdEncoding.EncodeToString([]byte(args))}, &response); err != nil {
-		return nil, err
+		return nil, errors.Join(ErrTokenObservationUnavailable, err)
 	}
 	if response.Hash != block.Hash || response.Height.String() != block.Height || len(response.Result) > max*5+2 || len(response.Result) == 0 || response.Result[0] != '[' {
-		return nil, errInvalid
+		return nil, errors.Join(ErrTokenObservationUnavailable, errInvalid)
 	}
 	var raw []uint8
 	if chainutil.DecodeStrict(response.Result, &raw) != nil || len(raw) > max || len(raw) == 0 {
-		return nil, errInvalid
+		return nil, errors.Join(ErrTokenObservationUnavailable, errInvalid)
 	}
 	return raw, nil
 }
@@ -173,10 +173,10 @@ func (a *Adapter) inspectTokenAt(ctx context.Context, network, contract string, 
 		Height   json.Number `json:"block_height"`
 	}
 	if err := a.rpc(ctx, network, "query", map[string]string{"request_type": "view_account", "block_id": block.Hash, "account_id": contract}, &state); err != nil {
-		return z, err
+		return z, errors.Join(ErrTokenObservationUnavailable, err)
 	}
 	if !codeHash(state.CodeHash) || state.Hash != block.Hash || state.Height.String() != block.Height {
-		return z, errors.New("NEAR token contract code unavailable")
+		return z, ErrTokenObservationUnavailable
 	}
 	raw, err := a.tokenView(ctx, network, contract, "ft_metadata", "{}", block, 16384)
 	if err != nil {
@@ -192,13 +192,16 @@ func (a *Adapter) inspectTokenAt(ctx context.Context, network, contract string, 
 		ReferenceHash *string `json:"reference_hash"`
 	}
 	if chainutil.DecodeStrict(raw, &meta) != nil || meta.Spec == nil || *meta.Spec != "ft-1.0.0" || meta.Name == nil || meta.Symbol == nil || meta.Decimals == nil || len(*meta.Name) < 1 || len(*meta.Name) > 128 || strings.IndexFunc(*meta.Name, func(c rune) bool { return c < 32 || c == 127 }) >= 0 {
-		return z, errors.New("unsupported NEP-148 token metadata")
+		return z, ErrTokenObservationUnavailable
 	}
 	if meta.Icon != nil && len(*meta.Icon) > 8192 || meta.Reference != nil && len(*meta.Reference) > 2048 || meta.ReferenceHash != nil && len(*meta.ReferenceHash) > 128 {
-		return z, errInvalid
+		return z, ErrTokenObservationUnavailable
 	}
 	z = model.NEP141Token{Network: network, Asset: model.Asset{ID: network + ":nep141:" + contract, Contract: contract, Symbol: *meta.Symbol, Decimals: *meta.Decimals}, CodeHash: state.CodeHash}
-	return z, ValidateTokenPolicy(z)
+	if err := ValidateTokenPolicy(z); err != nil {
+		return z, errors.Join(ErrTokenObservationUnavailable, err)
+	}
+	return z, nil
 }
 func (a *Adapter) InspectToken(ctx context.Context, account model.Account, contract string) (model.NEP141Token, error) {
 	var z model.NEP141Token
@@ -226,12 +229,12 @@ func (a *Adapter) verifyTokenAt(ctx context.Context, t model.NEP141Token, block 
 	// Restrict this mapping to the complete pinned policy and raw issuer symbol.
 	if IsPromotedDefault(t) && t == DefaultTokenPolicies(t.Network)[0] {
 		if got.Asset.Symbol != "USDt" {
-			return errors.New("NEAR USDT metadata differs from its reviewed issuer symbol")
+			return ErrTokenPolicyChanged
 		}
 		got.Asset.Symbol = "USDT"
 	}
 	if got != t {
-		return errors.New("NEAR token runtime or metadata changed; fresh exact policy approval required")
+		return ErrTokenPolicyChanged
 	}
 	return nil
 }

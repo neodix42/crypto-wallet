@@ -1,5 +1,46 @@
 # Implementation and release evidence
 
+## NEAR USDT sends to new recipients — 2026-12-04
+
+Reproduced the unregistered-recipient failure: the exact USDT contract returns
+`null` for an address without token storage, and the old adapter rejected it
+with an unclassified error. Fee previews converted that prerequisite into a
+generic provider-estimation failure. The live issuer code/metadata remain the
+reviewed USDT deployment; its observed storage minimum is 0.00125 NEAR.
+
+Send now includes `storage_deposit` for the exact payment recipient before
+`ft_transfer` in one transaction at the approved token contract. Each action has
+fixed 30 Tgas; the aggregate native budget includes registration, the one-yocto
+transfer attachment, fees and the sender's required account storage. Review and
+fee preview display the recipient deposit separately in NEAR. Preflight checks
+the current minimum and funds; registration-only refunds remain safe if another
+sender registers the address first. Approval, original signed bytes and one-use
+journal/reservation rules remain in force. Old single-action bytes are unchanged.
+
+Typed public reasons now distinguish token/native funds, registration, storage
+requirements, policy changes and unavailable observations. Actual malformed RPC
+responses, HTTP rate limits and cancelled reads are tested without forwarding
+provider bodies. The fee preview no longer adds a universal “Fee estimate
+unavailable” prefix; genuine fee-provider failures keep their explanation.
+
+PASS: full NEAR and native-controller suites; focused token/payment-quote races
+across adapter, IPC, coordinator, signer, private dispatch and controller; all Go
+packages compile; focused vet; 327 frontend tests; 14 coverage-harness tests;
+portable build and atomic installation of repository `./cryptowallet`.
+PASS: nine actual local operations, including a fresh recipient's two-action
+registration/transfer and return, exact storage/balance/history checks, original
+lost-ack recovery and independent official SDK byte/signature reconstruction.
+PASS: 13 existing security mutants plus three recipient-registration mutants
+(current minimum, native debit and exact receipt actions), with passing controls
+and current stable source fingerprints.
+
+Commands: `make test-near-tokens-local`; `./scripts/with-go.sh go test -race ./internal/chains/near ./internal/ipc ./internal/walletcore ./internal/walletsigner ./internal/nativewallet ./internal/signer -run 'NEP141|NEP145|NearToken|NEARToken|NEARUSDT|Sponsored|PaymentQuote' -count=1`;
+`./scripts/with-go.sh python3 scripts/near-token-mutation.py`; `make install`.
+Evidence: `reports/near-send-*.log`, `reports/near-tokens-local.json`,
+`reports/near-token-mutation.json` and `reports/near-recipient-mutation.json`.
+Funded mainnet acceptance and actual issuer-runtime execution remain separate
+NOT_RUN gates; development used public disposable local fixtures only.
+
 ## NEAR mainnet default USDT — 2026-12-04
 
 NEAR mainnet now lists USDT at `usdt.tether-token.near` with six decimals,

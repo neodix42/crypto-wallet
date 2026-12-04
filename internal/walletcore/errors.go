@@ -4,6 +4,7 @@ import (
 	"errors"
 
 	"localwallet/internal/chains/chainutil"
+	"localwallet/internal/chains/near"
 	"localwallet/internal/chains/ton"
 	"localwallet/internal/exchange/binance"
 	"localwallet/internal/exchange/bybit"
@@ -103,6 +104,9 @@ func publicRequestErrorCode(err error) string {
 				return "PROVIDER_REQUEST_REJECTED"
 			}
 		}
+	}
+	if code := near.PublicTokenErrorCode(err); code != "" {
+		return code
 	}
 	return "REQUEST_FAILED_STATE_UNKNOWN"
 }

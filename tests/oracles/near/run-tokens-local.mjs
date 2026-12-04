@@ -10,7 +10,7 @@ import {KeyPair,PublicKey} from '@near-js/crypto';
 import {createTransaction,actionCreators,SignedTransaction,Signature} from '@near-js/transactions';
 const require=createRequire(import.meta.url),{parseSeedPhrase}=require('near-seed-phrase'),bs58=require('bs58');
 const mnemonic='abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
-const keys=[0,1].map(index=>parseSeedPhrase(mnemonic,`m/44'/397'/${index}'`));
+const keys=[0,1,2].map(index=>parseSeedPhrase(mnemonic,`m/44'/397'/${index}'`));
 const owners=keys.map(k=>Buffer.from(bs58.decode(k.publicKey.slice(8))).toString('hex'));
 const contracts=['first.sandbox','second.sandbox'],decimals=[6,18];
 const checksum=p=>createHash('sha256').update(readFileSync(p)).digest('hex');
@@ -45,12 +45,21 @@ try {
  if(process.env.WALLET_NEAR_TOKEN_COVERAGE==='1') goArgs.push('-covermode=atomic','-coverpkg=localwallet/internal/chains/near,localwallet/internal/model,localwallet/internal/signer,localwallet/internal/vault,localwallet/internal/journal','-coverprofile='+resolve('reports/near-token-local.cover'));
  child=spawn('go',goArgs,{stdio:'inherit',env:{...process.env,WALLET_NEAR_TOKEN_LOCAL_RPC:sandbox.rpcUrl}});
  const exit=await new Promise(resolve=>{child.once('exit',resolve);child.once('error',()=>resolve(1));});assert.equal(exit,0,'Go token execution gate failed');
- const report=JSON.parse(readFileSync(resolve('reports/near-token-transactions.json'),'utf8'));assert.equal(report.status,'PASS');assert.equal(report.transactions.length,7);assert.equal(report.realSigner,true);assert.equal(report.passwordApprovedCalls,7);assert.equal(report.durableConfirmed,7);assert.equal(report.restartedUnknown,true);
+ const report=JSON.parse(readFileSync(resolve('reports/near-token-transactions.json'),'utf8'));assert.equal(report.status,'PASS');assert.equal(report.transactions.length,9);assert.equal(report.realSigner,true);assert.equal(report.passwordApprovedCalls,9);assert.equal(report.durableConfirmed,9);assert.equal(report.restartedUnknown,true);
+ let sponsoredTransfers=0;
  for(const record of report.transactions){
   const p=record.plan,call=p.payload.token,bytes=Buffer.from(record.signed.bytes,'base64');
   const signed=SignedTransaction.decode(bytes),transaction=signed.transaction,index=Number(p.account.index),contract=call.policy.asset.contract;
-  assert.equal(transaction.signerId,owners[index]);assert.equal(transaction.receiverId,contract);assert.equal(transaction.actions.length,1);
-  const expected=createTransaction(owners[index],PublicKey.fromString(keys[index].publicKey),contract,BigInt(p.nonce),[actionCreators.functionCall(call.method,Buffer.from(call.args),30000000000000n,BigInt(call.deposit))],bs58.decode(p.payload.blockHash));
+  const actions=[];
+  if(call.registrationDeposit){
+   assert.equal(call.method,'ft_transfer');assert.equal(p.recipient,owners[2]);assert.equal(index,0);
+   assert.ok(BigInt(call.registrationDeposit)>0n&&BigInt(call.registrationDeposit)<=10n**24n);
+   actions.push(actionCreators.functionCall('storage_deposit',Buffer.from(JSON.stringify({account_id:p.recipient,registration_only:true})),30000000000000n,BigInt(call.registrationDeposit)));
+   sponsoredTransfers++;
+  }
+  actions.push(actionCreators.functionCall(call.method,Buffer.from(call.args),30000000000000n,BigInt(call.deposit)));
+  assert.equal(transaction.signerId,owners[index]);assert.equal(transaction.receiverId,contract);assert.equal(transaction.actions.length,actions.length);
+  const expected=createTransaction(owners[index],PublicKey.fromString(keys[index].publicKey),contract,BigInt(p.nonce),actions,bs58.decode(p.payload.blockHash));
   const hash=createHash('sha256').update(expected.encode()).digest(),sig=KeyPair.fromString(keys[index].secretKey).sign(hash).signature;
   const expectedSigned=new SignedTransaction({transaction:expected,signature:new Signature({keyType:0,data:sig})});
   assert.deepEqual(bytes,Buffer.from(expectedSigned.encode()));assert.equal(record.signed.identity,bs58.encode(hash));
@@ -60,14 +69,17 @@ try {
   const observed=await rpc('tx',{tx_hash:record.signed.identity,sender_account_id:owners[index],wait_until:'FINAL'});assert.equal(observed.final_execution_status,'FINAL');assert.ok('SuccessValue'in observed.status);
   assert.equal(observed.transaction.receiver_id,contract);assert.ok(observed.receipts_outcome.every(r=>'SuccessValue'in r.outcome.status||'SuccessReceiptId'in r.outcome.status));transactions++;
  }
+ assert.equal(sponsoredTransfers,1,'Exactly one real sponsored registration+transfer batch must execute');
  for(const contract of contracts)for(const [i,owner]of owners.entries()){
   const out=await rpc('query',{request_type:'call_function',finality:'final',account_id:contract,method_name:'ft_balance_of',args_base64:Buffer.from(JSON.stringify({account_id:owner})).toString('base64')});
   assert.equal(JSON.parse(Buffer.from(out.result).toString()),report.expected[contract][i]);
-  const storage=await rpc('query',{request_type:'call_function',finality:'final',account_id:contract,method_name:'storage_balance_of',args_base64:Buffer.from(JSON.stringify({account_id:owner})).toString('base64')});assert.notEqual(JSON.parse(Buffer.from(storage.result).toString()),null);
+  const storage=await rpc('query',{request_type:'call_function',finality:'final',account_id:contract,method_name:'storage_balance_of',args_base64:Buffer.from(JSON.stringify({account_id:owner})).toString('base64')});
+  const registered=JSON.parse(Buffer.from(storage.result).toString());
+  if(i<2||contract===contracts[0])assert.notEqual(registered,null);else assert.equal(registered,null);
  }
  assert.deepEqual(sourceIdentity(),source,'Product/test source changed during actual execution');assert.equal(checksum(new URL(import.meta.url)),producer,'Oracle producer changed during execution');
- status='PASS';console.log('PASS independent official SDK byte/signature reconstruction, seven mined Go token calls, two decimal precisions and exact final balances/registrations.');
+ status='PASS';console.log('PASS independent official SDK byte/signature reconstruction, nine mined Go token operations including sponsored new-recipient registration+transfer, two decimal precisions and exact final balances/registrations.');
 }finally{
  if(child&&child.exitCode===null)child.kill('SIGKILL');if(sandbox)await sandbox.tearDown();process.removeListener('SIGINT',stop);process.removeListener('SIGTERM',stop);
- writeFileSync(resolve('reports/near-tokens-local.json'),JSON.stringify({status,producerSHA256:producer,sourceSHA256:source,sourceStable:JSON.stringify(sourceIdentity())===JSON.stringify(source)&&checksum(new URL(import.meta.url))===producer,network:'localnet',sandboxVersion:'2.13.4',contractSource:'near-examples/FT@6a96a120ad8537d292fd946b6bda6b139904c2c3',contractSHA256:checksum(wasm),decimals,transactions,seconds:(Date.now()-started)/1000,scope:'Actual official FT WASM: real Engine phrase import, password-approved policy imports and all seven calls, encrypted journal and fresh-signer UNKNOWN/reservation recovery; exact self storage registration, two-way 6/18 decimal token sends, exact events/all receipts, lost-ack original-only reconciliation, independent official SDK bytes/signatures and exact balances. Public synthetic fixture keys/passwords and loopback funds only.',notRun:['funded public network token transfers','mainnet spending','issuer/proxy audit','graphical token workflow']},null,2)+'\n');
+ writeFileSync(resolve('reports/near-tokens-local.json'),JSON.stringify({status,producerSHA256:producer,sourceSHA256:source,sourceStable:JSON.stringify(sourceIdentity())===JSON.stringify(source)&&checksum(new URL(import.meta.url))===producer,network:'localnet',sandboxVersion:'2.13.4',contractSource:'near-examples/FT@6a96a120ad8537d292fd946b6bda6b139904c2c3',contractSHA256:checksum(wasm),decimals,transactions,seconds:(Date.now()-started)/1000,scope:'Actual official FT WASM: real Engine phrase import, password-approved policy imports and all nine operations, encrypted journal and fresh-signer UNKNOWN/reservation recovery; exact self storage registration, sponsored new-recipient registration+transfer and return, two-way 6/18 decimal token sends, exact events/all receipts, lost-ack original-only reconciliation, independent official SDK bytes/signatures and exact balances. Public synthetic fixture keys/passwords and loopback funds only.',notRun:['funded public network token transfers','mainnet spending','issuer/proxy audit','graphical token workflow']},null,2)+'\n');
 }

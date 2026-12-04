@@ -36,7 +36,7 @@ class CoverageEvidence(unittest.TestCase):
         runner = coverage.root / 'tests/oracles/near/run-tokens-local.mjs'
         runner.parent.mkdir(parents=True, exist_ok=True)
         runner.write_text('// public local fixture producer\n')
-        return {'status':'PASS','sourceStable':True,'network':'localnet','transactions':7,
+        return {'status':'PASS','sourceStable':True,'network':'localnet','transactions':9,
                 'decimals':[6,18],'producerSHA256':hashlib.sha256(runner.read_bytes()).hexdigest(),**changes}
 
     def test_near_token_coverage_requires_fresh_local_execution_and_atomic_counters(self):
@@ -68,7 +68,7 @@ class CoverageEvidence(unittest.TestCase):
                     if failure=='changed':result['sourceStable']=False
                     if failure=='wrong producer':result['producerSHA256']='0'*64
                     if failure=='wrong chain':result['network']='mainnet'
-                    if failure=='missing call':result['transactions']=6
+                    if failure=='missing call':result['transactions']=8
                     if failure=='wrong precision':result['decimals']=[6]
                     (coverage.reports/'near-tokens-local.json').write_text(json.dumps(result))
                     if failure!='missing counters':self.profile('near-token-local.cover',['localwallet/internal/chains/near/tokens.go:1.1,2.1 1 1'],mode='set' if failure=='set counters' else 'atomic')

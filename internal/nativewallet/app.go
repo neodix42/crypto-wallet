@@ -504,6 +504,22 @@ func safeError(err error) string {
 		return "The fee estimate did not match this wallet, asset or recipient. No payment was prepared or sent."
 	case "PAYMENT_QUOTE_UNSTABLE":
 		return "The balance or fee changed during estimation. Request a fresh estimate before sending."
+	case "NEAR_TOKEN_SENDER_UNREGISTERED":
+		return "The sending address is not registered with this exact NEAR token contract. Register this wallet for the token, then request a fresh payment review. Native NEAR pays registration and gas."
+	case "NEAR_TOKEN_RECIPIENT_UNREGISTERED":
+		return "The recipient is not registered with this exact NEAR token contract. Its required storage deposit must be verified and explicitly included in the payment approval before tokens can be sent."
+	case "NEAR_TOKEN_BALANCE_INSUFFICIENT":
+		return "The wallet does not have enough spendable tokens for this amount. Native NEAR for gas and storage is checked separately from the token balance."
+	case "NEAR_TOKEN_NATIVE_FUNDS_INSUFFICIENT":
+		return "The wallet needs more spendable native NEAR for gas, the token-call deposit and required storage. Tokens cannot pay these native NEAR charges."
+	case "NEAR_TOKEN_POLICY_CHANGED":
+		return "The token contract's current code or metadata no longer matches this wallet's approved token policy. Refresh the wallet and verify its token support before a new payment approval."
+	case "NEAR_TOKEN_STORAGE_UNSUPPORTED":
+		return "The token contract returned an unsupported or invalid storage requirement. Its exact storage deposit must be verified before a payment can be approved."
+	case "NEAR_TOKEN_REGISTRATION_CHANGED":
+		return "Token registration or its required storage deposit changed since preparation. Request a fresh payment review; do not change an already submitted operation."
+	case "NEAR_TOKEN_OBSERVATION_UNAVAILABLE":
+		return "The configured NEAR provider could not verify the token's contract, balance or registration. Refresh the wallet or check its RPC connection. Existing signed operations keep their original state."
 	case "PAYMENT_PENDING":
 		return "An earlier payment needs to be resolved before a new payment can be prepared."
 	case "PAYMENT_PENDING_UNAVAILABLE":

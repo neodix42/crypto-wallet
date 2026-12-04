@@ -14,6 +14,14 @@ Passwords, recovery phrases, Receive and payment confirmations now use dialogs *
 
 NEAR mainnet wallets include USDT at `usdt.tether-token.near` with **6 decimals**, including after phrase recovery. Select USDT to receive, send or use Max; native NEAR pays gas and any separately approved token storage registration. [NEAR token behavior and tests](docs/NEAR_TOKENS.md).
 
+Sending a NEAR token to a new recipient includes its required token-storage
+registration in the same reviewed transaction. The exact recipient deposit is
+shown separately from network gas and is paid in native NEAR. For USDT the
+currently observed minimum is 0.00125 NEAR; it is checked again before sending.
+Fee previews explain insufficient funds, changed token policy or unavailable
+provider observations separately; a new recipient is not treated as a provider
+fee-estimation failure.
+
 NEAR uses FastNear RPC and Base uses PublicNode by default; custom saved endpoints are preserved. Shared RPCs can still rate limit, censor or misreport data. Arbitrum One uses ETH for gas, supports approved ERC-20 tokens and pins the canonical ARB contract. Retired Decred data remains encrypted for recovery and historical inspection, with no active Decred network or spending route.
 
 The account total and values in each network row’s **In USD** column include native currency, every tracked token with an available verified price, and supported NEAR pool positions (staked plus unstaked funds, including compounded rewards). Prices use exact token contracts or reviewed spot identities and an observed USDT/USD conversion; USDT is not assumed to equal one dollar. Missing balances, prices or pool observations remain explicitly partial/unavailable. Hidden wallets and exchange custody are excluded. Price requests carry public token identities, never wallet addresses, holdings or credentials. [USD valuation, staking scope and price sources](docs/PORTFOLIO_USD.md). TON pages show contract state and allow an explicit fee-paying V5R1 deployment after funding an uninitialized address; existing contract IDs/addresses never change. New TON wallets use standard V5 subwallet 42; original subwallet-0 addresses remain available for explicit recovery in Settings → Wallet. [Details, provider sources and verification checklist](docs/RPC_TON_ARBITRUM_VALUATION.md).

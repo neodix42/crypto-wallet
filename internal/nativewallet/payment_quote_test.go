@@ -11,7 +11,9 @@ import (
 	"time"
 
 	"localwallet/internal/amount"
+	"localwallet/internal/chains/near"
 	"localwallet/internal/chains/ton"
+	"localwallet/internal/ipc"
 	"localwallet/internal/journal"
 	"localwallet/internal/model"
 	"localwallet/internal/webui"
@@ -241,10 +243,79 @@ func TestPaymentQuoteFailureAndMalformedPlanNeverCreateSendAuthorityOrLeakProvid
 			startDueQuote(t, a)
 			ui.apply(t)
 			text := viewText(a.paymentFeeNodes(account))
-			if a.plan != nil || a.paymentQuote.Plan != nil || !strings.Contains(text, "unavailable") || strings.Contains(text, "private-provider-canary") {
+			if a.plan != nil || a.paymentQuote.Plan != nil || !strings.Contains(text, "fee estimate") || strings.Contains(text, "private-provider-canary") {
 				t.Fatal("invalid quote gained authority or exposed provider data", mode, text)
 			}
+			if mode == "providerFailure" && (!strings.Contains(text, "No payment was prepared or sent by this estimate") || strings.Contains(text, "original state")) {
+				t.Fatal("read-only failure implied a payment might have been sent", text)
+			}
 		})
+	}
+}
+
+func TestNEARTokenQuoteFailuresShowTheirSpecificCauseAndRemainReadOnly(t *testing.T) {
+	for _, code := range []string{
+		"NEAR_TOKEN_SENDER_UNREGISTERED", "NEAR_TOKEN_RECIPIENT_UNREGISTERED", "NEAR_TOKEN_BALANCE_INSUFFICIENT",
+		"NEAR_TOKEN_NATIVE_FUNDS_INSUFFICIENT", "NEAR_TOKEN_POLICY_CHANGED", "NEAR_TOKEN_STORAGE_UNSUPPORTED",
+		"NEAR_TOKEN_REGISTRATION_CHANGED", "NEAR_TOKEN_OBSERVATION_UNAVAILABLE", "PAYMENT_QUOTE_UNAVAILABLE",
+	} {
+		t.Run(code, func(t *testing.T) {
+			a, ui, core := fixture(t)
+			account := defaultTokenOwnedAccount(t, a, "near-mainnet")
+			a.active, a.sendForms[account.ID] = "wallet/"+account.ID, true
+			a.fields["asset/"+account.ID] = near.USDTAsset
+			a.fields["recipient/"+account.ID], a.fields["amount/"+account.ID] = quoteRecipient(account), "1.25"
+			failure := ipc.NewRequestError(code)
+			if ipc.PublicErrorCode(failure) != code {
+				t.Fatal("specific NEAR token error was lost before the UI", code)
+			}
+			calls := 0
+			core.handler = func(_ uint64, method string, _, _ any) error {
+				calls++
+				if method != "quotePayment" {
+					t.Error("failed estimate attempted a payment mutation", method)
+				}
+				return failure
+			}
+			startDueQuote(t, a)
+			ui.apply(t)
+			text := viewText(a.paymentFeeNodes(account))
+			if a.plan != nil || a.paymentQuote.Plan != nil || !a.paymentQuote.Complete || calls != 1 || len(a.errorQueue) != 0 || a.paymentQuote.Failure != safeError(failure) {
+				t.Fatal("precondition failure gained authority, repeated or lost its reason", a.paymentQuote, calls)
+			}
+			if !strings.Contains(text, safeError(failure)) || strings.Contains(text, "Fee estimate unavailable.") {
+				t.Fatal("fee label replaced or misclassified the actual NEAR token failure", text)
+			}
+			if (code == "PAYMENT_QUOTE_UNAVAILABLE") != strings.Contains(text, "configured network provider") {
+				t.Fatal("fee provider explanation did not match the cause", code, text)
+			}
+			a.event(webui.Event{ID: "field/recipient/" + account.ID, Value: strings.Repeat("b", 64)})
+			if a.paymentQuote.Failure != "" || strings.Contains(viewText(a.paymentFeeNodes(account)), safeError(failure)) || calls != 1 {
+				t.Fatal("edited recipient retained an obsolete failure or bypassed debounce", code)
+			}
+		})
+	}
+}
+
+func TestNEARTokenFeePreviewSeparatesRecipientStorageFromNativeFeeAndTokenAmount(t *testing.T) {
+	a, _, _ := fixture(t)
+	account := defaultTokenOwnedAccount(t, a, "near-mainnet")
+	a.fields["asset/"+account.ID] = near.USDTAsset
+	plan := quotePlan(a, account, paymentQuoteRequest{Amount: "1.25", Recipient: quoteRecipient(account)})
+	plan.MaxFee = "6000000000000000000000"
+	for _, deposit := range []string{"", "1250000000000000000000"} {
+		payload := near.Payload{Token: &near.TokenCall{Policy: near.DefaultTokenPolicies(account.Network)[0], RegistrationDeposit: deposit}}
+		plan.Payload, _ = json.Marshal(payload)
+		text := a.paymentFeeText(plan)
+		if !strings.Contains(text, "0.006 NEAR") || strings.Contains(text, "USDT") || plan.Amount != "1250000" {
+			t.Fatal("fee preview mixed native charges and six-decimal token units", text)
+		}
+		if deposit == "" && strings.Contains(text, "Recipient token storage deposit") {
+			t.Fatal("registered recipient displayed an invented storage charge", text)
+		}
+		if deposit != "" && !strings.Contains(text, "Recipient token storage deposit: 0.00125 NEAR (separate from network fee)") {
+			t.Fatal("fresh recipient storage charge was missing or included in the network fee", text)
+		}
 	}
 }
 

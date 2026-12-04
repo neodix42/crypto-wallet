@@ -202,7 +202,7 @@ def near_token_coverage(env):
         valid = (result.returncode == 0 and evidence.get("status") == "PASS" and
                  evidence.get("sourceStable") is True and
                  evidence.get("producerSHA256") == hashlib.sha256(source.read_bytes()).hexdigest() and
-                 evidence.get("network") == "localnet" and evidence.get("transactions") == 7 and
+                 evidence.get("network") == "localnet" and evidence.get("transactions") == 9 and
                  evidence.get("decimals") == [6, 18] and profile.is_file() and
                  profile.read_text().startswith("mode: atomic\n"))
         row.update(status="PASS" if valid else "FAIL", exit=result.returncode,

@@ -12,6 +12,7 @@ import (
 	"localwallet/internal/amount"
 	"localwallet/internal/chains/bitcoin"
 	"localwallet/internal/chains/evm"
+	"localwallet/internal/chains/near"
 	"localwallet/internal/chains/ton"
 	"localwallet/internal/ipc"
 	"localwallet/internal/journal"
@@ -72,6 +73,11 @@ func validPaymentQuotePlan(adapter model.Adapter, account model.Account, transfe
 }
 
 func paymentQuoteError(err error) error {
+	if code := near.PublicTokenErrorCode(err); code != "" {
+		// Preserve structural cancellation and transport causes even when a
+		// token read adds a safe observation category around the original error.
+		return ipc.NewRequestError(publicRequestErrorCode(err))
+	}
 	var evmFee *evm.InsufficientFeeBalanceError
 	var tonFee *ton.InsufficientNativeFeeBalanceError
 	var bitcoinFee *bitcoin.InsufficientFeeBalanceError
