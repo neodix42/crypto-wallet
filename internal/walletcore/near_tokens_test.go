@@ -23,14 +23,18 @@ type nearTokenRPCState struct {
 
 func nearTokenCoordinator(t *testing.T) (*core, string, model.Account, *nearTokenRPCState) {
 	t.Helper()
+	return nearTokenCoordinatorFor(t, "near-testnet", "token.testnet", "PUBLIC", base58.Encode(bytes.Repeat([]byte{0x42}, 32)))
+}
+
+func nearTokenCoordinatorFor(t *testing.T, network, contract, symbol, hash string) (*core, string, model.Account, *nearTokenRPCState) {
+	t.Helper()
 	chain := near.New()
-	account, err := chain.Derive(make([]byte, 64), 0, "near-testnet")
+	account, err := chain.Derive(make([]byte, 64), 0, network)
 	if err != nil {
 		t.Fatal(err)
 	}
 	state := new(nearTokenRPCState)
 	block := base58.Encode(make([]byte, 32))
-	hash := base58.Encode(bytes.Repeat([]byte{0x42}, 32))
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var request struct {
 			Method string          `json:"method"`
@@ -53,7 +57,7 @@ func nearTokenCoordinator(t *testing.T) (*core, string, model.Account, *nearToke
 		}
 		switch request.Method {
 		case "status":
-			respond(map[string]any{"chain_id": "testnet", "sync_info": map[string]any{"syncing": false, "latest_block_time": time.Now().UTC().Format(time.RFC3339Nano)}})
+			respond(map[string]any{"chain_id": strings.TrimPrefix(network, "near-"), "sync_info": map[string]any{"syncing": false, "latest_block_time": time.Now().UTC().Format(time.RFC3339Nano)}})
 		case "block":
 			respond(map[string]any{"header": map[string]any{"hash": block, "height": 123, "timestamp_nanosec": time.Now().UnixNano()}})
 		case "query":
@@ -69,13 +73,13 @@ func nearTokenCoordinator(t *testing.T) (*core, string, model.Account, *nearToke
 			case "view_access_key":
 				respond(map[string]any{"nonce": 41, "permission": "FullAccess", "block_hash": block, "block_height": 123})
 			case "call_function":
-				if p["account_id"] != "token.testnet" {
+				if p["account_id"] != contract {
 					t.Error("token query changed exact contract")
 				}
 				var data string
 				switch p["method_name"] {
 				case "ft_metadata":
-					data = `{"spec":"ft-1.0.0","name":"Public fixture","symbol":"PUBLIC","decimals":6}`
+					data = `{"spec":"ft-1.0.0","name":"Public fixture","symbol":"` + symbol + `","decimals":6}`
 				case "ft_balance_of":
 					if state.balanceFail.Load() {
 						failure()
@@ -105,7 +109,7 @@ func nearTokenCoordinator(t *testing.T) (*core, string, model.Account, *nearToke
 			}
 		case "EXPERIMENTAL_protocol_config":
 			cost := map[string]any{"execution": 1, "send_not_sir": 1, "send_sir": 1}
-			respond(map[string]any{"chain_id": "testnet", "protocol_version": 88, "runtime_config": map[string]any{"storage_amount_per_byte": "10000000000000000000", "min_gas_purchase_price": "1000000000", "transaction_costs": map[string]any{"action_receipt_creation_config": cost, "action_creation_config": map[string]any{"function_call_cost": cost, "function_call_cost_per_byte": cost}}}})
+			respond(map[string]any{"chain_id": strings.TrimPrefix(network, "near-"), "protocol_version": 88, "runtime_config": map[string]any{"storage_amount_per_byte": "10000000000000000000", "min_gas_purchase_price": "1000000000", "transaction_costs": map[string]any{"action_receipt_creation_config": cost, "action_creation_config": map[string]any{"function_call_cost": cost, "function_call_cost_per_byte": cost}}}})
 		case "gas_price":
 			respond(map[string]string{"gas_price": "1000000000"})
 		default:
@@ -132,6 +136,110 @@ func importCoordinatorNEP141(t *testing.T, c *core, account model.Account) strin
 		t.Fatal(err)
 	}
 	return account.Network + ":nep141:token.testnet"
+}
+
+func TestNEARUSDTDefaultNeedsNoImportForBalancesAndOwnedStorage(t *testing.T) {
+	c, path, account, rpc := nearTokenCoordinatorFor(t, "near-mainnet", near.USDTContract, "USDt", near.USDTCodeHash)
+	// The same fresh adapter construction used during coordinator refresh must
+	// retain the default even when the signer has no local token approvals.
+	if err := c.applySettings(); err != nil {
+		t.Fatal(err)
+	}
+	updated, err := c.adapter(account.Network)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := 0
+	for _, network := range updated.Networks() {
+		if network.ID == account.Network {
+			for _, entry := range network.Assets {
+				if entry.ID == near.USDTAsset {
+					found++
+					if entry.Contract != near.USDTContract || entry.Decimals != 6 || entry.Symbol != "USDT" {
+						t.Fatal("default USDT identity or six-decimal units changed", entry)
+					}
+				}
+			}
+		}
+	}
+	if found != 1 {
+		t.Fatal("fresh registry did not retain exactly one USDT default", found)
+	}
+	for _, failed := range []bool{false, true} {
+		rpc.balanceFail.Store(failed)
+		observed, err := c.handle(message("balances", map[string]string{"accountId": account.ID}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		balances := observed.([]model.Balance)
+		if len(balances) != 2 || balances[0].Asset != "near-mainnet:native" || balances[0].Atomic == "" || balances[1].Asset != near.USDTAsset {
+			t.Fatal("default balance omitted native currency or exact USDT", balances)
+		}
+		if failed && (balances[1].Atomic != "" || !strings.Contains(balances[1].State, "UNKNOWN")) || !failed && balances[1].Atomic != "123456789" {
+			t.Fatal("USDT balance failure fabricated funds or hid an observation", balances)
+		}
+	}
+	body := map[string]string{"accountId": account.ID, "asset": near.USDTAsset}
+	observed, err := c.handle(message("nearTokenStorage", body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	storage := observed.(near.TokenStorageState)
+	if storage.Registered || storage.Contract != near.USDTContract || storage.AccountID != account.Address || storage.Asset != near.USDTAsset || storage.MinDeposit != "1250000000000000000000" {
+		t.Fatal("default token storage observation lost exact identity", storage)
+	}
+	if _, err := c.handle(message("importToken", map[string]string{"accountId": account.ID, "contract": near.USDTContract})); err == nil {
+		t.Fatal("default USDT required or accepted a duplicate import")
+	}
+	if _, _, _, err := c.exchangeAsset(account.ID, near.USDTAsset); err == nil {
+		t.Fatal("default wallet token gained an unreviewed Bybit route")
+	}
+	if len(readPublicState(t, path)["ops"].([]any)) != 0 {
+		t.Fatal("default listing, balance or storage read prepared a payment")
+	}
+}
+
+func TestNEARUSDTDefaultMaxAndTransferKeepSixDecimalsAndSeparateNativeGas(t *testing.T) {
+	c, path, account, rpc := nearTokenCoordinatorFor(t, "near-mainnet", near.USDTContract, "USDt", near.USDTCodeHash)
+	rpc.registered.Store(true)
+	request := model.Transfer{AccountID: account.ID, Asset: near.USDTAsset, Recipient: "receiver.near"}
+	quoted, err := c.handle(message("quotePayment", map[string]any{"accountId": request.AccountID, "asset": request.Asset, "recipient": request.Recipient, "maximum": true}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	maximum := quoted.(model.Plan)
+	var payload near.Payload
+	if json.Unmarshal(maximum.Payload, &payload) != nil || maximum.Amount != "123456789" || maximum.Asset != near.USDTAsset || maximum.FeeAsset != "near-mainnet:native" || maximum.MaxFee == "0" || payload.Token == nil || payload.Token.Deposit != "1" || payload.Token.Policy.CodeHash != near.USDTCodeHash || payload.Token.Args != `{"receiver_id":"receiver.near","amount":"123456789"}` {
+		t.Fatal("USDT Max changed amount, contract, native gas or yocto deposit", maximum)
+	}
+	if len(readPublicState(t, path)["ops"].([]any)) != 0 {
+		t.Fatal("read-only USDT Max entered durable journal")
+	}
+	request.Amount = "1.0000001"
+	if _, err := c.handle(message("prepare", request)); err == nil {
+		t.Fatal("USDT precision beyond six decimals silently rounded")
+	}
+	rpc.lowGas.Store(true)
+	request.Amount = "0.000001"
+	if _, err := c.handle(message("prepare", request)); err == nil {
+		t.Fatal("one atomic USDT authorized without native gas")
+	}
+	if len(readPublicState(t, path)["ops"].([]any)) != 0 {
+		t.Fatal("invalid precision or insufficient native gas created a payment")
+	}
+	rpc.lowGas.Store(false)
+	request.Amount = "1.234567"
+	prepared, err := c.handle(message("prepare", request))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := prepared.(model.Plan)
+	if json.Unmarshal(plan.Payload, &payload) != nil || plan.Amount != "1234567" || plan.Asset != near.USDTAsset || plan.FeeAsset != "near-mainnet:native" || payload.Token == nil || payload.Token.Method != "ft_transfer" || payload.Token.Policy.Asset.Contract != near.USDTContract || payload.Token.Args != `{"receiver_id":"receiver.near","amount":"1234567"}` || payload.Token.Gas != near.TokenGas || payload.Token.Deposit != "1" {
+		t.Fatal("whole-USDT input changed exact standard transfer", plan)
+	}
+	if len(readPublicState(t, path)["ops"].([]any)) != 1 {
+		t.Fatal("explicit USDT send did not use ordinary durable preparation")
+	}
 }
 
 func TestNEP141CoordinatorUsesObservedPolicyAndExistingExactWholeTokenSendPipeline(t *testing.T) {

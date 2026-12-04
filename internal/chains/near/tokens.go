@@ -48,6 +48,25 @@ func (a *Adapter) WithTokens(tokens []model.NEP141Token) (*Adapter, error) {
 	if len(tokens) > MaxImportedTokens {
 		return nil, errors.New("too many imported NEP-141 tokens")
 	}
+	out, err := a.withExactTokenPolicies(tokens)
+	if err != nil {
+		return nil, err
+	}
+	out.tokens = DefaultTokenPolicies("near-mainnet")
+	for _, token := range tokens {
+		if !IsPromotedDefault(token) {
+			out.tokens = append(out.tokens, token)
+		}
+	}
+	return out, nil
+}
+
+// Exact snapshots are private to checked historical readers/descriptions. A
+// failed default observation must not be reintroduced by a public import merge.
+func (a *Adapter) withExactTokenPolicies(tokens []model.NEP141Token) (*Adapter, error) {
+	if len(tokens) > MaxImportedTokens+len(DefaultTokenPolicies("near-mainnet")) {
+		return nil, errors.New("too many NEP-141 token policies")
+	}
 	out := &Adapter{endpoints: make(map[string]string, len(a.endpoints)), historyEndpoints: make(map[string]string, len(a.historyEndpoints)), client: a.client}
 	for k, v := range a.historyEndpoints {
 		out.historyEndpoints[k] = v
@@ -202,6 +221,14 @@ func (a *Adapter) verifyTokenAt(ctx context.Context, t model.NEP141Token, block 
 	got, err := a.inspectTokenAt(ctx, t.Network, t.Asset.Contract, block)
 	if err != nil {
 		return err
+	}
+	// Tether publishes the exact symbol "USDt"; the wallet displays "USDT".
+	// Restrict this mapping to the complete pinned policy and raw issuer symbol.
+	if IsPromotedDefault(t) && t == DefaultTokenPolicies(t.Network)[0] {
+		if got.Asset.Symbol != "USDt" {
+			return errors.New("NEAR USDT metadata differs from its reviewed issuer symbol")
+		}
+		got.Asset.Symbol = "USDT"
 	}
 	if got != t {
 		return errors.New("NEAR token runtime or metadata changed; fresh exact policy approval required")

@@ -40,7 +40,7 @@ type historicalPosition struct {
 	Before  string `json:"before"`
 	Phase   string `json:"phase"`
 	Next    string `json:"next,omitempty"`
-	Tokens  uint32 `json:"tokens"`
+	Tokens  uint64 `json:"tokens"`
 	Pinned  bool   `json:"pinned"`
 	Partial bool   `json:"partial,omitempty"`
 }

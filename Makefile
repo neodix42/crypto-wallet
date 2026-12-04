@@ -99,7 +99,7 @@ test-erc20: frontend
 	$(GO_TOOLS) go test -race ./internal/chains/evm ./internal/signer ./internal/walletcore ./internal/walletsigner ./internal/nativewallet ./internal/vault -run 'ERC20|Token' -count=1
 	WALLET_ERC20_EVM=1 $(TOOLS) go test ./internal/chains/evm -run '^TestTP050ImportedERC20GoSignedTwoWayExecutionOnIndependentGanache$$' -v -count=1
 test-near-tokens: frontend
-	$(GO_TOOLS) go test -race ./internal/model ./internal/chains/near ./internal/vault ./internal/signer ./internal/walletsigner ./internal/walletcore ./internal/nativewallet -run 'NEP141|NearToken|Token' -count=1
+	$(GO_TOOLS) go test -race ./internal/model ./internal/chains/near ./internal/marketdata ./internal/intents/routes ./internal/vault ./internal/signer ./internal/walletsigner ./internal/walletcore ./internal/nativewallet -run 'NEP141|NearToken|Token|USDT' -count=1
 	$(GO_TOOLS) python3 scripts/near-token-mutation.py
 test-near-tokens-local:
 	$(TOOLS) node tests/oracles/near/run-tokens-local.mjs
@@ -149,7 +149,7 @@ test-arbitrum: frontend
 	WALLET_ERC20_EVM=1 $(TOOLS) go test ./internal/chains/evm -run '^TestTP050ImportedERC20GoSignedTwoWayExecutionOnIndependentGanache$$' -v -count=1
 	$(GO_TOOLS) python3 tests/oracles/evm/arbitrum-mutation.py
 test-default-tokens: frontend
-	$(GO_TOOLS) go test -race ./internal/chains/evm ./internal/chains/hypercore ./internal/chains/ton ./internal/marketdata ./internal/vault ./internal/signer ./internal/walletcore ./internal/nativewallet -run 'Stablecoin|Default.*Token|Jetton|USDT|USDC|Max|Promoted' -count=1
+	$(GO_TOOLS) go test -race ./internal/chains/evm ./internal/chains/near ./internal/chains/hypercore ./internal/chains/ton ./internal/marketdata ./internal/intents/routes ./internal/vault ./internal/signer ./internal/walletcore ./internal/nativewallet -run 'Stablecoin|Default.*Token|Jetton|USDT|USDC|Max|Promoted' -count=1
 	WALLET_STABLECOIN_EVM=1 $(TOOLS) go test ./internal/chains/evm -run '^TestDefaultStablecoinActualPinnedRuntimeTwoWayExecution$$' -count=1 -v
 	WALLET_TON_EMULATOR=1 $(TOOLS) go test ./internal/chains/ton -run '^TestUSDTActualV5R1Emulator$$' -count=1 -v
 	$(GO_TOOLS) python3 tests/oracles/evm/stablecoin-mutation.py

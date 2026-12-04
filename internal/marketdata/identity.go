@@ -97,7 +97,13 @@ func IdentityPair(network model.Network, asset model.Asset) (string, bool) {
 		if asset.Contract == "" {
 			return native("near", "mainnet", "NEARUSDT", 24)
 		}
-		if network.Family == "near" && network.ChainID == "mainnet" && asset.Contract == "17208628f84f5d6ad33f0da3bbbeb27ffcb398eac501a31bd6ad2011e36133a1" {
+		if network.Family != "near" || network.ChainID != "mainnet" {
+			return "", false
+		}
+		switch asset.Contract {
+		case "usdt.tether-token.near":
+			return tokenPair(network, asset, "nep141", "USDT", 6)
+		case "17208628f84f5d6ad33f0da3bbbeb27ffcb398eac501a31bd6ad2011e36133a1":
 			return tokenPair(network, asset, "nep141", "USDCUSDT", 6)
 		}
 	case "aptos-mainnet":

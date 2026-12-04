@@ -40,6 +40,47 @@ func nearRegistrationFixture(account model.Account, asset model.Asset) model.Pla
 	return model.Plan{ID: "public-token-registration", Account: account, Asset: account.Network + ":native", FeeAsset: account.Network + ":native", Amount: deposit, MaxFee: "100000000000000000000", Recipient: account.Address, Payload: payload, Expires: time.Now().Add(time.Minute).Unix()}
 }
 
+func TestNearUSDTDefaultVisibleWithoutImportUsesSixDecimalBalanceAndOwnedReceive(t *testing.T) {
+	a, ui, core := fixture(t)
+	account := defaultTokenOwnedAccount(t, a, "near-mainnet")
+	network := a.network(account.Network)
+	if len(network.Assets) != 2 {
+		t.Fatal("fresh NEAR wallet is missing native NEAR or default USDT", network.Assets)
+	}
+	token := network.Assets[1]
+	if token.ID != near.USDTAsset || token.Contract != near.USDTContract || token.Symbol != "USDT" || token.Decimals != 6 {
+		t.Fatal("default USDT identity or precision changed", token)
+	}
+	a.balances[account.ID] = []model.Balance{{Asset: network.Assets[0].ID, Atomic: "2000000000000000000000000", State: "FINAL", At: "public-block"}, {Asset: token.ID, Atomic: "1250001", State: "FINAL", At: "public-block"}}
+	state := nearStorageFixture(account, token)
+	routeFixture(t, a, core, "nearTokenStorage", map[string]string{"accountId": account.ID, "asset": token.ID}, state)
+	a.selectWalletAsset(account.ID + "/" + token.ID)
+	ui.apply(t)
+	a.active, a.sendForms[account.ID] = "wallet/"+account.ID, true
+	page := a.walletPage(account)
+	row, ok := findNode(page.Nodes, "walletAsset/"+account.ID+"/"+token.ID)
+	if !ok || len(row.Children) != 3 || row.Children[0].Text != "USDT" || row.Children[1].Text != "1.250001" || row.Children[2].Text != "6" || !strings.Contains(row.Tooltip, near.USDTContract) || !strings.Contains(row.Tooltip, "NEP-141 contract") {
+		t.Fatal("default USDT row hid exact identity or mixed decimal units", row)
+	}
+	if exchangeAssetAllowed(account, token) {
+		t.Fatal("wallet USDT default gained unreviewed exchange authority")
+	}
+	input, ok := findNode(page.Nodes, "field/amount/"+account.ID)
+	if !ok || input.Text != "Amount (1 means 1 USDT)" {
+		t.Fatal("USDT send input uses incorrect whole-token units", input)
+	}
+	if !strings.Contains(viewText(a.nearTokenNodes(account, token)), "0.00125 NEAR") {
+		t.Fatal("default token registration cost was not denominated in native NEAR")
+	}
+	routeFixture(t, a, core, "receive", map[string]string{"accountId": account.ID}, json.RawMessage(`{"ok":true}`))
+	a.walletEvent("receive/" + account.ID)
+	ui.apply(t)
+	copy, ok := findNode(a.walletPage(account).Nodes, "copyReceive/"+account.ID)
+	if !ok || copy.Value != account.Address || a.asset(account).ID != token.ID || a.plan != nil {
+		t.Fatal("default token receive changed owned address, selection or payment authority")
+	}
+}
+
 func TestNearTokensShowIndependentBalancesExactContractsAndNativeOverview(t *testing.T) {
 	a, _, _ := fixture(t)
 	account, first, second := nearTokenFixture(t, a)

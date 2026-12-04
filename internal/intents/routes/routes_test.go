@@ -46,12 +46,12 @@ func walletAssets(t *testing.T) []walletRoute {
 			}
 		}
 	}
-	if len(result) != 20 {
+	if len(result) != 21 {
 		t.Fatal("review the entire route matrix when the wallet default registry changes", len(result))
 	}
-	for _, stable := range []struct{ contract, symbol string }{{NEARUSDCContract, "USDC"}, {NEARUSDTContract, "USDt"}} {
-		result = append(result, walletRoute{"near-mainnet", model.Asset{ID: "near-mainnet:nep141:" + stable.contract, Symbol: stable.symbol, Decimals: 6, Contract: stable.contract}})
-	}
+	// USDT is now a default; include only the separately imported USDC policy.
+	// Canonical USDt and legacy USDT descriptors are checked in near_metadata_test.
+	result = append(result, walletRoute{"near-mainnet", model.Asset{ID: "near-mainnet:nep141:" + NEARUSDCContract, Symbol: "USDC", Decimals: 6, Contract: NEARUSDCContract}})
 	return result
 }
 

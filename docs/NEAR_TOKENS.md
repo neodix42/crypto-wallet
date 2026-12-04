@@ -1,11 +1,17 @@
 # NEAR fungible tokens
 
-NEAR wallets support explicitly tracked NEP-141 fungible tokens in addition to
-native NEAR and staking. Base already supports additional ERC-20 tokens; see
+NEAR mainnet wallets include **USDT** at `usdt.tether-token.near`, with **6
+decimals**, alongside native NEAR, staking and explicitly tracked NEP-141 tokens.
+USDT appears automatically in existing wallets and after phrase recovery;
+no import approval is needed. Testnet/localnet receive no invented USDT default.
+Base already supports additional ERC-20 tokens; see
 [Base token behavior and evidence](ERC20.md). These are separate networks and
 token standards, even if a token uses the same symbol.
 
 ## Track, receive and send
+
+Select the existing **USDT** row for the default token, then follow steps 3–5.
+For an additional token:
 
 1. Open the NEAR wallet and enter the exact contract account under **Track a
    NEAR token**. Choose **Verify and add token**. Go reads its metadata and code
@@ -47,9 +53,18 @@ withdrawal, wrapping/unwrapping, NFTs or new Bybit routes are enabled.
 Amounts are canonical unsigned 128-bit integers, independently of native NEAR's
 24 decimals. Import requires bounded standard metadata, a named contract account,
 a supported 0–77 decimal precision and a 1–24 character ASCII symbol consisting
-of letters, digits, dot, underscore or hyphen. At most 32 policies are retained
+of letters, digits, dot, underscore or hyphen. At most 32 imported policies are retained
 per profile. Metadata images/reference URLs are never fetched. There is no
-address-wide discovery claim: add each desired exact contract yourself.
+address-wide discovery claim: add each desired nondefault contract yourself.
+
+USDT uses the pinned mainnet code hash
+`51tHbmQkA8qAi8c6MoUor5mCx6CnL6tZyC2sqQifKPZC`. Its exact on-chain symbol
+is `USDt`; only this reviewed identity displays as `USDT`. Metadata/precision or
+code changes fail closed. See [Tether's supported protocols](https://tether.to/en/supported-protocols/).
+USDT participates in USD valuation through the observed USDT/USD conversion;
+it is not assumed to equal one dollar. Max uses the verified token balance and
+checks native NEAR separately. Existing Intents routes still need a current
+matching catalogue entry and registration checks; no Bybit route is added.
 
 Final-block RPC observations recheck approved code and metadata before displaying
 token balances, preparing or broadcasting. A code/precision change stays
@@ -75,15 +90,22 @@ partial/indexer availability limits; see [transaction history](WALLET_TRANSACTIO
 
 The same phrase/profile derives the same NEAR address and token ownership with
 either the same or a different local app password. A fresh phrase restore does
-not recreate local watch approvals or the payment journal. Add each token
-contract again; its on-chain registration can be read again without another
-registration deposit. Existing native-only vaults remain readable.
+not recreate local watch approvals or the payment journal. Default USDT returns
+automatically; add other token contracts again. On-chain registration can be read
+again without another registration deposit. Existing native-only vaults remain
+readable. Historical USDT watch policies and original pending signed bytes stay
+encrypted and unchanged; the current default takes precedence for new operations.
 
 ```sh
 make test-near-tokens
 make test-near-tokens-local
 make test-near-tokens-gui
 ```
+
+The focused suite covers default visibility, six-decimal sends/Max, separate
+native charges, self registration, exact contract/code checks, history, phrase
+recovery and unchanged historical policies/UNKNOWN operations. The opt-in
+`TestNEARUSDTDefaultReadOnlyAcceptance` checks the public contract without sending.
 
 The local-node command uses the pinned sandbox and official FT contract fixture;
 provision its dependencies as described in [NEAR adapter evidence](NEAR_APTOS.md).

@@ -74,9 +74,16 @@ func TestNEARHistoryPreparedTokenMaskAndRuntimeFailuresRemainUnknownOrFailClosed
 			if err != nil {
 				t.Fatal(err)
 			}
+			policyIndex := 0
+			for i, policy := range f.adapter.tokens {
+				if policy.Network == f.account.Network {
+					policyIndex = i
+					break
+				}
+			}
 			switch mode {
 			case "unavailable-initial", "changed-pinned":
-				f.adapter.tokens[0].CodeHash = historyHash(99)
+				f.adapter.tokens[policyIndex].CodeHash = historyHash(99)
 				if mode == "changed-pinned" {
 					position.Pinned = true
 					position.Tokens = 1
@@ -86,7 +93,7 @@ func TestNEARHistoryPreparedTokenMaskAndRuntimeFailuresRemainUnknownOrFailClosed
 			case "out-of-mask":
 				position.Tokens = 2
 			case "duplicate-policy":
-				f.adapter.tokens = append(f.adapter.tokens, f.adapter.tokens[0])
+				f.adapter.tokens = append(f.adapter.tokens, f.adapter.tokens[policyIndex])
 			case "all32":
 				for i := 1; i < 32; i++ {
 					f.adapter.tokens = append(f.adapter.tokens, tokenPolicy(fmt.Sprintf("token%d.testnet", i), 6))
@@ -99,7 +106,7 @@ func TestNEARHistoryPreparedTokenMaskAndRuntimeFailuresRemainUnknownOrFailClosed
 					t.Fatal("changed pinned runtime/mask/policy was accepted", mode, position)
 				}
 			case "all32":
-				if err != nil || position.Tokens != ^uint32(0) || !position.Pinned || len(prepared.reader.tokens) != 32 {
+				if err != nil || position.Tokens != uint64(^uint32(0)) || !position.Pinned || len(prepared.reader.tokens) != 32 {
 					t.Fatal("32-policy exact mask overflowed or skipped runtime verification", position, err)
 				}
 			default:

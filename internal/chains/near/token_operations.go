@@ -326,7 +326,7 @@ func tokenDetails(p model.Plan) (Payload, bool) {
 	if d.Prepared <= 0 || d.Prepared > math.MaxInt64-60 || p.Expires != d.Prepared+60 {
 		return d, false
 	}
-	a, err := New().WithTokens([]model.NEP141Token{d.Token.Policy})
+	a, err := New().withExactTokenPolicies([]model.NEP141Token{d.Token.Policy})
 	if err != nil {
 		return d, false
 	}

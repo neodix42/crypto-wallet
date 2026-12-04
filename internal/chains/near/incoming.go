@@ -52,7 +52,7 @@ func (a *Adapter) VerifyIncoming(ctx context.Context, ac model.Account, asset mo
 		return r, err
 	}
 	position.Phase = "incoming"
-	reader, err := a.WithTokens(policies)
+	reader, err := a.withExactTokenPolicies(policies)
 	if err != nil {
 		return r, err
 	}

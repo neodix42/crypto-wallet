@@ -373,7 +373,7 @@ func newIntentsCoordinatorFixture(t *testing.T) *intentsCoordinatorFixture {
 				continue
 			}
 			if network.ID == "near-mainnet" {
-				for _, stable := range []struct{ contract, symbol string }{{routes.NEARUSDCContract, "USDC"}, {routes.NEARUSDTContract, "USDt"}} {
+				for _, stable := range []struct{ contract, symbol string }{{routes.NEARUSDCContract, "USDC"}} {
 					network.Assets = append(network.Assets, model.Asset{ID: "near-mainnet:nep141:" + stable.contract, Symbol: stable.symbol, Decimals: 6, Contract: stable.contract})
 				}
 			}
@@ -492,7 +492,7 @@ func TestIntentsCoordinatorAll240ReviewedPairsKeepExactAtomicOwnedRoutes(t *test
 	catalogue := newIntentsCoordinatorFixture(t)
 	wallets := catalogue.wallets
 	if len(wallets) != 22 {
-		t.Fatal("all20defaults+2trackedNEARtokens must remain in integration matrix", len(wallets))
+		t.Fatal("all21defaults+trackedNEARUSDC must remain in integration matrix", len(wallets))
 	}
 	count := 0
 	for _, source := range wallets {

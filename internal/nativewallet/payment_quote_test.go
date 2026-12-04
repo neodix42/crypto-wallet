@@ -106,7 +106,7 @@ func TestAutomaticPaymentQuotesCoverEveryCurrentNativeAndTokenAssetWithoutAuthor
 			})
 		}
 	}
-	if assets != 20 {
+	if assets != 21 {
 		t.Fatal("native/token quote coverage silently changed", assets)
 	}
 }

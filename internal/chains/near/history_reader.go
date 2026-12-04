@@ -23,7 +23,7 @@ func historicalReaderPosition(p historicalPosition) historicalPosition {
 func (a *Adapter) prepareHistoricalReader(ctx context.Context, ac model.Account, p *historicalPosition) (*historicalPreparedReader, error) {
 	scope := a.HistoryScope()
 	policies := a.networkTokens(ac.Network)
-	reader, err := a.WithTokens(policies)
+	reader, err := a.withExactTokenPolicies(policies)
 	if err != nil {
 		return nil, err
 	}
@@ -38,15 +38,12 @@ func (a *Adapter) prepareHistoricalReader(ctx context.Context, ac model.Account,
 		scope += " Historical RPC evidence uses the chain-checked FastNear archive at " + archive + "; current sending/signing settings are unchanged."
 	}
 	checked := make([]model.NEP141Token, 0, len(policies))
-	mask := uint32(1<<uint(len(policies))) - 1
-	if len(policies) == 32 {
-		mask = ^uint32(0)
-	}
+	mask := uint64(1<<uint(len(policies))) - 1
 	if p.Tokens & ^mask != 0 {
 		return nil, errInvalid
 	}
 	for index, policy := range policies {
-		bit := uint32(1) << uint(index)
+		bit := uint64(1) << uint(index)
 		if p.Pinned && p.Tokens&bit == 0 {
 			continue
 		}
@@ -64,7 +61,7 @@ func (a *Adapter) prepareHistoricalReader(ctx context.Context, ac model.Account,
 	if len(checked) != len(policies) {
 		scope += " A tracked token's runtime or metadata was unavailable at the checked head; that token's history remains unknown for this scan."
 	}
-	reader, err = reader.WithTokens(checked)
+	reader, err = reader.withExactTokenPolicies(checked)
 	if err != nil {
 		return nil, err
 	}

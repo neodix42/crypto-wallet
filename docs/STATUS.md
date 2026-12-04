@@ -1,5 +1,53 @@
 # Implementation and release evidence
 
+## NEAR mainnet default USDT — 2026-12-04
+
+NEAR mainnet now lists USDT at `usdt.tether-token.near` with six decimals,
+without importing a token. Its reviewed code hash is
+`51tHbmQkA8qAi8c6MoUor5mCx6CnL6tZyC2sqQifKPZC`; only its exact raw `USDt`
+metadata is normalized to the displayed `USDT`. Changed code, symbol or precision
+remains unavailable. Existing imported policies and original UNKNOWN signed
+operations remain encrypted and unchanged; phrase recovery restores the default
+and the original wallet address. New sends use the current policy. History
+supports the default plus all 32 imported policies and excludes unverified
+tokens. Pricing uses exact identity and an observed USDT/USD conversion.
+Signer, coordinator and UI continue to reject unreviewed NEAR token Exchange
+routes. Existing Intents routes still require matching provider metadata.
+
+PASS: read-only mainnet/testnet provider checks and the USDT deployment check at
+mainnet block `227527852` (`HCtcrviu3opW2ntWs7vxixadBBxQZeXpV2VFzUzfc9sv`).
+PASS: 327 frontend tests, TypeScript/Vite build, focused vet and portable build.
+PASS: full NEAR race suite, focused signer/coordinator/controller token race
+checks, and market-data/Intents route race checks. They cover exact default
+transfers and registration, six-decimal Max with separate native charges,
+changed metadata, password/consent rejection and retained historical policies.
+The repository-wide `go test -timeout=20m ./...` passed the signer and all other
+packages except two obsolete walletcore asset-count assertions. Those fixtures
+now count 21 defaults and add only nondefault NEAR USDC; the complete Intents and
+public-profile subset passes after correction, including all 240 reviewed pairs
+(`./scripts/with-go.sh go test ./internal/walletcore -run 'Intents|PublicNetworkRegistry' -count=1`).
+PASS: both NEP-141 policy/plan fuzz targets (5 seconds each); 13 compiling token
+security mutants killed after passing their exact unmodified controls.
+The additional default-USDT Exchange-guard overlay also fails its exact signer
+regression when removed, with its unchanged control passing.
+PASS: seven actual sandbox operations through the real signer and encrypted
+journal, independently reconstructed by the official NEAR SDK: self registration,
+two-way token transfers, final balances/history and original-only lost-ack recovery.
+The sandbox and mutation reports both confirm stable source fingerprints.
+Evidence: `reports/near-usdt-{public,local,build,mutation,vet,signer-race,fuzz-policy,fuzz-plan}.log`,
+`reports/near-usdt-exchange-mutation.json`, `reports/near-tokens-local.json` and
+`reports/near-token-mutation.json`. The full repository run and corrected subset
+remain separately recorded in `reports/near-usdt-go.log` and
+`reports/near-usdt-core-final.log`.
+
+Reproduce the focused checks with `make test-near-tokens`; actual official FT
+WASM execution with `make test-near-tokens-local`; public read-only checks with
+`CRYPTOWALLET_PUBLIC_PROVIDERS=1 ./scripts/with-go.sh go test ./internal/chains/near -run 'TestDefaultNearProviderReadOnlyAcceptance|TestNEARUSDTDefaultReadOnlyAcceptance' -count=1 -v`.
+Local execution uses the existing official six/eighteen-decimal FT fixtures,
+not the mainnet Tether runtime. Funded public USDT transfer acceptance, a graphical
+funded USDT workflow and issuer audit remain NOT_RUN. No real user secrets or
+mainnet funds were used.
+
 ## Automatic Swap withdrawal destination — 2026-11-29
 
 Automatic Swap now selects **Withdrawal network** and **Withdrawal wallet**

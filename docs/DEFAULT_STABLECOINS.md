@@ -12,6 +12,7 @@ The 2026-10-31 owner update adds eight mainnet asset identities, retaining all e
 | HyperEVM | USDC, Circle native | 6 | `0xb88339CB7199b77E23DB6E890353E22632Ba630f` |
 | TON | USDT, canonical Tether jetton | 6 | `0:b113a994b5024a16719f69139328eb759596c38a25f59028b146fecdc3621dfe` |
 | HyperCore Mainnet spot | USDC, canonical spot token 0 | 8 | `USDC:0x6d1e7cde53ba9467b783cb7c530ce054` |
+| NEAR mainnet | USDT, Tether NEP-141 (added 2026-12-04) | 6 | `usdt.tether-token.near` |
 
 Identity sources checked on 2026-10-31: [Circle's issuer registry](https://developers.circle.com/stablecoins/usdc-contract-addresses), [USDT0 deployments](https://docs.usdt0.to/technical-documentation/deployments), [OP canonical token list](https://github.com/ethereum-optimism/ethereum-optimism.github.io/blob/master/data/USDT/data.json), [Tether's TON deployment](https://tether.to/en/supported-protocols/) and [HyperCore spot metadata](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/info-endpoint/spot). Base USDT is explicitly bridged; it is not presented as native Tether issuance or a Base USDT0 deployment. HyperEVM uses native USDC, not USDC.e. A token's symbol alone never establishes its identity.
 

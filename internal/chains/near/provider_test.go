@@ -52,8 +52,11 @@ func TestDefaultNearProviderReadOnlyAcceptance(t *testing.T) {
 				t.Fatal(err)
 			}
 			balances, err := a.Balance(ctx, account)
-			if err != nil || len(balances) != 1 || balances[0].Asset != asset(network) || balances[0].State != "NOT_CREATED (final state)" || balances[0].Atomic != "0" || balances[0].At == "" {
+			if err != nil || len(balances) != 1+len(DefaultTokenPolicies(network)) || balances[0].Asset != asset(network) || balances[0].State != "NOT_CREATED (final state)" || balances[0].Atomic != "0" || balances[0].At == "" {
 				t.Fatal("production missing-implicit-account balance unavailable or not explicitly observed zero", balances, err)
+			}
+			if network == "near-mainnet" && (balances[1].Asset != USDTAsset || balances[1].Atomic != "0" || balances[1].State != "FINAL" || balances[1].At == "") {
+				t.Fatal("production default USDT balance unavailable or not an observed zero", balances, err)
 			}
 			var head historyBlock
 			if err := a.rpc(ctx, network, "block", map[string]string{"finality": "final"}, &head); err != nil || head.Header.Hash == "" {

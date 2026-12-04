@@ -124,7 +124,7 @@ type binding struct {
 
 // These provider asset IDs were read from the official /v0/tokens catalogue on
 // 2026-12-01. Native and token identities remain distinct even on one chain.
-// The two NEAR stablecoins also require an existing explicitly approved wallet
+// NEAR stablecoins require an existing default or explicitly approved wallet
 // NEP-141 policy; these descriptors do not import or register a token.
 func bindings() []binding {
 	return []binding{

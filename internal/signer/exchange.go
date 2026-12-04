@@ -11,6 +11,7 @@ import (
 
 	"localwallet/internal/amount"
 	"localwallet/internal/chains/evm"
+	"localwallet/internal/chains/near"
 	"localwallet/internal/exchange"
 	"localwallet/internal/exchange/bybit"
 	"localwallet/internal/ipc"
@@ -338,6 +339,11 @@ func (e *Engine) exchangeAsset(accountID, assetID string) (model.Account, model.
 	}
 	a, err := e.account(accountID)
 	if err != nil {
+		return model.Account{}, model.Asset{}, ErrDenied
+	}
+	// A wallet default authorizes direct NEP-141 transfers, not an exchange
+	// route. Defaults have no imported policy entry for the guard above.
+	if near.IsPinnedAsset(a.Network, assetID) {
 		return model.Account{}, model.Asset{}, ErrDenied
 	}
 	adapter, err := e.adapter(a.Network)

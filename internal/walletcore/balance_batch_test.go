@@ -269,7 +269,7 @@ func TestBalanceBatchPreservesEveryDefaultNetworkAssetAndUnknownToken(t *testing
 			t.Fatal("one unavailable token hid a verified native balance", result)
 		}
 	}
-	if len(ids) != 9 || assets != 20 {
+	if len(ids) != 9 || assets != 21 {
 		t.Fatal("default network/asset coverage changed", len(ids), assets)
 	}
 }

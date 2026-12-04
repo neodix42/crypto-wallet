@@ -39,6 +39,7 @@ func TestReviewedIdentityMappingDoesNotTrustSymbols(t *testing.T) {
 		{"arbitrum-mainnet", "evm", "42161", "0xaf88d065e77c8cC2239327C5EDb3A432268e5831", "USDCUSDT", "erc20", 6},
 		{"arbitrum-mainnet", "evm", "42161", "0x912CE59144191C1204E64559FE8253a0e49E6548", "ARBUSDT", "erc20", 18},
 		{"near-mainnet", "near", "mainnet", "17208628f84f5d6ad33f0da3bbbeb27ffcb398eac501a31bd6ad2011e36133a1", "USDCUSDT", "nep141", 6},
+		{"near-mainnet", "near", "mainnet", "usdt.tether-token.near", "USDT", "nep141", 6},
 	} {
 		cases = append(cases, struct {
 			network model.Network
@@ -75,6 +76,16 @@ func TestReviewedIdentityMappingDoesNotTrustSymbols(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestNEARUSDTPriceRequiresExactIssuerIdentity(t *testing.T) {
+	network := model.Network{ID: "near-mainnet", Family: "near", ChainID: "mainnet"}
+	for _, contract := range []string{"usdt.near", "usdt.tether-token.testnet", "usdt.tether-token.near.evil", "USDT.tether-token.near", "foreign.near"} {
+		asset := model.Asset{ID: network.ID + ":nep141:" + contract, Contract: contract, Symbol: "USDt", Decimals: 6}
+		if _, ok := IdentityPair(network, asset); ok {
+			t.Fatal("familiar token symbol priced a different issuer contract", asset)
+		}
 	}
 }
 func TestUnknownAndRetiredIdentitiesCannotBecomeFiatValues(t *testing.T) {

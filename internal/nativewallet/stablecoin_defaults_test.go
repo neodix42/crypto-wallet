@@ -40,9 +40,9 @@ func defaultTokenOwnedAccount(t *testing.T, a *App, networkID string) model.Acco
 	return model.Account{}
 }
 
-func TestStablecoinDefaultsAllTwentyAssetsHavePreciseRowsAndOwnedReceive(t *testing.T) {
-	a, _, _ := fixture(t)
-	expected := map[string]int{"bitcoin-mainnet": 1, "ethereum-mainnet": 3, "arbitrum-mainnet": 4, "base-mainnet": 4, "hyperevm-mainnet": 2, "hypercore-mainnet": 2, "ton-mainnet": 2, "near-mainnet": 1, "aptos-mainnet": 1}
+func TestStablecoinDefaultsAllTwentyOneAssetsHavePreciseRowsAndOwnedReceive(t *testing.T) {
+	a, ui, core := fixture(t)
+	expected := map[string]int{"bitcoin-mainnet": 1, "ethereum-mainnet": 3, "arbitrum-mainnet": 4, "base-mainnet": 4, "hyperevm-mainnet": 2, "hypercore-mainnet": 2, "ton-mainnet": 2, "near-mainnet": 2, "aptos-mainnet": 1}
 	count := 0
 	for _, account := range a.state.Accounts {
 		network := a.network(account.Network)
@@ -57,7 +57,13 @@ func TestStablecoinDefaultsAllTwentyAssetsHavePreciseRowsAndOwnedReceive(t *test
 			continue
 		}
 		for _, asset := range network.Assets {
+			if account.Family == "near" && asset.Contract != "" {
+				routeFixture(t, a, core, "nearTokenStorage", map[string]string{"accountId": account.ID, "asset": asset.ID}, nearStorageFixture(account, asset))
+			}
 			a.selectWalletAsset(account.ID + "/" + asset.ID)
+			if account.Family == "near" && asset.Contract != "" {
+				ui.apply(t)
+			}
 			a.sendForms[account.ID] = true
 			page := a.walletPage(account)
 			row, ok := findNode(page.Nodes, "walletAsset/"+account.ID+"/"+asset.ID)
@@ -74,6 +80,9 @@ func TestStablecoinDefaultsAllTwentyAssetsHavePreciseRowsAndOwnedReceive(t *test
 				}
 				if account.Family == "hypercore" {
 					want = "HyperCore spot token"
+				}
+				if account.Family == "near" {
+					want = "NEP-141 contract"
 				}
 				if !strings.Contains(row.Tooltip, want) {
 					t.Fatal("token kind confused with ERC20 contract", asset, row.Tooltip)
@@ -119,12 +128,12 @@ func TestStablecoinDefaultsAllTwentyAssetsHavePreciseRowsAndOwnedReceive(t *test
 			}
 		}
 	}
-	if count != 20 {
+	if count != 21 {
 		t.Fatal("default network asset coverage changed", count)
 	}
 }
 func TestStablecoinDefaultMaxUsesTypedSelectedAssetAndRegularOwnedReceiveWithoutSpending(t *testing.T) {
-	for _, networkID := range []string{"ethereum-mainnet", "arbitrum-mainnet", "base-mainnet", "hyperevm-mainnet", "hypercore-mainnet", "ton-mainnet"} {
+	for _, networkID := range []string{"ethereum-mainnet", "arbitrum-mainnet", "base-mainnet", "hyperevm-mainnet", "hypercore-mainnet", "ton-mainnet", "near-mainnet"} {
 		a, ui, core := fixture(t)
 		account := defaultTokenOwnedAccount(t, a, networkID)
 		for _, asset := range a.network(networkID).Assets {
@@ -132,7 +141,13 @@ func TestStablecoinDefaultMaxUsesTypedSelectedAssetAndRegularOwnedReceiveWithout
 				continue
 			}
 			t.Run(asset.ID, func(t *testing.T) {
+				if account.Family == "near" {
+					routeFixture(t, a, core, "nearTokenStorage", map[string]string{"accountId": account.ID, "asset": asset.ID}, nearStorageFixture(account, asset))
+				}
 				a.selectWalletAsset(account.ID + "/" + asset.ID)
+				if account.Family == "near" {
+					ui.apply(t)
+				}
 				a.active = "wallet/" + account.ID
 				a.sendForms[account.ID] = true
 				a.fields["recipient/"+account.ID] = account.Address

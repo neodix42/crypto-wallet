@@ -4,6 +4,7 @@ import (
 	"crypto/hmac"
 	"fmt"
 
+	"localwallet/internal/amount"
 	"localwallet/internal/chains/near"
 	"localwallet/internal/model"
 )
@@ -32,7 +33,7 @@ func adaptersWithNEP141Tokens(adapters []model.Adapter, tokens []model.NEP141Tok
 }
 
 func (e *Engine) ImportNEP141Token(accountID string, token model.NEP141Token) error {
-	if !e.canAuthorize() || near.ValidateTokenPolicy(token) != nil || len(e.data.NEP141Tokens) >= near.MaxImportedTokens {
+	if !e.canAuthorize() || near.ValidateTokenPolicy(token) != nil || near.IsPinnedAsset(token.Network, token.Asset.ID) || len(e.data.NEP141Tokens) >= near.MaxImportedTokens {
 		return ErrDenied
 	}
 	account, err := e.account(accountID)
@@ -68,6 +69,17 @@ func (e *Engine) ImportNEP141Token(accountID string, token model.NEP141Token) er
 }
 
 func (e *Engine) nearTokenApproval(plan model.Plan) string {
+	// Retain historical watch policies in the vault, while describing new
+	// transfers using the current default's exact precision and code identity.
+	for _, token := range near.DefaultTokenPolicies(plan.Account.Network) {
+		if token.Asset.ID == plan.Asset {
+			whole, err := amount.Format(plan.Amount, token.Asset.Decimals)
+			if err != nil {
+				return "\nInvalid default NEP-141 token amount."
+			}
+			return fmt.Sprintf("\nWallet default NEP-141 contract: %s\nToken: %s\nToken decimals: %d\nWhole-token amount: %s %s\nApproved contract code hash: %s\nOnly this exact standard token transfer is authorized; native NEAR gas and the 1 yoctoNEAR deposit are separate. Issuer controls remain external trust assumptions.", token.Asset.Contract, token.Asset.Symbol, token.Asset.Decimals, whole, token.Asset.Symbol, token.CodeHash)
+		}
+	}
 	for _, token := range e.NEP141TokenPolicies() {
 		if token.Network == plan.Account.Network && token.Asset.ID == plan.Asset {
 			return fmt.Sprintf("\nImported NEP-141 contract: %s\nToken symbol (untrusted): %s\nToken decimals: %d\nApproved contract code hash: %s\nOnly the exact standard token transfer shown above is authorized. Contract/issuer safety is not independently verified.", token.Asset.Contract, token.Asset.Symbol, token.Asset.Decimals, token.CodeHash)
