@@ -370,6 +370,9 @@ func (a *Adapter) Prepare(ctx context.Context, ac model.Account, t model.Transfe
 	if cfg.ChainID != chain(ac.Network) {
 		return z, errInvalid
 	}
+	if _, e = chainutil.Uint(cfg.Version.String(), 64); e != nil {
+		return z, e
+	}
 	var gp struct {
 		Price string `json:"gas_price"`
 	}
@@ -379,6 +382,9 @@ func (a *Adapter) Prepare(ctx context.Context, ac model.Account, t model.Transfe
 	price, e := chainutil.Big(gp.Price, 128)
 	if e != nil {
 		return z, e
+	}
+	if price.Sign() == 0 {
+		return z, errInvalid
 	}
 	if cfg.Runtime.MinPrice != "" {
 		min, e := chainutil.Big(cfg.Runtime.MinPrice, 128)
@@ -424,7 +430,7 @@ func (a *Adapter) Prepare(ctx context.Context, ac model.Account, t model.Transfe
 	required := new(big.Int).Add(amount, fee)
 	required.Add(required, reserve)
 	if balance.Cmp(required) < 0 {
-		return z, errors.New("insufficient spendable NEAR including storage and fee reserve")
+		return z, &InsufficientFeeBalanceError{FeeAsset: asset(ac.Network), MaxFee: fee.String(), StorageReserve: reserve.String(), Available: balance.String()}
 	}
 	now := time.Now().Unix()
 	p := Payload{FeePolicy: "protocol-assessed fee; estimate reserve is not a signed fee cap", Version: 1, BlockHash: st.Hash, BlockHeight: st.Height.String(), Protocol: cfg.Version.String(), Gas: gas.String(), GasPrice: price.String(), StorageReserve: reserve.String(), RecipientExists: exists, Prepared: now}

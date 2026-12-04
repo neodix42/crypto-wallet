@@ -384,7 +384,8 @@ func (c *core) reviewIntents(ctx context.Context, epoch uint64, s *intentsSessio
 	}
 	p, err := adapter.Prepare(ctx, account, model.Transfer{AccountID: account.ID, Asset: asset.ID, Recipient: q.Quote.DepositAddress, Amount: q.Quote.AmountIn, Memo: q.Quote.DepositMemo})
 	if err != nil {
-		return intentsFlow{}, paymentQuoteError(err)
+		draft.view.State = "FAILED"
+		return intentsFlow{}, ipc.NewIntentsSourcePrepareError(ipc.PublicErrorCode(paymentQuoteError(err)))
 	}
 	// The adapter may bind its canonical ID into plan validation. Preserve it;
 	// the public workflow ID is a separate identity, not a replacement plan ID.
@@ -395,7 +396,8 @@ func (c *core) reviewIntents(ctx context.Context, epoch uint64, s *intentsSessio
 		p.Expires = c.intentsClock().Add(5 * time.Minute).Unix()
 	}
 	if adapter.ValidatePlan(p) != nil {
-		return intentsFlow{}, ipc.NewRequestError("CHAIN_DATA_INVALID")
+		draft.view.State = "FAILED"
+		return intentsFlow{}, ipc.NewIntentsSourcePrepareError("CHAIN_DATA_INVALID")
 	}
 	strip := func(t oneclick.Token) oneclick.Token {
 		t.Price = ""

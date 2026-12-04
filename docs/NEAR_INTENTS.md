@@ -26,6 +26,14 @@ output with integer atomic arithmetic. EVM checksum casing may change during
 preparation; the exact twenty destination bytes, original signed quote and memo
 remain bound. No address-format substitution is applied to other chains.
 
+Review checks the source amount together with native fees and required wallet
+storage. Insufficient NEAR now reports **Not enough NEAR**, rather than a provider
+fee-estimation error. Sub-one-NEAR amounts are supported when those costs fit.
+If preparation fails before recording a payment, the page says nothing was
+prepared or sent and permits a fresh quote after editing the amount. The consumed
+quote cannot be reviewed again; uncertain or submitted originals still require
+their original status checks.
+
 Choose a source asset that can pay on its exact network. Token transfers require
 separate native gas. Owned NEAR NEP-141 source/receiving wallets must be tracked
 and registered. The page's registration buttons perform a **separate** exact

@@ -302,6 +302,19 @@ func (a *App) reviewIntents() {
 	}, func(err error) {
 		r.reviewing = false
 		if a.intents == r && err != nil {
+			if _, beforePayment := ipc.IntentsSourcePrepareErrorCause(ipc.PublicErrorCode(err)); beforePayment {
+				// The coordinator consumed this quote identity, but failed before
+				// recording any payment. A fresh quote can be reviewed safely;
+				// the consumed preview itself must never fund another request.
+				r.result = nil
+				r.pending = nil
+				r.uncertain = false
+				r.idleUncertain = false
+				r.statusChecked = time.Time{}
+				r.reason = safeError(err) + " Resolve the issue and get a fresh quote to review new terms."
+				r.revision++
+				return
+			}
 			r.idleUncertain = ipc.PublicErrorCode(err) == "REQUEST_FAILED_STATE_UNKNOWN"
 			r.reason = "The review did not return a verified result. Check this original swap before trying another payment. " + safeError(err)
 			r.statusChecked = time.Time{}

@@ -1,5 +1,33 @@
 # Implementation and release evidence
 
+## NEAR Intents insufficient source balance — 2026-12-04
+
+The native NEAR provider returned valid fee data, but a requested one-NEAR
+payment exceeded the source wallet's available balance. The adapter's raw
+insufficient-balance error had been reduced to `PAYMENT_QUOTE_UNAVAILABLE`, and
+the Intents UI incorrectly treated that prepayment rejection as uncertain.
+
+Checked native amount/fee/storage shortages now produce
+`NEAR_NATIVE_FUNDS_INSUFFICIENT`: “Not enough NEAR for the entered amount plus
+network fees and required wallet storage. Reduce the amount or add NEAR.”
+Sub-one-NEAR payments remain supported; no one-NEAR minimum is introduced.
+Only an authored `INTENTS_SOURCE_PREPARE__...` failure before durable preparation
+establishes that no payment was prepared or sent. The consumed quote is dropped
+and the user can obtain fresh terms after editing the amount. Unknown, unstaged
+or later failures retain their original payment and status/replay protection.
+
+PASS: full NEAR race suite; coordinator integration using actual native NEAR
+preparation and verified USDT storage, including affordable sub-one-NEAR sends,
+one NEAR plus fees/storage, insufficient amount/fee/storage boundaries, malformed
+provider data, zero payment records on failure and fresh-quote recovery.
+PASS: Intents/payment-quote/IPC/private-dispatch/controller race checks,
+including spoofed error text and uncertain original-payment preservation;
+all Go packages compile; focused vet; 327 frontend tests; portable build and
+atomic installation of repository `./cryptowallet`.
+Evidence: `reports/intents-near-funds-{near-race,race,coordinator,errors,compile,vet,frontend,install}.log`.
+Live diagnosis used public read-only state and preparation only; no mainnet
+transaction was signed or broadcast. These changes add no automatic retry.
+
 ## NEAR USDT sends to new recipients — 2026-12-04
 
 Reproduced the unregistered-recipient failure: the exact USDT contract returns

@@ -73,6 +73,10 @@ func validPaymentQuotePlan(adapter model.Adapter, account model.Account, transfe
 }
 
 func paymentQuoteError(err error) error {
+	var nearFee *near.InsufficientFeeBalanceError
+	if errors.As(err, &nearFee) && nearFee != nil {
+		return ipc.NewRequestError("NEAR_NATIVE_FUNDS_INSUFFICIENT")
+	}
 	if code := near.PublicTokenErrorCode(err); code != "" {
 		// Preserve structural cancellation and transport causes even when a
 		// token read adds a safe observation category around the original error.
@@ -95,6 +99,9 @@ func paymentQuoteError(err error) error {
 	case errors.Is(err, errQuoteUnstable):
 		return ipc.NewRequestError("PAYMENT_QUOTE_UNSTABLE")
 	default:
+		if code := publicRequestErrorCode(err); code != "REQUEST_FAILED_STATE_UNKNOWN" {
+			return ipc.NewRequestError(code)
+		}
 		return ipc.NewRequestError("PAYMENT_QUOTE_UNAVAILABLE")
 	}
 }

@@ -460,6 +460,14 @@ func (a *App) notice(text string) {
 }
 func safeError(err error) string {
 	code := ipc.ClassifyErrorCode(err)
+	if cause, ok := ipc.IntentsSourcePrepareErrorCause(code); ok {
+		message := safeError(ipc.NewRequestError(cause))
+		const notPrepared = "No payment was prepared or sent."
+		if strings.HasSuffix(message, notPrepared) {
+			return message
+		}
+		return message + " " + notPrepared
+	}
 	if message, ok := detailedError(code); ok {
 		return message
 	}
@@ -494,6 +502,8 @@ func safeError(err error) string {
 		return "Max needs a verified spendable balance. Refresh the wallet or check its RPC connection. No payment was prepared."
 	case "PAYMENT_QUOTE_INSUFFICIENT_FUNDS":
 		return "There is not enough spendable balance for this amount, estimated fees and required reserves."
+	case "NEAR_NATIVE_FUNDS_INSUFFICIENT":
+		return "Not enough NEAR for the entered amount plus network fees and required wallet storage. Reduce the amount or add NEAR."
 	case "PAYMENT_QUOTE_TOKEN_INSUFFICIENT":
 		return "The source wallet does not have enough spendable tokens for the selected amount. Native network fees are separate from the token balance."
 	case "PAYMENT_QUOTE_NATIVE_FEE_INSUFFICIENT":

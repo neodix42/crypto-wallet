@@ -108,5 +108,9 @@ func publicRequestErrorCode(err error) string {
 	if code := near.PublicTokenErrorCode(err); code != "" {
 		return code
 	}
+	var nearFee *near.InsufficientFeeBalanceError
+	if errors.As(err, &nearFee) && nearFee != nil {
+		return "NEAR_NATIVE_FUNDS_INSUFFICIENT"
+	}
 	return "REQUEST_FAILED_STATE_UNKNOWN"
 }

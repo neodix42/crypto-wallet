@@ -44,6 +44,11 @@ session without another app-password prompt. Some listed Hyperliquid rails deliv
 remain blocked for this wallet's spot/EVM balances; observed invalid BTC quote
 signatures are rejected. [Coverage, recovery and test evidence](docs/NEAR_INTENTS.md).
 
+If the NEAR amount plus gas and required wallet storage exceeds the spendable
+balance, Review reports **Not enough NEAR**. Reduce the amount and get a fresh
+quote. This is a balance check, with no one-NEAR minimum; a rejected source
+preparation does not create a payment or an uncertain pending-swap warning.
+
 Verified Intents delivery refreshes the receiving wallet's transaction history;
 verified refunds refresh the source wallet. Saved-swap rows follow the checked
 original state. NEAR reads recent ordinary transactions and contract-generated
