@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
@@ -241,8 +242,11 @@ func (a *Adapter) Prepare(ctx context.Context, ac model.Account, t model.Transfe
 	if e != nil {
 		return fail(e)
 	}
-	if t.AccountID != ac.ID || t.Memo != "" {
-		return fail(errors.New("account mismatch or unsupported EVM memo"))
+	if t.AccountID != ac.ID {
+		return fail(errors.New("EVM account mismatch"))
+	}
+	if t.Memo != "" {
+		return fail(ErrPaymentUnsupportedMemo)
 	}
 	if e = a.ValidateAddress(n.ID, t.Recipient); e != nil {
 		return fail(e)
@@ -290,21 +294,34 @@ func (a *Adapter) Prepare(ctx context.Context, ac model.Account, t model.Transfe
 	native := new(big.Int).Set(value)
 	data := "0x"
 	if s.Contract != "" {
+		// A balance-deficient transfer may revert during eth_estimateGas.
+		// Check exact token identity and spendable balance on both states first.
+		confirmed, err := a.balance(ctx, n, ac, s, b.Number)
+		if err != nil {
+			return fail(err)
+		}
+		if confirmed.Cmp(value) < 0 {
+			return fail(ErrInsufficientTokenBalance)
+		}
+		pending, err := a.balance(ctx, n, ac, s, "pending")
+		if err != nil {
+			return fail(err)
+		}
+		if pending.Cmp(value) < 0 {
+			return fail(ErrInsufficientPendingTokenBalance)
+		}
 		to = s.Contract
 		native.SetInt64(0)
 		data = transferData(recipient, value)
-		if e = a.tokenIdentity(ctx, n, s, b.Number); e != nil {
-			return fail(e)
-		}
 	}
 	msg := map[string]string{"from": ac.Address, "to": to, "value": quantity(native), "data": data, "maxFeePerGas": quantity(cap), "maxPriorityFeePerGas": quantity(tip)}
 	var gasHex string
 	if e = a.rpc(ctx, n, "eth_estimateGas", []any{msg, b.Number}, &gasHex); e != nil {
-		return fail(e)
+		return fail(paymentSimulationError(ErrPaymentGasEstimate, e))
 	}
 	gas, e := hexInteger(gasHex)
 	if e != nil || !gas.IsUint64() || gas.Uint64() < 21000 || gas.Uint64() > 25_000_000 {
-		return fail(errors.New("invalid gas estimate"))
+		return fail(ErrPaymentGasEstimate)
 	}
 	gas.Mul(gas, big.NewInt(120))
 	gas.Add(gas, big.NewInt(99))
@@ -312,7 +329,7 @@ func (a *Adapter) Prepare(ctx context.Context, ac model.Account, t model.Transfe
 	msg["gas"] = quantity(gas)
 	var simulated string
 	if e = a.rpc(ctx, n, "eth_call", []any{msg, b.Number}, &simulated); e != nil {
-		return fail(e)
+		return fail(paymentSimulationError(ErrPaymentSimulation, e))
 	}
 	// The pinned original Ethereum USDT contract has no return value. Only
 	// this exact registered identity permits empty successful simulation data;
@@ -320,7 +337,7 @@ func (a *Adapter) Prepare(ctx context.Context, ac model.Account, t model.Transfe
 	if s.Contract != "" && !(s.ID == USDTAsset && simulated == "0x") {
 		ok, e := abiInteger(simulated)
 		if e != nil || ok.Cmp(big.NewInt(1)) != 0 {
-			return fail(errors.New("ERC-20 transfer simulation returned false or invalid data"))
+			return fail(ErrPaymentSimulation)
 		}
 	}
 	x := payload{ChainID: n.ChainID, To: to, Value: native.String(), Data: data, Gas: gas.String(), FeeCap: cap.String(), TipCap: tip.String(), DataFeeReserve: "0", OperatorFeeReserve: "0", StateBlock: b.Number, StateHash: b.Hash, StateTime: b.Timestamp}
@@ -360,22 +377,6 @@ func (a *Adapter) Prepare(ctx context.Context, ac model.Account, t model.Transfe
 	if pendingNative.Cmp(need) < 0 {
 		return fail(ErrInsufficientPendingFunds)
 	}
-	if s.Contract != "" {
-		tok, e := a.balance(ctx, n, ac, s, b.Number)
-		if e != nil {
-			return fail(e)
-		}
-		if tok.Cmp(value) < 0 {
-			return fail(ErrInsufficientTokenBalance)
-		}
-		pendingToken, e := a.balance(ctx, n, ac, s, "pending")
-		if e != nil {
-			return fail(e)
-		}
-		if pendingToken.Cmp(value) < 0 {
-			return fail(ErrInsufficientPendingTokenBalance)
-		}
-	}
 	p.Payload, _ = json.Marshal(x)
 	p.ID = planID(p)
 	if e = a.ValidatePlan(p); e != nil {
@@ -383,19 +384,28 @@ func (a *Adapter) Prepare(ctx context.Context, ac model.Account, t model.Transfe
 	}
 	return p, nil
 }
+
+func paymentSimulationError(stage, err error) error {
+	var rejection rpcRejection
+	if errors.As(err, &rejection) && rejection == 3 {
+		return fmt.Errorf("%w: %w", ErrPaymentExecutionReverted, err)
+	}
+	return fmt.Errorf("%w: %w", stage, err)
+}
+
 func recipientPolicy(n model.Network, recipient string) error {
 	if strings.EqualFold(recipient, "0x2222222222222222222222222222222222222222") {
-		return errors.New("system bridge is not an ordinary recipient")
+		return ErrPaymentRecipientPolicy
 	}
 	for _, token := range n.Assets {
 		if token.Contract != "" && strings.EqualFold(recipient, token.Contract) {
-			return errors.New("tracked token contract is not a receiving wallet")
+			return ErrPaymentRecipientPolicy
 		}
 	}
 	for _, network := range registry() {
 		for _, s := range network.Assets {
 			if s.Contract != "" && strings.EqualFold(recipient, s.Contract) {
-				return errors.New("token/adapter contract is not an ordinary recipient")
+				return ErrPaymentRecipientPolicy
 			}
 		}
 	}

@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -26,6 +27,8 @@ import (
 
 const publicPhrase = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
 const publicPassword = "PUBLIC-local-NEP141-fixture-password-5291"
+const publicTokenMemo = `Public invoice "µ17"`
+const publicRecoveryMemo = "Public lost-ack memo t"
 
 // Only explicit user input/approval is scripted. The real Engine performs its
 // production KDFs, authentication, policy installation, signing and persistence.
@@ -173,10 +176,18 @@ func TestLocalNEP141TokenCycle(t *testing.T) {
 			}
 			exactAuthority = append(exactAuthority, "Registration account argument: "+p.Account.Address, "Registration only: true")
 		case "ft_transfer":
-			if details.Token.Args != `{"receiver_id":"`+p.Recipient+`","amount":"`+p.Amount+`"}` {
+			args, _ := json.Marshal(struct {
+				Recipient string `json:"receiver_id"`
+				Amount    string `json:"amount"`
+				Memo      string `json:"memo,omitempty"`
+			}{p.Recipient, p.Amount, p.Memo})
+			if details.Token.Args != string(args) {
 				t.Fatal("transfer wire arguments differ from exact approved authority")
 			}
 			exactAuthority = append(exactAuthority, "Recipient argument: "+p.Recipient, "Amount argument: "+p.Amount+" atomic token units")
+			if p.Memo != "" {
+				exactAuthority = append(exactAuthority, "Memo: "+strconv.Quote(p.Memo))
+			}
 		default:
 			t.Fatal("unexpected token method", details.Token.Method)
 		}
@@ -286,7 +297,7 @@ func TestLocalNEP141TokenCycle(t *testing.T) {
 		}
 	}
 	expected := map[string][]string{}
-	for _, policy := range policies {
+	for index, policy := range policies {
 		initial := balance(accounts[0], policy.Asset.ID)
 		storage, e := adapter.TokenStorage(ctx, accounts[1], policy.Asset.ID)
 		if e != nil || storage.Registered {
@@ -295,6 +306,9 @@ func TestLocalNEP141TokenCycle(t *testing.T) {
 		out, _ := amount.Parse("12.345678", policy.Asset.Decimals)
 		back, _ := amount.Parse("1.234567", policy.Asset.Decimals)
 		transfer := model.Transfer{AccountID: accounts[0].ID, Asset: policy.Asset.ID, Recipient: accounts[1].Address, Amount: out}
+		if index == 0 {
+			transfer.Memo = publicTokenMemo
+		}
 		preview, e := adapter.Prepare(ctx, accounts[0], transfer)
 		var previewPayload near.Payload
 		if e != nil || json.Unmarshal(preview.Payload, &previewPayload) != nil || previewPayload.Token == nil || previewPayload.Token.RegistrationDeposit != storage.MinDeposit {
@@ -388,7 +402,7 @@ func TestLocalNEP141TokenCycle(t *testing.T) {
 	}))
 	defer proxy.Close()
 	policy := policies[0]
-	transfer := model.Transfer{AccountID: accounts[0].ID, Asset: policy.Asset.ID, Recipient: accounts[1].Address, Amount: "1"}
+	transfer := model.Transfer{AccountID: accounts[0].ID, Asset: policy.Asset.ID, Recipient: accounts[1].Address, Amount: "1", Memo: publicRecoveryMemo}
 	p, e := adapter.Prepare(ctx, accounts[0], transfer)
 	if e != nil {
 		t.Fatal(e)
@@ -454,7 +468,7 @@ func TestLocalNEP141TokenCycle(t *testing.T) {
 		}
 		found := false
 		for _, effect := range entry.Transfers {
-			if effect.Asset == policy.Asset && effect.Source == p.Account.Address && effect.Destination == p.Recipient && effect.Atomic == p.Amount {
+			if effect.Asset == policy.Asset && effect.Source == p.Account.Address && effect.Destination == p.Recipient && effect.Atomic == p.Amount && effect.Comment == p.Memo {
 				found = true
 			}
 		}
@@ -530,5 +544,5 @@ func TestLocalNEP141TokenCycle(t *testing.T) {
 	if len(records) != 9 {
 		t.Fatal(errors.New("required real registrations/transfers were not all executed"))
 	}
-	t.Log("PASS: two official NEP-141 contracts (6/18 decimals), two self registrations, four legacy out/back transfers, a sponsored two-action new-recipient transfer and return, and one accepted/lost-ack original reconciliation; all nine operations password-approved and encrypted-journaled by real signer, fresh-signer UNKNOWN/reservation/recovery, exact receipt/balance/history checks")
+	t.Log("PASS: two official NEP-141 contracts (6/18 decimals), two self registrations, out/back transfers with and without memos, a sponsored new-recipient transfer and return, and one memo-bearing lost-ack original reconciliation. All nine operations used exact signer approvals and encrypted journals.")
 }

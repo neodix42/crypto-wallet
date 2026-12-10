@@ -98,7 +98,7 @@ func exchangeReadReason(code string) (string, bool) {
 		default:
 			reason += "Check this numeric code with Bybit for the selected region, asset and account. The provider's private response text is not displayed."
 		}
-	} else if strings.HasPrefix(cause, "PAYMENT_QUOTE_") || cause == "TON_RPC_RATE_LIMITED" {
+	} else if strings.HasPrefix(cause, "PAYMENT_QUOTE_") || strings.HasPrefix(cause, "EVM_PAYMENT_") || cause == "TON_RPC_RATE_LIMITED" {
 		reason = safeError(ipc.NewRequestError(cause))
 	} else {
 		reason, ok = detailedError(cause)

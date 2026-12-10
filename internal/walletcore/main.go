@@ -699,6 +699,16 @@ func (c *core) handleAt(m ipc.Message, epoch uint64) (out any, err error) {
 			}
 			for _, asset := range n.Assets {
 				if asset.ID == t.Asset {
+					memo := chains.PaymentMemo(a, asset)
+					if !memo.Valid(t.Memo) {
+						if memo == chains.NoMemo {
+							if a.Family == "evm" {
+								return nil, paymentQuoteError(evm.ErrPaymentUnsupportedMemo)
+							}
+							return nil, ipc.NewRequestError("PAYMENT_MEMO_UNSUPPORTED")
+						}
+						return nil, ipc.NewRequestError("PAYMENT_MEMO_INVALID")
+					}
 					found = true
 					if !maximum {
 						t.Amount, e = amount.Parse(t.Amount, asset.Decimals)
@@ -734,10 +744,7 @@ func (c *core) handleAt(m ipc.Message, epoch uint64) (out any, err error) {
 			p, e = adapter.Prepare(ctx, a, t)
 		}
 		if e != nil {
-			if readOnly {
-				return nil, paymentQuoteError(e)
-			}
-			return nil, e
+			return nil, paymentQuoteError(e)
 		}
 		var id [16]byte
 		if _, e = rand.Read(id[:]); e != nil {

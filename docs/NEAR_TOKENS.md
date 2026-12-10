@@ -38,6 +38,11 @@ For an additional token:
    its own exact approval/password and durable operation identity; previews and
    Max never register an address or send funds.
 
+NEP-141 transfers accept an optional public memo of up to 120 UTF-8 bytes. The
+signer binds the memo to the exact `ft_transfer` call, and the wallet checks the
+transfer event for that memo during reconciliation. The native NEAR transfer
+action has no memo field.
+
 This follows [NEAR's fungible-token interface](https://docs.near.org/primitives/ft/standard),
 [NEP-141](https://github.com/near/NEPs/blob/master/neps/nep-0141.md),
 [NEP-145](https://github.com/near/NEPs/blob/master/neps/nep-0145.md) and
@@ -46,7 +51,7 @@ This follows [NEAR's fungible-token interface](https://docs.near.org/primitives/
 ## Exact supported behavior
 
 The signer reconstructs exact Borsh FunctionCalls targeting the approved contract.
-It permits `ft_transfer` with canonical recipient/amount arguments, exactly
+It permits `ft_transfer` with canonical recipient, amount and optional memo arguments, exactly
 one yoctoNEAR and fixed 30 Tgas, or a separately approved `storage_deposit` with
 the owned account, `registration_only: true`, the observed exact storage minimum
 and fixed 30 Tgas. A new-recipient transfer adds one fixed `storage_deposit`

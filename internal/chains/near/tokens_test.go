@@ -225,16 +225,25 @@ func tokenRPCExecution(p model.Plan, identity string) map[string]any {
 	raw := ""
 	logs := []string{}
 	if d.Token.Method == "ft_transfer" {
-		logs = []string{`EVENT_JSON:{"standard":"nep141","version":"1.0.0","event":"ft_transfer","data":[{"old_owner_id":"` + p.Account.Address + `","new_owner_id":"` + p.Recipient + `","amount":"` + p.Amount + `"}]}`}
+		item := map[string]string{"old_owner_id": p.Account.Address, "new_owner_id": p.Recipient, "amount": p.Amount}
+		if p.Memo != "" {
+			item["memo"] = p.Memo
+		}
+		event, _ := json.Marshal(map[string]any{"standard": "nep141", "version": "1.0.0", "event": "ft_transfer", "data": []map[string]string{item}})
+		logs = []string{"EVENT_JSON:" + string(event)}
 	} else {
 		raw = base64.StdEncoding.EncodeToString([]byte(`{"total":"` + d.Token.Deposit + `","available":"0"}`))
 	}
 	transaction := map[string]any{"hash": identity, "signer_id": p.Account.Address, "receiver_id": d.Token.Policy.Asset.Contract}
-	if d.Token.RegistrationDeposit != "" {
+	if d.Token.RegistrationDeposit != "" || p.Memo != "" {
 		call := func(method, args, deposit string) any {
 			return map[string]any{"FunctionCall": map[string]any{"method_name": method, "args": base64.StdEncoding.EncodeToString([]byte(args)), "deposit": deposit, "gas": json.Number(TokenGas)}}
 		}
-		transaction["actions"] = []any{call("storage_deposit", tokenRegistrationArgs(p.Recipient), d.Token.RegistrationDeposit), call("ft_transfer", d.Token.Args, "1")}
+		actions := []any{}
+		if d.Token.RegistrationDeposit != "" {
+			actions = append(actions, call("storage_deposit", tokenRegistrationArgs(p.Recipient), d.Token.RegistrationDeposit))
+		}
+		transaction["actions"] = append(actions, call(d.Token.Method, d.Token.Args, d.Token.Deposit))
 	}
 	return map[string]any{"status": map[string]string{"SuccessValue": raw}, "final_execution_status": "FINAL", "transaction": transaction, "transaction_outcome": map[string]any{"block_hash": block, "outcome": map[string]any{"receipt_ids": []string{child}}}, "receipts_outcome": []any{map[string]any{"id": child, "block_hash": block, "outcome": map[string]any{"executor_id": d.Token.Policy.Asset.Contract, "status": map[string]string{"SuccessValue": raw}, "receipt_ids": []string{}, "logs": logs}}}}
 }

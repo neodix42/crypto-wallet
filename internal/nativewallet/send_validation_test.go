@@ -9,8 +9,11 @@ import (
 
 	"github.com/xssnick/tonutils-go/address"
 	"localwallet/internal/amount"
+	"localwallet/internal/chains/evm"
+	"localwallet/internal/chains/near"
 	"localwallet/internal/journal"
 	"localwallet/internal/model"
+	"localwallet/internal/webui"
 )
 
 func TestSendValidationUsesExactDecimalsForEverySupportedNetworkAndAsset(t *testing.T) {
@@ -164,5 +167,83 @@ func TestSendValidationRejectsForeignDraftIdentityAndAssetAndUsesImportedPrecisi
 	draft.Amount = "0.0001"
 	if out := a.paymentValidation(account, draft); out.AmountValid || !strings.Contains(out.AmountError, "3 decimal places") {
 		t.Fatal("imported policy amount rounded or accepted", out)
+	}
+}
+
+func TestQNTSendPreservesUnsupportedMemoUntilCleared(t *testing.T) {
+	a, ui, core := fixture(t)
+	account := ethAccount(t, a)
+	a.active, a.sendForms[account.ID] = "wallet/"+account.ID, true
+	a.fields["asset/"+account.ID] = evm.QNTAsset
+	a.fields["recipient/"+account.ID], a.fields["amount/"+account.ID] = quoteRecipient(account), "0.1"
+	memoKey := "memo/" + account.ID
+	a.fields[memoKey] = "t"
+	page := a.walletPage(account)
+	if memo, found := findNode(page.Nodes, "field/"+memoKey); !found || memo.Value != "t" || memo.Error != evmPaymentMemoError {
+		t.Fatal("existing EVM memo was hidden, cleared or not explained", memo)
+	}
+	for _, id := range []string{"prepare/" + account.ID, "max/" + account.ID} {
+		if action, found := findNode(page.Nodes, id); !found || !action.Disabled {
+			t.Fatal("unsupported EVM memo did not block the payment action", action)
+		}
+	}
+	reads := 0
+	core.handler = func(_ uint64, method string, body, out any) error {
+		reads++
+		request, ok := body.(paymentQuoteRequest)
+		if method != "quotePayment" || !ok || request.Memo != "" || request.Amount != "0.1" || request.Recipient != quoteRecipient(account) || request.Asset != evm.QNTAsset {
+			t.Error("clearing the memo changed the QNT draft or authorized spending", method, body)
+			return errors.New("unexpected payment request")
+		}
+		return answer(out, quotePlan(a, account, request))
+	}
+	a.preparePayment(account)
+	a.maximumPayment(account)
+	if a.nextPaymentQuote() || a.busy || reads != 0 || a.fields[memoKey] != "t" {
+		t.Fatal("unsupported memo was silently ignored or reached the provider")
+	}
+	a.event(webui.Event{ID: "field/" + memoKey, Value: ""})
+	page = a.walletPage(account)
+	if memo, found := findNode(page.Nodes, "field/"+memoKey); found {
+		t.Fatal("EVM payment exposed a memo field on the valid draft", memo)
+	}
+	for _, id := range []string{"prepare/" + account.ID, "max/" + account.ID} {
+		if action, found := findNode(page.Nodes, id); !found || action.Disabled {
+			t.Fatal("clearing the memo did not re-enable the payment action", action)
+		}
+	}
+	startDueQuote(t, a)
+	ui.apply(t)
+	if reads != 1 || a.paymentQuote.Plan == nil || a.paymentQuote.Plan.Asset != evm.QNTAsset || a.plan != nil {
+		t.Fatal("cleared QNT draft did not receive a read-only fee estimate", a.paymentQuote)
+	}
+}
+
+func TestSendMemoFieldFollowsSelectedAssetAcrossWallets(t *testing.T) {
+	a, _, _ := fixture(t)
+	for _, account := range a.state.Accounts {
+		a.active, a.sendForms[account.ID] = "wallet/"+account.ID, true
+		for _, asset := range a.network(account.Network).Assets {
+			t.Run(asset.ID, func(t *testing.T) {
+				a.fields["asset/"+account.ID] = asset.ID
+				memoKey := "memo/" + account.ID
+				delete(a.fields, memoKey)
+				_, visible := findNode(a.walletPage(account).Nodes, "field/"+memoKey)
+				want := account.Family == "ton" || asset.ID == near.USDTAsset
+				if visible != want {
+					t.Fatal("memo field did not reflect the selected asset capability", visible, want)
+				}
+				a.fields[memoKey] = "recipient reference"
+				validation := a.paymentValidation(account, a.paymentDraft(account))
+				if (validation.MemoError == "") != want {
+					t.Fatal("memo was incorrectly accepted or rejected", validation.MemoError)
+				}
+				a.fields[memoKey] = strings.Repeat("é", 61)
+				if a.paymentValidation(account, a.paymentDraft(account)).MemoError == "" {
+					t.Fatal("oversized on-chain text was accepted")
+				}
+				delete(a.fields, memoKey)
+			})
+		}
 	}
 }

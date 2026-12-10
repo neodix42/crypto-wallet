@@ -507,9 +507,23 @@ func safeError(err error) string {
 	case "PAYMENT_QUOTE_TOKEN_INSUFFICIENT":
 		return "The source wallet does not have enough spendable tokens for the selected amount. Native network fees are separate from the token balance."
 	case "PAYMENT_QUOTE_NATIVE_FEE_INSUFFICIENT":
-		return "There is not enough native network currency to pay the transaction fee. Token balances are separate; add native currency for fees before depositing."
+		return "There is not enough native network currency to pay the transaction fee. Add native currency for fees."
 	case "PAYMENT_QUOTE_UNAVAILABLE":
 		return "The transaction fee could not be estimated from the configured network provider. No payment was prepared or sent."
+	case "EVM_PAYMENT_GAS_ESTIMATE_FAILED":
+		return "The configured RPC could not estimate gas for this transfer. No payment was prepared or sent."
+	case "EVM_PAYMENT_SIMULATION_FAILED":
+		return "The configured RPC could not verify the transfer simulation. No payment was prepared or sent."
+	case "EVM_PAYMENT_EXECUTION_REVERTED":
+		return "The transfer reverted during simulation. Check the amount and recipient. No payment was prepared or sent."
+	case "EVM_PAYMENT_MEMO_UNSUPPORTED":
+		return evmPaymentMemoError + " No payment was prepared or sent."
+	case "PAYMENT_MEMO_UNSUPPORTED":
+		return unsupportedPaymentMemo + " No payment was prepared or sent."
+	case "PAYMENT_MEMO_INVALID":
+		return invalidPaymentMemo + " No payment was prepared or sent."
+	case "EVM_PAYMENT_RECIPIENT_UNSUPPORTED":
+		return "This recipient is a protected contract address. Enter the receiving wallet or deposit address. No payment was prepared or sent."
 	case "PAYMENT_QUOTE_INVALID_PLAN":
 		return "The fee estimate did not match this wallet, asset or recipient. No payment was prepared or sent."
 	case "PAYMENT_QUOTE_UNSTABLE":
@@ -1242,13 +1256,10 @@ func (a *App) event(e webui.Event) {
 			return
 		}
 		if strings.HasPrefix(key, "recipient/") || strings.HasPrefix(key, "amount/") || strings.HasPrefix(key, "memo/") {
-			hadPlan := a.plan != nil
 			a.plan = nil
 			a.planRevision++
 			a.invalidatePaymentQuote()
-			if hadPlan || strings.HasPrefix(key, "recipient/") || strings.HasPrefix(key, "amount/") {
-				a.render()
-			}
+			a.render()
 		}
 		if strings.HasPrefix(key, "stakingPool/") || strings.HasPrefix(key, "stakingAmount/") {
 			a.stakingRevision++
@@ -2112,18 +2123,27 @@ func (a *App) walletPage(account model.Account) webui.Page {
 		recipientEntry.Error = validation.RecipientError
 		recipient := row(recipientEntry, a.button("addressBookLoad/"+account.ID, "Load from address book", !a.state.RecoveryConfirmed), a.button("addressBookSave/"+account.ID, "Save address to address book", !a.state.RecoveryConfirmed))
 		recipient.ID = "recipientField/" + account.ID
-		maximum := a.button("max/"+account.ID, "Max", !a.state.RecoveryConfirmed || !validation.RecipientValid)
+		maximum := a.button("max/"+account.ID, "Max", !a.state.RecoveryConfirmed || !validation.RecipientValid || validation.MemoError != "")
 		maximum.Tooltip = "Use the full spendable balance after estimated fees and required storage reserves. Token fees use the network's native gas balance. Fee changes or refunds can leave a remainder. Enter the recipient first."
 		amountEntry := a.entry("amount/"+account.ID, "Amount (1 means 1 "+asset.Symbol+")")
 		amountEntry.Error, amountEntry.InputMode = validation.AmountError, "decimal"
 		amountRow := row(amountEntry, maximum)
 		amountRow.ID = "sendAmount/" + account.ID
 		page.Nodes = append(page.Nodes, heading("Send "+asset.Symbol), recipient, amountRow)
-		if account.Family != "bitcoin" {
-			page.Nodes = append(page.Nodes, a.entry("memo/"+account.ID, "Memo / tag (when required)"))
+		if validation.MemoFormat != chains.NoMemo || validation.MemoError != "" {
+			title := "Memo (optional, public)"
+			if validation.MemoFormat == chains.TONComment {
+				title = "Comment (optional, public)"
+			}
+			if validation.MemoFormat == chains.NoMemo {
+				title = "Unsupported memo or tag"
+			}
+			memo := a.entry("memo/"+account.ID, title)
+			memo.Error = validation.MemoError
+			page.Nodes = append(page.Nodes, memo)
 		}
 		page.Nodes = append(page.Nodes, a.paymentFeeNodes(account)...)
-		page.Nodes = append(page.Nodes, a.button("prepare/"+account.ID, "Send payment", !a.state.RecoveryConfirmed || !validation.RecipientValid || !validation.AmountValid))
+		page.Nodes = append(page.Nodes, a.button("prepare/"+account.ID, "Send payment", !a.state.RecoveryConfirmed || !validation.RecipientValid || !validation.AmountValid || validation.MemoError != ""))
 		// A reservation may be older than the displayed history page.
 		page.Nodes = append(page.Nodes, a.button("pendingPayment/"+account.ID, "Check pending payment", !a.state.RecoveryConfirmed))
 	}

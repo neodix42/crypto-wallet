@@ -30,6 +30,22 @@ type TokenCall struct {
 	RegistrationDeposit string            `json:"registrationDeposit,omitempty"`
 }
 
+const MaxTransferMemoBytes = 120
+
+// ValidTransferMemo accepts a bounded, displayable NEP-141 transfer memo.
+func ValidTransferMemo(memo string) bool {
+	return model.AddressBookText(memo, MaxTransferMemoBytes, true)
+}
+
+func tokenTransferArgs(recipient, amount, memo string) string {
+	encoded, _ := json.Marshal(struct {
+		Recipient string `json:"receiver_id"`
+		Amount    string `json:"amount"`
+		Memo      string `json:"memo,omitempty"`
+	}{recipient, amount, memo})
+	return string(encoded)
+}
+
 func tokenRegistrationArgs(account string) string {
 	return `{"account_id":"` + account + `","registration_only":true}`
 }
@@ -163,7 +179,7 @@ func (a *Adapter) TokenStorage(ctx context.Context, account model.Account, asset
 }
 func (a *Adapter) prepareTokenTransfer(ctx context.Context, account model.Account, t model.Transfer) (model.Plan, error) {
 	policy, ok := a.token(account.Network, t.Asset)
-	if !ok || t.AccountID != account.ID || t.Memo != "" || t.Recipient == policy.Asset.Contract || t.Recipient == account.Address || a.ValidateAddress(account.Network, t.Recipient) != nil {
+	if !ok || t.AccountID != account.ID || !ValidTransferMemo(t.Memo) || t.Recipient == policy.Asset.Contract || t.Recipient == account.Address || a.ValidateAddress(account.Network, t.Recipient) != nil {
 		return model.Plan{}, errInvalid
 	}
 	value, err := chainutil.Big(t.Amount, 128)
@@ -182,11 +198,11 @@ func (a *Adapter) prepareTokenTransfer(ctx context.Context, account model.Accoun
 	if err != nil {
 		return model.Plan{}, err
 	}
-	call := TokenCall{Policy: policy, Method: "ft_transfer", Args: `{"receiver_id":"` + t.Recipient + `","amount":"` + t.Amount + `"}`, Gas: TokenGas, Deposit: "1"}
+	call := TokenCall{Policy: policy, Method: "ft_transfer", Args: tokenTransferArgs(t.Recipient, t.Amount, t.Memo), Gas: TokenGas, Deposit: "1"}
 	if !recipientStorage.Registered {
 		call.RegistrationDeposit = recipientStorage.MinDeposit
 	}
-	return a.prepareTokenCall(ctx, account, t.Asset, t.Recipient, t.Amount, call, st, key)
+	return a.prepareTokenCall(ctx, account, t, call, st, key)
 }
 func (a *Adapter) checkTransferState(ctx context.Context, policy model.NEP141Token, sender, receiver, value string, block tokenBlock) error {
 	recipient, err := a.transferStorageState(ctx, policy, sender, receiver, value, block)
@@ -244,9 +260,10 @@ func (a *Adapter) PrepareTokenRegistration(ctx context.Context, account model.Ac
 		return model.Plan{}, errors.New("owned wallet is already registered for this NEAR token")
 	}
 	call := TokenCall{Policy: policy, Method: "storage_deposit", Args: `{"account_id":"` + account.Address + `","registration_only":true}`, Gas: TokenGas, Deposit: storage.MinDeposit}
-	return a.prepareTokenCall(ctx, account, asset(account.Network), account.Address, storage.MinDeposit, call, st, key)
+	transfer := model.Transfer{AccountID: account.ID, Asset: asset(account.Network), Recipient: account.Address, Amount: storage.MinDeposit}
+	return a.prepareTokenCall(ctx, account, transfer, call, st, key)
 }
-func (a *Adapter) prepareTokenCall(ctx context.Context, account model.Account, assetID, recipient, value string, call TokenCall, st accountState, key keyState) (model.Plan, error) {
+func (a *Adapter) prepareTokenCall(ctx context.Context, account model.Account, transfer model.Transfer, call TokenCall, st accountState, key keyState) (model.Plan, error) {
 	var z model.Plan
 	nonce, err := chainutil.Uint(key.Nonce.String(), 64)
 	if err != nil || nonce == math.MaxUint64 {
@@ -282,7 +299,7 @@ func (a *Adapter) prepareTokenCall(ctx context.Context, account model.Account, a
 	callCount, callBytes := int64(1), int64(len(call.Method)+len(call.Args))
 	if call.RegistrationDeposit != "" {
 		callCount = 2
-		callBytes += int64(len("storage_deposit") + len(tokenRegistrationArgs(recipient)))
+		callBytes += int64(len("storage_deposit") + len(tokenRegistrationArgs(transfer.Recipient)))
 		gas.Mul(gas, big.NewInt(callCount))
 	}
 	for index, c := range []cost{cfg.Runtime.Costs.Receipt, cfg.Runtime.Costs.Actions.FunctionCall, cfg.Runtime.Costs.Actions.FunctionCallByte} {
@@ -334,12 +351,12 @@ func (a *Adapter) prepareTokenCall(ctx context.Context, account model.Account, a
 	now := time.Now().Unix()
 	d := Payload{Version: 1, BlockHash: st.Hash, BlockHeight: st.Height.String(), Protocol: cfg.Version.String(), Gas: gas.String(), GasPrice: price.String(), StorageReserve: reserve.String(), RecipientExists: true, Prepared: now, FeePolicy: "protocol-assessed fee; estimate reserve is not a signed fee cap", Token: &call}
 	payload, _ := json.Marshal(d)
-	z = model.Plan{Account: account, Asset: assetID, FeeAsset: asset(account.Network), Recipient: recipient, Amount: value, MaxFee: fee.String(), Nonce: strconv.FormatUint(nonce+1, 10), Expires: now + 60, Payload: payload}
+	z = model.Plan{Account: account, Asset: transfer.Asset, FeeAsset: asset(account.Network), Recipient: transfer.Recipient, Amount: transfer.Amount, Memo: transfer.Memo, MaxFee: fee.String(), Nonce: strconv.FormatUint(nonce+1, 10), Expires: now + 60, Payload: payload}
 	return z, a.ValidatePlan(z)
 }
 func validateToken(p model.Plan, d Payload) error {
 	call := d.Token
-	if call == nil || d.Staking != nil || ValidateTokenPolicy(call.Policy) != nil || call.Policy.Network != p.Account.Network || call.Gas != TokenGas || !d.RecipientExists || p.Memo != "" || p.FeeAsset != asset(p.Account.Network) {
+	if call == nil || d.Staking != nil || ValidateTokenPolicy(call.Policy) != nil || call.Policy.Network != p.Account.Network || call.Gas != TokenGas || !d.RecipientExists || p.FeeAsset != asset(p.Account.Network) {
 		return errInvalid
 	}
 	gas, err := chainutil.Uint(d.Gas, 64)
@@ -352,13 +369,13 @@ func validateToken(p model.Plan, d Payload) error {
 	}
 	switch call.Method {
 	case "ft_transfer":
-		if p.Asset != call.Policy.Asset.ID || p.Recipient == call.Policy.Asset.Contract || p.Recipient == p.Account.Address || call.Deposit != "1" || call.Args != `{"receiver_id":"`+p.Recipient+`","amount":"`+p.Amount+`"}` {
+		if !ValidTransferMemo(p.Memo) || p.Asset != call.Policy.Asset.ID || p.Recipient == call.Policy.Asset.Contract || p.Recipient == p.Account.Address || call.Deposit != "1" || call.Args != tokenTransferArgs(p.Recipient, p.Amount, p.Memo) {
 			return errInvalid
 		}
 	case "storage_deposit":
 		deposit, err := chainutil.Big(call.Deposit, 128)
 		cap, _ := chainutil.Big(MaxTokenStorageDeposit, 128)
-		if err != nil || deposit.Sign() == 0 || deposit.Cmp(cap) > 0 || p.Asset != asset(p.Account.Network) || p.Recipient != p.Account.Address || p.Amount != call.Deposit || call.Args != `{"account_id":"`+p.Account.Address+`","registration_only":true}` {
+		if p.Memo != "" || err != nil || deposit.Sign() == 0 || deposit.Cmp(cap) > 0 || p.Asset != asset(p.Account.Network) || p.Recipient != p.Account.Address || p.Amount != call.Deposit || call.Args != `{"account_id":"`+p.Account.Address+`","registration_only":true}` {
 			return errInvalid
 		}
 	default:
@@ -492,9 +509,9 @@ func tokenReceipt(p model.Plan, id string, r execution) (model.Receipt, error) {
 	if err != nil || observed.State != "CONFIRMED" {
 		return observed, err
 	}
-	if d.Token.RegistrationDeposit != "" && !sponsoredTokenReceiptActions(p, *d.Token, r.Transaction.Actions) {
+	if (d.Token.RegistrationDeposit != "" || p.Memo != "") && !tokenReceiptActions(p, *d.Token, r.Transaction.Actions) {
 		observed.State = "UNKNOWN"
-		observed.Detail = "Final token result does not identify the exact approved recipient-registration and transfer actions; reconcile this original operation."
+		observed.Detail = "Final token result does not identify the exact approved transfer actions. Reconcile this original operation."
 		return observed, nil
 	}
 	var root struct {
@@ -534,14 +551,17 @@ func tokenReceipt(p model.Plan, id string, r execution) (model.Receipt, error) {
 	return observed, nil
 }
 
-func sponsoredTokenReceiptActions(p model.Plan, call TokenCall, actions []json.RawMessage) bool {
-	if len(actions) != 2 {
+func tokenReceiptActions(p model.Plan, call TokenCall, actions []json.RawMessage) bool {
+	type tokenAction struct{ method, args, deposit string }
+	expected := make([]tokenAction, 0, 2)
+	if call.RegistrationDeposit != "" {
+		expected = append(expected, tokenAction{"storage_deposit", tokenRegistrationArgs(p.Recipient), call.RegistrationDeposit})
+	}
+	expected = append(expected, tokenAction{call.Method, call.Args, call.Deposit})
+	if len(actions) != len(expected) {
 		return false
 	}
-	for index, wanted := range []struct{ method, args, deposit string }{
-		{"storage_deposit", tokenRegistrationArgs(p.Recipient), call.RegistrationDeposit},
-		{"ft_transfer", call.Args, "1"},
-	} {
+	for index, wanted := range expected {
 		var action struct {
 			FunctionCall *struct {
 				Method  string      `json:"method_name"`
@@ -596,7 +616,8 @@ func tokenTransferEvent(p model.Plan, contract string, receipts []receiptOutcome
 				return false
 			}
 			item := event.Data[0]
-			if item.Old != p.Account.Address || item.New != p.Recipient || item.Amount != p.Amount || item.Memo != nil {
+			memoMatches := p.Memo == "" && item.Memo == nil || item.Memo != nil && p.Memo != "" && *item.Memo == p.Memo
+			if item.Old != p.Account.Address || item.New != p.Recipient || item.Amount != p.Amount || !memoMatches {
 				return false
 			}
 			matches++

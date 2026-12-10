@@ -313,7 +313,6 @@ func TestNativeControllerPreparePassesWholeUnitsAndInvalidatesEditedPlan(t *test
 	a.sendForms[account.ID] = true
 	a.fields["recipient/"+account.ID] = "0x" + strings.Repeat("1", 40)
 	a.fields["amount/"+account.ID] = "1"
-	a.fields["memo/"+account.ID] = "public memo"
 	entered, release := make(chan struct{}), make(chan struct{})
 	core.handler = func(g uint64, m string, body, out any) error {
 		if m != "prepare" {

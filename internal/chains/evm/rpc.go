@@ -7,12 +7,23 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"localwallet/internal/model"
 	"net"
 	"net/http"
 	"net/url"
 	"strings"
+
+	"localwallet/internal/chains/chainutil"
+	"localwallet/internal/model"
 )
+
+type rpcRejection int
+
+func (e rpcRejection) Error() string { return fmt.Sprintf("RPC rejected request (%d)", e) }
+
+type rpcTransportError struct{ cause error }
+
+func (e rpcTransportError) Error() string { return "EVM RPC transport unavailable" }
+func (e rpcTransportError) Unwrap() error { return e.cause }
 
 // ValidateEndpoint permits TLS or explicitly configured loopback development nodes.
 func ValidateEndpoint(s string) error {
@@ -125,11 +136,11 @@ func (a *Adapter) rpc(ctx context.Context, n model.Network, method string, param
 	}
 	res, err := c.Do(req)
 	if err != nil {
-		return errors.New("RPC unavailable; submission may be ambiguous")
+		return rpcTransportError{cause: err}
 	}
 	defer res.Body.Close()
 	if res.StatusCode != 200 {
-		return fmt.Errorf("RPC HTTP status %d", res.StatusCode)
+		return &chainutil.HTTPError{Status: res.StatusCode}
 	}
 	b, err := io.ReadAll(io.LimitReader(res.Body, (2<<20)+1))
 	if err != nil {
@@ -152,7 +163,7 @@ func (a *Adapter) rpc(ctx context.Context, n model.Network, method string, param
 		return errors.New("RPC response binding failed")
 	}
 	if env.Error != nil {
-		return fmt.Errorf("RPC rejected request (%d)", env.Error.Code)
+		return rpcRejection(env.Error.Code)
 	}
 	if len(env.Result) == 0 {
 		return errors.New("RPC missing result")

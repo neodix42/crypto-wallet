@@ -11,8 +11,13 @@ import (
 
 func (a *App) maximumPayment(account model.Account) {
 	draft := a.paymentDraft(account)
-	if !paymentRecipientValid(account, draft.Recipient) {
-		a.errorText("Prepare wallet payment", "Enter a valid recipient first so Max can estimate the transaction fee.")
+	validation := a.paymentValidation(account, draft)
+	if !validation.RecipientValid || validation.MemoError != "" {
+		message := validation.MemoError
+		if !validation.RecipientValid {
+			message = "Enter a valid recipient first so Max can estimate the transaction fee."
+		}
+		a.errorText("Prepare wallet payment", message)
 		a.render()
 		return
 	}
@@ -61,10 +66,13 @@ func (a *App) preparePaymentDraft(account model.Account, draft model.Transfer, r
 		return
 	}
 	validation := a.paymentValidation(account, draft)
-	if !validation.RecipientValid || !validation.AmountValid {
+	if !validation.RecipientValid || !validation.AmountValid || validation.MemoError != "" {
 		message := validation.RecipientError
 		if validation.RecipientValid {
 			message = validation.AmountError
+			if validation.MemoError != "" {
+				message = validation.MemoError
+			}
 		}
 		if message == "" {
 			message = "Enter a valid recipient and a positive amount using the selected asset’s decimal precision."

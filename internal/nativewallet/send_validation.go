@@ -6,13 +6,20 @@ import (
 
 	"localwallet/internal/amount"
 	"localwallet/internal/chains"
+	"localwallet/internal/chains/near"
 	"localwallet/internal/model"
 )
 
 type paymentInputValidation struct {
 	RecipientValid, AmountValid bool
 	RecipientError, AmountError string
+	MemoError                   string
+	MemoFormat                  chains.MemoFormat
 }
+
+const evmPaymentMemoError = "This Ethereum-compatible transfer has no memo or tag. Clear the memo or tag field to continue."
+const unsupportedPaymentMemo = "This asset’s transfer does not support a memo or tag. Clear the field to continue."
+const invalidPaymentMemo = "Enter valid text within the on-chain memo or comment limit."
 
 // Payment fields are checked locally with the same address validators and
 // bounded decimal parser used by the chain adapters. This provides immediate
@@ -33,6 +40,20 @@ func (a *App) paymentValidation(account model.Account, draft model.Transfer) pay
 	for _, asset := range a.network(account.Network).Assets {
 		if asset.ID != draft.Asset {
 			continue
+		}
+		result.MemoFormat = chains.PaymentMemo(account, asset)
+		if !result.MemoFormat.Valid(draft.Memo) {
+			switch result.MemoFormat {
+			case chains.NoMemo:
+				result.MemoError = unsupportedPaymentMemo
+				if account.Family == "evm" {
+					result.MemoError = evmPaymentMemoError
+				}
+			case chains.TONComment:
+				result.MemoError = "Enter a UTF-8 comment of up to 120 bytes."
+			case chains.NEP141Memo:
+				result.MemoError = fmt.Sprintf("Enter up to %d UTF-8 bytes without control characters or leading or trailing whitespace.", near.MaxTransferMemoBytes)
+			}
 		}
 		atomic, err := amount.Parse(draft.Amount, asset.Decimals)
 		result.AmountValid = err == nil && atomic != "0"

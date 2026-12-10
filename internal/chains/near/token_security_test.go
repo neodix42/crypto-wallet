@@ -2,6 +2,7 @@ package near
 
 import (
 	"bytes"
+	"context"
 	"encoding/hex"
 	"encoding/json"
 	"os"
@@ -10,6 +11,76 @@ import (
 
 	"localwallet/internal/model"
 )
+
+func TestNEP141TransferMemoIsEncodedSignedAndVerifiedExactly(t *testing.T) {
+	for _, scenario := range []struct {
+		name       string
+		registered bool
+	}{
+		{"registered recipient", true},
+		{"sponsored recipient", false},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			f := newTokenRPC(t)
+			f.recipientRegistered = scenario.registered
+			transfer := f.transfer()
+			transfer.Memo = `Invoice "µ17" <paid>`
+			p, err := f.adapter.Prepare(context.Background(), f.account, transfer)
+			if err != nil || p.Memo != transfer.Memo {
+				t.Fatal("transfer did not retain exact memo", p, err)
+			}
+			var d Payload
+			if err := json.Unmarshal(p.Payload, &d); err != nil || d.Token == nil {
+				t.Fatal("memo transfer lost its token call", err)
+			}
+			wantArgs := `{"receiver_id":"receiver.testnet","amount":"1234567","memo":"Invoice \"µ17\" \u003cpaid\u003e"}`
+			if d.Token.Args != wantArgs {
+				t.Fatal("memo altered the canonical standard JSON arguments", d.Token.Args)
+			}
+			signed, err := f.adapter.Sign(seed(), p)
+			if err != nil || !bytes.Contains(signed.Bytes, []byte(wantArgs)) || f.sends != 0 {
+				t.Fatal("the signed standard call did not bind the memo", err)
+			}
+			changed := p
+			changed.Memo = "changed memo"
+			if _, err := f.adapter.Sign(seed(), changed); err == nil || f.adapter.verify(changed, signed) == nil {
+				t.Fatal("changed memo escaped the approved call arguments and signature")
+			}
+			fixture, _ := json.Marshal(tokenRPCExecution(p, signed.Identity))
+			for _, receiptMode := range []string{"exact", "missing memo", "changed memo", "missing actions"} {
+				var observed execution
+				if err := json.Unmarshal(fixture, &observed); err != nil {
+					t.Fatal(err)
+				}
+				switch receiptMode {
+				case "missing memo":
+					observed.Receipts[0].Outcome.Logs[0] = strings.Replace(observed.Receipts[0].Outcome.Logs[0], `,"memo":"Invoice \"µ17\" \u003cpaid\u003e"`, "", 1)
+				case "changed memo":
+					observed.Receipts[0].Outcome.Logs[0] = strings.Replace(observed.Receipts[0].Outcome.Logs[0], "Invoice", "Changed", 1)
+				case "missing actions":
+					observed.Transaction.Actions = nil
+				}
+				receipt, err := tokenReceipt(p, signed.Identity, observed)
+				if err != nil || (receipt.State == "CONFIRMED") != (receiptMode == "exact") {
+					t.Fatal("wrong settlement decision for memo transfer", receiptMode, receipt, err)
+				}
+			}
+		})
+	}
+}
+
+func TestNEP141TransferMemoBounds(t *testing.T) {
+	for _, valid := range []string{"", "Order t", strings.Repeat("µ", MaxTransferMemoBytes/2)} {
+		if !ValidTransferMemo(valid) {
+			t.Fatal("valid memo was refused")
+		}
+	}
+	for _, invalid := range []string{strings.Repeat("µ", MaxTransferMemoBytes/2+1), "trailing ", "line\nfeed", "bidi\u202etest", "invalid\xff"} {
+		if ValidTransferMemo(invalid) {
+			t.Fatal("invalid memo was accepted", invalid)
+		}
+	}
+}
 
 func tokenPlan(t testing.TB, registration bool) (*Adapter, model.Plan) {
 	t.Helper()

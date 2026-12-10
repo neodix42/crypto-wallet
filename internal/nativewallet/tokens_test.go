@@ -5,6 +5,7 @@ package nativewallet
 import (
 	"encoding/json"
 	"errors"
+	"localwallet/internal/chains/evm"
 	"localwallet/internal/ipc"
 	"localwallet/internal/model"
 	"localwallet/internal/webui"
@@ -258,13 +259,18 @@ func TestImportedERC20WalletAssetsCannotBeOfferedAsReviewedBybitRoutes(t *testin
 	a.exchange = json.RawMessage(`{"connected":true}`)
 	page := a.legacyExchangePage()
 	selector, ok := findNode(page, "field/exchangeAsset")
-	if !ok || len(selector.Options) != 3 {
-		t.Fatal("default Ethereum ETH, USDT and canonical USDC routes changed")
+	if !ok || len(selector.Options) != 4 {
+		t.Fatal("default Ethereum ETH, USDT, USDC and QNT routes changed")
 	}
+	qnt := false
 	for _, option := range selector.Options {
 		if option.ID == usdc.ID || option.ID == dai.ID {
 			t.Fatal("custom token was offered as a reviewed Bybit route")
 		}
+		qnt = qnt || option.ID == evm.QNTAsset
+	}
+	if !qnt {
+		t.Fatal("canonical Ethereum QNT route missing from the Bybit selector")
 	}
 	for _, id := range []string{"exchangeQuote", "exchangeSwap", "exchangeDeposit", "exchangeWithdraw"} {
 		node, ok := findNode(page, id)

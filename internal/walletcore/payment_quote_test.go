@@ -2,6 +2,7 @@ package walletcore
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,7 +29,7 @@ func TestPaymentQuoteAndLegacyMaxNeverReserveAnAccount(t *testing.T) {
 	adapter, account := maxFeeFixture("unit", "unit-testnet:native", "unit-testnet:native", "1000", "", "10", nil)
 	c, path := fakeCoordinator(t, adapter.publicAdapter, nil)
 	c.adapters = []model.Adapter{adapter}
-	draft := model.Transfer{AccountID: account.ID, Asset: "unit-testnet:native", Recipient: "public-recipient", Amount: "100", Memo: "public draft"}
+	draft := model.Transfer{AccountID: account.ID, Asset: "unit-testnet:native", Recipient: "public-recipient", Amount: "100"}
 	var quote model.Plan
 	for _, maximum := range []bool{true, true, false, true} {
 		value, err := c.handle(message("quotePayment", quoteRequest(draft, maximum)))
@@ -143,11 +144,68 @@ func TestPaymentQuoteSafeFailureCodesNeverTrustProviderText(t *testing.T) {
 		{&evm.InsufficientFeeBalanceError{FeeAsset: "ethereum-mainnet:native", MaxFee: "123"}, "PAYMENT_QUOTE_NATIVE_FEE_INSUFFICIENT"},
 		{&ton.InsufficientNativeFeeBalanceError{MaxFee: "123", StorageReserve: "10000000"}, "PAYMENT_QUOTE_NATIVE_FEE_INSUFFICIENT"},
 		{errQuoteUnstable, "PAYMENT_QUOTE_UNSTABLE"},
+		{fmt.Errorf("private estimate response: %w", evm.ErrPaymentGasEstimate), "EVM_PAYMENT_GAS_ESTIMATE_FAILED"},
+		{fmt.Errorf("private simulation response: %w", evm.ErrPaymentSimulation), "EVM_PAYMENT_SIMULATION_FAILED"},
+		{errors.Join(evm.ErrPaymentGasEstimate, evm.ErrPaymentExecutionReverted), "EVM_PAYMENT_EXECUTION_REVERTED"},
+		{errors.Join(evm.ErrPaymentGasEstimate, context.DeadlineExceeded), "NETWORK_TIMEOUT"},
+		{errors.Join(evm.ErrPaymentSimulation, context.Canceled), "REQUEST_CANCELLED"},
 		{fmt.Errorf("private provider body: %w", ton.ErrRateLimited), "TON_RPC_RATE_LIMITED"},
 		{errors.New("PAYMENT_QUOTE_INSUFFICIENT_FUNDS public-untrusted-body"), "PAYMENT_QUOTE_UNAVAILABLE"},
+		{errors.New("EVM_PAYMENT_EXECUTION_REVERTED public-untrusted-body"), "PAYMENT_QUOTE_UNAVAILABLE"},
 	} {
 		if err := paymentQuoteError(row.err); ipc.PublicErrorCode(err) != row.want || err.Error() != row.want {
 			t.Fatal("unsafe/misleading quote classification", err, row.want)
+		}
+	}
+}
+
+type refusedPaymentPreparationAdapter struct {
+	*publicAdapter
+	cause error
+}
+
+func (a *refusedPaymentPreparationAdapter) Prepare(context.Context, model.Account, model.Transfer) (model.Plan, error) {
+	return model.Plan{}, a.cause
+}
+
+func TestPaymentQuoteAndExplicitPrepareKeepKnownFailuresBeforeSignerPersistence(t *testing.T) {
+	base, account := maxFeeFixture("unit", "unit-testnet:native", "unit-testnet:native", "1000", "", "10", nil)
+	c, path := fakeCoordinator(t, base.publicAdapter, nil)
+	adapter := &refusedPaymentPreparationAdapter{publicAdapter: base.publicAdapter}
+	c.adapters = []model.Adapter{adapter}
+	draft := model.Transfer{AccountID: account.ID, Asset: "unit-testnet:native", Recipient: "public-recipient", Amount: "100"}
+	for _, tc := range []struct {
+		cause error
+		code  string
+	}{
+		{evm.ErrInsufficientTokenBalance, "PAYMENT_QUOTE_TOKEN_INSUFFICIENT"},
+		{evm.ErrPaymentGasEstimate, "EVM_PAYMENT_GAS_ESTIMATE_FAILED"},
+		{evm.ErrPaymentSimulation, "EVM_PAYMENT_SIMULATION_FAILED"},
+		{evm.ErrPaymentExecutionReverted, "EVM_PAYMENT_EXECUTION_REVERTED"},
+		{evm.ErrPaymentUnsupportedMemo, "EVM_PAYMENT_MEMO_UNSUPPORTED"},
+		{evm.ErrPaymentRecipientPolicy, "EVM_PAYMENT_RECIPIENT_UNSUPPORTED"},
+	} {
+		adapter.cause = tc.cause
+		if result, err := c.handle(message("quotePayment", quoteRequest(draft, false))); result != nil || ipc.PublicErrorCode(err) != tc.code {
+			t.Fatal("fee quote lost its preparation failure category", result, err)
+		}
+		if result, err := c.handle(message("prepare", draft)); result != nil || ipc.PublicErrorCode(err) != tc.code {
+			t.Fatal("explicit Prepare lost its pre-persistence failure category", result, err)
+		}
+		if code := ipc.PublicErrorCode(exchangeWalletFeeFailure(tc.cause)); code != "EXCHANGE_READ_WALLET_FEE__"+tc.code {
+			t.Fatal("exchange fee read lost its preparation failure category", code)
+		}
+		if code := ipc.PublicErrorCode(ipc.NewIntentsSourcePrepareError(tc.code)); code != "INTENTS_SOURCE_PREPARE__"+tc.code {
+			t.Fatal("Intents pre-persistence wrapper lost its preparation failure category", code)
+		}
+	}
+	state := readPublicState(t, path)
+	if len(state["ops"].([]any)) != 0 || adapter.submits != 0 {
+		t.Fatal("failed quote or prepare created a payment")
+	}
+	for _, method := range state["calls"].([]any) {
+		if method == "prepare" || method == "sign" {
+			t.Fatal("failure reached signer persistence or signing", method)
 		}
 	}
 }

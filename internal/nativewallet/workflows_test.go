@@ -201,15 +201,14 @@ func TestPrepareUsesWholeUnitsAndOpensOriginalSignerConfirmationDirectly(t *test
 	recipient := "0x" + strings.Repeat("1", 40)
 	a.fields["recipient/"+account.ID] = recipient
 	a.fields["amount/"+account.ID] = "1.5"
-	a.fields["memo/"+account.ID] = "public memo"
-	plan := model.Plan{ID: "original-public-plan", Account: account, Asset: asset.ID, Recipient: recipient, Amount: "1500000000000000000", MaxFee: "21000000000000", FeeAsset: asset.ID, Memo: "public memo", Expires: time.Now().Add(time.Minute).Unix(), Payload: json.RawMessage(`{}`)}
+	plan := model.Plan{ID: "original-public-plan", Account: account, Asset: asset.ID, Recipient: recipient, Amount: "1500000000000000000", MaxFee: "21000000000000", FeeAsset: asset.ID, Expires: time.Now().Add(time.Minute).Unix(), Payload: json.RawMessage(`{}`)}
 	var methods []string
 	core.handler = func(_ uint64, method string, body, out any) error {
 		methods = append(methods, method)
 		switch method {
 		case "prepare":
 			draft, ok := body.(model.Transfer)
-			if !ok || draft.Amount != "1.5" || draft.Recipient != recipient || draft.Memo != "public memo" {
+			if !ok || draft.Amount != "1.5" || draft.Recipient != recipient || draft.Memo != "" {
 				t.Error("whole-unit intent changed", body)
 			}
 			return answer(out, plan)

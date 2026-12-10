@@ -449,7 +449,7 @@ func (a *Adapter) ValidatePlan(p model.Plan) error {
 	if e := a.account(p.Account); e != nil {
 		return e
 	}
-	if p.FeeAsset != asset(p.Account.Network) || p.Memo != "" || a.ValidateAddress(p.Account.Network, p.Recipient) != nil {
+	if p.FeeAsset != asset(p.Account.Network) || a.ValidateAddress(p.Account.Network, p.Recipient) != nil {
 		return errInvalid
 	}
 	n, e := chainutil.Big(p.Amount, 128)
@@ -465,7 +465,7 @@ func (a *Adapter) ValidatePlan(p model.Plan) error {
 		return e
 	}
 	if d.Token == nil {
-		if p.Asset != asset(p.Account.Network) {
+		if p.Asset != asset(p.Account.Network) || p.Memo != "" {
 			return errInvalid
 		}
 	} else {

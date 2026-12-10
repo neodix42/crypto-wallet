@@ -125,7 +125,7 @@ func (a *App) nextPaymentQuote() bool {
 	}
 	draft := a.paymentDraft(account)
 	validation := a.paymentValidation(account, draft)
-	if !validation.RecipientValid || !validation.AmountValid {
+	if !validation.RecipientValid || !validation.AmountValid || validation.MemoError != "" {
 		return false
 	}
 	q := a.paymentQuote
@@ -192,7 +192,7 @@ func (a *App) paymentFeeNodes(account model.Account) []webui.Node {
 	q := a.paymentQuote
 	draft := a.paymentDraft(account)
 	validation := a.paymentValidation(account, draft)
-	if validation.RecipientValid && validation.AmountValid && q.Draft == draft && q.Revision == a.planRevision {
+	if validation.RecipientValid && validation.AmountValid && validation.MemoError == "" && q.Draft == draft && q.Revision == a.planRevision {
 		switch {
 		case q.Loading:
 			text = "Estimating transaction fee…"

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"localwallet/internal/chains/evm"
 	"localwallet/internal/exchange"
 	"localwallet/internal/model"
 	"localwallet/internal/webui"
@@ -53,7 +54,7 @@ func exchangeValidationRequest(a *App, method string) map[string]string {
 func TestExchangeAmountValidationAllProvidersDirectionsAndEligibleAssets(t *testing.T) {
 	a, _, _ := fixture(t)
 	now := time.Now()
-	eligible, bitcoin := 0, 0
+	eligible, bitcoin, qnt := 0, 0, 0
 	for _, account := range a.state.Accounts {
 		for _, asset := range a.network(account.Network).Assets {
 			if !exchangeAssetAllowed(account, asset) {
@@ -63,8 +64,14 @@ func TestExchangeAmountValidationAllProvidersDirectionsAndEligibleAssets(t *test
 			if account.Family == "bitcoin" {
 				bitcoin++
 			}
+			if asset.ID == evm.QNTAsset {
+				qnt++
+			}
 			asset = exchange.LedgerAsset(asset)
 			for _, provider := range []string{"bybit", "binance", "kucoin"} {
+				if !exchange.SupportsWalletAsset(provider, asset.ID) {
+					continue
+				}
 				for _, direction := range []string{"Sell", "Buy", "SellUSDC", "BuyUSDC"} {
 					t.Run(asset.ID+"/"+provider+"/"+direction, func(t *testing.T) {
 						a.fields["exchangeAccount"], a.fields["exchangeAsset"], a.fields["exchangeProvider"], a.fields["side"], a.fields["exchangeAmount"] = account.ID, asset.ID, provider, direction, "10.25"
@@ -84,8 +91,8 @@ func TestExchangeAmountValidationAllProvidersDirectionsAndEligibleAssets(t *test
 			}
 		}
 	}
-	if eligible != 19 || bitcoin != 1 {
-		t.Fatal("reviewed default route eligibility must include exactly the native Bitcoin route", eligible, bitcoin)
+	if eligible != 20 || bitcoin != 1 || qnt != 1 {
+		t.Fatal("reviewed default routes lost native Bitcoin or pinned Ethereum QNT", eligible, bitcoin, qnt)
 	}
 }
 

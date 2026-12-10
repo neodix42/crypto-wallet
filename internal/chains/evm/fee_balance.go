@@ -14,6 +14,14 @@ var (
 	ErrInsufficientPendingTokenBalance = errors.New("insufficient pending spendable token balance")
 )
 
+var (
+	ErrPaymentGasEstimate       = errors.New("EVM payment gas estimation failed")
+	ErrPaymentSimulation        = errors.New("EVM payment simulation failed")
+	ErrPaymentExecutionReverted = errors.New("EVM payment simulation reverted")
+	ErrPaymentUnsupportedMemo   = errors.New("EVM payments do not support a memo")
+	ErrPaymentRecipientPolicy   = errors.New("EVM payment recipient is a protected contract")
+)
+
 // InsufficientFeeBalanceError is a local preparation result emitted only after
 // the adapter has computed and checked its exact fee reserve. No partial plan,
 // signature or authority is returned. Max may use this quote to prepare a

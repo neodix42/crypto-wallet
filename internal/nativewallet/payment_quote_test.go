@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"localwallet/internal/amount"
+	"localwallet/internal/chains"
+	"localwallet/internal/chains/evm"
 	"localwallet/internal/chains/near"
 	"localwallet/internal/chains/ton"
 	"localwallet/internal/ipc"
@@ -82,12 +84,16 @@ func TestAutomaticPaymentQuotesCoverEveryCurrentNativeAndTokenAssetWithoutAuthor
 				account, _ := a.account(descriptor.ID)
 				a.active, a.sendForms[account.ID] = "wallet/"+account.ID, true
 				a.fields["asset/"+account.ID] = selected.ID
-				a.fields["recipient/"+account.ID], a.fields["amount/"+account.ID], a.fields["memo/"+account.ID] = quoteRecipient(account), "1.25", "public comment"
+				memo := "public comment"
+				if chains.PaymentMemo(account, selected) == chains.NoMemo {
+					memo = ""
+				}
+				a.fields["recipient/"+account.ID], a.fields["amount/"+account.ID], a.fields["memo/"+account.ID] = quoteRecipient(account), "1.25", memo
 				calls := 0
 				core.handler = func(_ uint64, method string, body, out any) error {
 					calls++
 					request, ok := body.(paymentQuoteRequest)
-					if method != "quotePayment" || !ok || request.Maximum || request.AccountID != account.ID || request.Asset != selected.ID || request.Amount != "1.25" || request.Recipient != quoteRecipient(account) || request.Memo != "public comment" {
+					if method != "quotePayment" || !ok || request.Maximum || request.AccountID != account.ID || request.Asset != selected.ID || request.Amount != "1.25" || request.Recipient != quoteRecipient(account) || request.Memo != memo {
 						t.Error("fee observation acquired mutation authority or changed units", method, body)
 					}
 					return answer(out, quotePlan(a, account, request))
@@ -110,6 +116,39 @@ func TestAutomaticPaymentQuotesCoverEveryCurrentNativeAndTokenAssetWithoutAuthor
 	}
 	if assets != 22 {
 		t.Fatal("native/token quote coverage silently changed", assets)
+	}
+}
+
+func TestQNTFeePreviewPreservesKnownPrepaymentFailures(t *testing.T) {
+	for _, tc := range []struct{ code, explanation string }{
+		{"PAYMENT_QUOTE_TOKEN_INSUFFICIENT", "does not have enough spendable tokens"},
+		{"PAYMENT_QUOTE_NATIVE_FEE_INSUFFICIENT", "not enough native network currency"},
+		{"EVM_PAYMENT_GAS_ESTIMATE_FAILED", "could not estimate gas for this transfer"},
+		{"EVM_PAYMENT_SIMULATION_FAILED", "could not verify the transfer simulation"},
+		{"EVM_PAYMENT_EXECUTION_REVERTED", "transfer reverted during simulation"},
+		{"EVM_PAYMENT_MEMO_UNSUPPORTED", "Clear the memo or tag field"},
+		{"EVM_PAYMENT_RECIPIENT_UNSUPPORTED", "Enter the receiving wallet or deposit address"},
+	} {
+		t.Run(tc.code, func(t *testing.T) {
+			a, ui, core := fixture(t)
+			account := ethAccount(t, a)
+			a.active, a.sendForms[account.ID] = "wallet/"+account.ID, true
+			a.fields["asset/"+account.ID], a.fields["recipient/"+account.ID], a.fields["amount/"+account.ID] = evm.QNTAsset, quoteRecipient(account), "0.40858"
+			core.handler = func(_ uint64, method string, _, _ any) error {
+				if method != "quotePayment" {
+					t.Error("a failed QNT fee preview requested an operation", method)
+				}
+				return ipc.NewRequestError(tc.code)
+			}
+			startDueQuote(t, a)
+			ui.apply(t)
+			if text := viewText(a.paymentFeeNodes(account)); !strings.Contains(text, tc.explanation) || a.plan != nil || a.paymentQuote.Plan != nil || a.nextPaymentQuote() {
+				t.Fatal("the QNT fee preview concealed its failure or retained payment authority", text)
+			}
+			if text := safeError(ipc.NewExchangeReadError("WALLET_FEE", tc.code)); !strings.Contains(text, tc.explanation) {
+				t.Fatal("exchange fee preview concealed the same wallet preparation failure", text)
+			}
+		})
 	}
 }
 

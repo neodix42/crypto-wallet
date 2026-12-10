@@ -102,6 +102,19 @@ func paymentQuoteError(err error) error {
 		if code := publicRequestErrorCode(err); code != "REQUEST_FAILED_STATE_UNKNOWN" {
 			return ipc.NewRequestError(code)
 		}
+	}
+	switch {
+	case errors.Is(err, evm.ErrPaymentUnsupportedMemo):
+		return ipc.NewRequestError("EVM_PAYMENT_MEMO_UNSUPPORTED")
+	case errors.Is(err, evm.ErrPaymentRecipientPolicy):
+		return ipc.NewRequestError("EVM_PAYMENT_RECIPIENT_UNSUPPORTED")
+	case errors.Is(err, evm.ErrPaymentExecutionReverted):
+		return ipc.NewRequestError("EVM_PAYMENT_EXECUTION_REVERTED")
+	case errors.Is(err, evm.ErrPaymentGasEstimate):
+		return ipc.NewRequestError("EVM_PAYMENT_GAS_ESTIMATE_FAILED")
+	case errors.Is(err, evm.ErrPaymentSimulation):
+		return ipc.NewRequestError("EVM_PAYMENT_SIMULATION_FAILED")
+	default:
 		return ipc.NewRequestError("PAYMENT_QUOTE_UNAVAILABLE")
 	}
 }
