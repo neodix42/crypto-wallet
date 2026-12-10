@@ -476,6 +476,7 @@ func (a *Adapter) checkedIndexedReceipt(ctx context.Context, n model.Network, ac
 type checkedIncomingEnvelope struct {
 	Transaction historyTx
 	BlockNumber string
+	Successful  bool
 }
 
 // A known-hash incoming check also needs the checked root transaction when its
@@ -612,6 +613,7 @@ func (a *Adapter) checkedIndexedReceiptEnvelope(ctx context.Context, n model.Net
 	if envelope != nil {
 		envelope.Transaction = tx.historyTx
 		envelope.BlockNumber = tx.BlockNumber
+		envelope.Successful = receipt.Status == "0x1"
 	}
 	if len(r.Transfers) == 0 {
 		if !ownedNative {

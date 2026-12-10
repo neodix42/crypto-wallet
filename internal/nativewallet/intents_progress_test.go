@@ -70,6 +70,80 @@ func TestIntentsProgressMetadataIsBoundAndLegacyRowsRemainReadable(t *testing.T)
 	}
 }
 
+func TestIntentsReceiptFinalityKeepsMinedPayoutAndRefundUnconfirmed(t *testing.T) {
+	for _, tc := range []struct {
+		state, provider, description string
+	}{
+		{"PROVIDER_SUCCESS", "SUCCESS", "The matching payout is in a block and awaiting network finality."},
+		{"PROVIDER_REFUNDED", "REFUNDED", "The matching refund is in a block and awaiting network finality."},
+	} {
+		t.Run(tc.state, func(t *testing.T) {
+			a, _, _, flow := nativeIntentsFixture(t)
+			flow.State, flow.ProviderStatus, flow.SourceState = tc.state, tc.provider, "CONFIRMED"
+			flow.DepositOperationID, flow.ProviderObservedAt = strings.Repeat("b", 64), time.Now().Unix()
+			flow.AwaitingReceiptFinality = true
+			if !a.validIntentsFlow(flow) {
+				t.Fatal("funded original with matching mined receipt was rejected")
+			}
+			progress := intentsProgress(flow)
+			if step := progress.Children[4]; progress.Value != "4" || step.Value != "current" || step.Children[1].Text != tc.description {
+				t.Fatal("mined receipt was not shown as awaiting finality", step)
+			}
+			for _, change := range []func(*intentsFlow){
+				func(f *intentsFlow) { f.State = "CONFIRMED" },
+				func(f *intentsFlow) { f.ProviderStatus = "PROCESSING" },
+				func(f *intentsFlow) { f.DepositOperationID, f.SourceState = "", "" },
+				func(f *intentsFlow) { f.ProviderObservedAt = 0 },
+				func(f *intentsFlow) { f.DeliveryTransaction = "already-verified-payout" },
+			} {
+				changed := flow
+				change(&changed)
+				if a.validIntentsFlow(changed) {
+					t.Fatal("invalid mined-receipt state accepted", changed)
+				}
+			}
+		})
+	}
+}
+
+func TestIntentsMinedPayoutAutomaticallyRechecksOriginalUntilFinalized(t *testing.T) {
+	a, ui, core, flow := nativeIntentsFixture(t)
+	flow.State, flow.ProviderStatus, flow.SourceState = "PROVIDER_SUCCESS", "SUCCESS", "CONFIRMED"
+	flow.DepositOperationID, flow.ProviderObservedAt = strings.Repeat("b", 64), time.Now().Unix()
+	flow.AwaitingReceiptFinality = true
+	a.intents.result = &flow
+	a.intents.statusChecked = time.Now().Add(-time.Minute)
+	reads := 0
+	core.handler = func(_ uint64, method string, body, out any) error {
+		if method != "intentsStatus" {
+			t.Error("mined payout retry requested a write", method)
+		}
+		assertIntentsMethod(t, method, body, flow.ID)
+		reads++
+		checked := flow
+		checked.State, checked.DeliveryTransaction = "CONFIRMED", "original-finalized-payout"
+		checked.AwaitingReceiptFinality = false
+		return answer(out, checked)
+	}
+	if progress := intentsProgress(flow); progress.Children[4].Value == "complete" || a.walletHistory[flow.TargetAccountID].Request != "" {
+		t.Fatal("mined-only evidence was treated as a final credit")
+	}
+	a.nextIntentsRead()
+	if !a.intents.loading {
+		t.Fatal("mined payout stopped tracking before finality")
+	}
+	ui.apply(t)
+	checked := a.intents.result
+	if reads != 1 || checked.State != "CONFIRMED" || checked.AwaitingReceiptFinality || intentsProgress(*checked).Value != "5" || a.walletHistory[flow.TargetAccountID].Request != "refresh" {
+		t.Fatal("finalized receipt did not complete the same original swap", checked)
+	}
+	a.intents.savedChecked, a.intents.statusChecked = time.Now(), time.Now().Add(-time.Minute)
+	a.nextIntentsRead()
+	if reads != 1 || a.intents.loading {
+		t.Fatal("confirmed original remained pending")
+	}
+}
+
 func TestMainAccountLoadingUSDValuesContainNoLoadingTextOrStaleValue(t *testing.T) {
 	a := valuationFixture(time.Now())
 	a.fields = map[string]string{}

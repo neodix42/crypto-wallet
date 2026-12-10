@@ -302,6 +302,13 @@ func TestKnownEVMIncomingRejectsCanonicalityAssetRuntimeAndUnfinalizedData(t *te
 				f.h.f.override["eth_call"] = "0x" + strings.Repeat("0", 63) + "1"
 			}
 			r, err := f.run()
+			if kind == "unfinalized" && f.asset.Contract == "" {
+				if err != nil || r.State != "AWAITING_FINALITY" || r.Identity != f.hash || len(r.Transfers) != 1 {
+					t.Fatal("successfully mined transfer lost its explicit finality wait", r, err)
+				}
+				assertIncomingReadOnly(t, f)
+				return
+			}
 			if r.State == "CONFIRMED" || len(r.Transfers) != 0 {
 				t.Fatal("bad canonical/token evidence became received funds", kind, r, err)
 			}

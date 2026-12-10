@@ -158,7 +158,10 @@ remain distinct. Provider delivery/refund is displayed separately from a matchin
 confirmed on-chain transfer. An unrelated balance increase is never evidence.
 
 The chain adapter checks the exact reported hash, network, recipient, token,
-precision, net amount, creation time and finality. EVM internal native payouts
+precision, net amount, creation time and finality. A matching direct native EVM
+payout can reach the wallet before its block is finalized. Step 5 reports that
+state and rechecks the same transaction until the RPC reports finality. A mined
+transaction does not complete Step 5 by itself. EVM internal native payouts
 need a supported bounded `debug_traceTransaction` callTracer; unavailable traces
 stay unverified. NEAR needs an available signer-index lookup and complete FINAL
 receipt graph. TON needs bounded linked archival BOCs and excludes outgoing,

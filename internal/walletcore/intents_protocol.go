@@ -48,6 +48,8 @@ type intentsFlow struct {
 	ProviderObservedAt  int64    `json:"providerObservedAt,omitempty"`
 	DeliveryTransaction string   `json:"deliveryTransaction,omitempty"`
 	RefundTransaction   string   `json:"refundTransaction,omitempty"`
+
+	AwaitingReceiptFinality bool `json:"awaitingReceiptFinality,omitempty"`
 }
 type intentsAsset struct {
 	AssetID  string `json:"assetId"`
@@ -83,4 +85,6 @@ type intentsSession struct {
 	attempts       map[string]int
 	sourceObserved map[string]int64
 	cancel         context.CancelFunc
+
+	awaitingReceiptFinality map[string]bool
 }

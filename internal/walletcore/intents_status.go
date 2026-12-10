@@ -164,6 +164,7 @@ func (c *core) statusIntents(ctx context.Context, epoch uint64, s *intentsSessio
 	}
 	c.selectIntentsIdle(epoch, view)
 	view.SourceObservedAt = s.sourceObserved[id]
+	applyIntentsReceiptFinality(s, &view)
 	if next := s.poll[id]; !next.IsZero() && c.intentsClock().Before(next) {
 		return view, nil
 	}
@@ -191,8 +192,22 @@ func (c *core) statusIntents(ctx context.Context, epoch uint64, s *intentsSessio
 	providerUnavailable := false
 	if record.State != "CONFIRMED" && record.State != "REFUNDED" {
 		providerCtx, stopProvider := context.WithTimeout(ctx, 20*time.Second)
-		providerUnavailable, observationErr = c.observeIntentsProvider(providerCtx, epoch, api, id, record)
+		var awaitingFinality bool
+		providerUnavailable, awaitingFinality, observationErr = c.observeIntentsProvider(providerCtx, epoch, api, id, record)
 		stopProvider()
+		if observationErr == nil && !providerUnavailable {
+			if awaitingFinality {
+				if s.awaitingReceiptFinality == nil {
+					s.awaitingReceiptFinality = make(map[string]bool)
+				}
+				s.awaitingReceiptFinality[id] = true
+				// The exact payout is already included. Recheck its finality
+				// promptly even after a long wait for the provider to deliver.
+				s.poll[id] = c.intentsClock().Add(12 * time.Second)
+			} else {
+				delete(s.awaitingReceiptFinality, id)
+			}
+		}
 	}
 	if op.State != "CONFIRMED" && op.State != "FAILED" && op.State != "CANCELLED" && op.State != "REPLACED" {
 		adapter, err := c.adapter(op.Plan.Account.Network)
@@ -234,20 +249,28 @@ func (c *core) statusIntents(ctx context.Context, epoch uint64, s *intentsSessio
 		view.State = "UNKNOWN"
 		view.Message = "Provider status is temporarily unavailable. The original payment and last recorded result are retained; check this same swap later."
 	}
+	applyIntentsReceiptFinality(s, &view)
 	return view, nil
 }
 
-func (c *core) observeIntentsProvider(ctx context.Context, epoch uint64, api intentsAPI, id string, record *vault.IntentsSwap) (unavailable bool, err error) {
+func applyIntentsReceiptFinality(s *intentsSession, view *intentsFlow) {
+	view.AwaitingReceiptFinality = (view.State == "PROVIDER_SUCCESS" || view.State == "PROVIDER_REFUNDED") && s.awaitingReceiptFinality[view.ID]
+	if view.AwaitingReceiptFinality {
+		view.Message = "The exact incoming transfer meets the approved minimum. The wallet will check the same transaction again as the network finalizes its block."
+	}
+}
+
+func (c *core) observeIntentsProvider(ctx context.Context, epoch uint64, api intentsAPI, id string, record *vault.IntentsSwap) (unavailable bool, awaitingFinality bool, err error) {
 	q, err := c.storedIntentsQuote(record.Binding.Quote)
 	if err != nil {
-		return false, intentsError(err)
+		return false, false, intentsError(err)
 	}
 	observed, err := api.Status(ctx, q.Quote.DepositAddress, q.Quote.DepositMemo)
 	if err != nil {
-		return true, nil
+		return true, false, nil
 	}
 	if !sameIntentsQuote(q, observed.QuoteResponse) {
-		return false, ipc.NewRequestError("INTENTS_STATE_INVALID")
+		return false, false, ipc.NewRequestError("INTENTS_STATE_INVALID")
 	}
 	state := "UNKNOWN"
 	switch observed.Status {
@@ -280,7 +303,7 @@ func (c *core) observeIntentsProvider(ctx context.Context, epoch uint64, api int
 				}
 			}
 		}
-		proof, err = c.verifyIntentsReceipt(ctx, account, asset, minimum, record.Binding.CreatedAt, candidates)
+		proof, awaitingFinality, err = c.verifyIntentsReceipt(ctx, account, asset, minimum, record.Binding.CreatedAt, candidates)
 		if err == nil && proof != nil {
 			if state == "PROVIDER_SUCCESS" {
 				state, deliveryHash = "CONFIRMED", proof.Identity
@@ -297,48 +320,56 @@ func (c *core) observeIntentsProvider(ctx context.Context, epoch uint64, api int
 		RefundHash   string         `json:"refundHash"`
 		Receipt      *model.Receipt `json:"receipt,omitempty"`
 	}{id, state, observed.Status, deliveryHash, refundHash, proof}, nil); err != nil {
-		return false, err
+		return false, false, err
 	}
 	record.State, record.ProviderStatus, record.DeliveryHash, record.RefundHash, record.Receipt = state, observed.Status, deliveryHash, refundHash, proof
 	record.UpdatedAt = c.intentsClock().Unix()
-	return false, nil
+	return false, awaitingFinality, nil
 }
 
-func (c *core) verifyIntentsReceipt(ctx context.Context, account model.Account, asset model.Asset, minimum string, since int64, candidates []oneclick.TransactionDetails) (*model.Receipt, error) {
+func (c *core) verifyIntentsReceipt(ctx context.Context, account model.Account, asset model.Asset, minimum string, since int64, candidates []oneclick.TransactionDetails) (*model.Receipt, bool, error) {
 	if len(candidates) == 0 || len(candidates) > 32 {
-		return nil, nil
+		return nil, false, nil
 	}
 	adapter, err := c.adapter(account.Network)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if verifier, ok := adapter.(model.IncomingVerifier); ok {
+		awaitingFinality := false
 		for _, candidate := range candidates {
 			receipt, err := verifier.VerifyIncoming(ctx, account, asset, candidate.Hash)
-			if err == nil && intents.ReceiptMatches(receipt, candidate.Hash, account, asset, minimum, since) {
-				return &receipt, nil
+			if err != nil {
+				continue
 			}
+			if intents.ReceiptMatches(receipt, candidate.Hash, account, asset, minimum, since) {
+				return &receipt, false, nil
+			}
+			awaitingFinality = awaitingFinality || intents.ReceiptAwaitsFinality(receipt, candidate.Hash, account, asset, minimum, since)
+		}
+		if awaitingFinality {
+			return nil, true, nil
 		}
 	}
 	history, ok := adapter.(model.HistoryPager)
 	if !ok {
-		return nil, nil
+		return nil, false, nil
 	}
 	cursor := ""
 	seen := map[string]bool{}
 	for pageIndex := 0; pageIndex < 8; pageIndex++ {
 		page, err := history.HistoryPage(ctx, account, cursor)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		if len(page.Entries) > 256 {
-			return nil, ipc.NewRequestError("CHAIN_DATA_INVALID")
+			return nil, false, ipc.NewRequestError("CHAIN_DATA_INVALID")
 		}
 		for _, receipt := range page.Entries {
 			for _, candidate := range candidates {
 				if intents.ReceiptMatches(receipt, candidate.Hash, account, asset, minimum, since) {
 					copy := receipt
-					return &copy, nil
+					return &copy, false, nil
 				}
 			}
 		}
@@ -346,10 +377,10 @@ func (c *core) verifyIntentsReceipt(ctx context.Context, account model.Account, 
 			break
 		}
 		if seen[page.NextCursor] || len(page.NextCursor) > 4096 {
-			return nil, ipc.NewRequestError("CHAIN_DATA_INVALID")
+			return nil, false, ipc.NewRequestError("CHAIN_DATA_INVALID")
 		}
 		seen[page.NextCursor] = true
 		cursor = page.NextCursor
 	}
-	return nil, nil
+	return nil, false, nil
 }

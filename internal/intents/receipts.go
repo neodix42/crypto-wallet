@@ -17,10 +17,20 @@ import (
 // different trace legs and cannot stand in for that transaction's identity.
 // Neither a provider status nor a wallet balance increase is receipt evidence.
 func ReceiptMatches(r model.Receipt, hash string, account model.Account, asset model.Asset, minimum string, since int64) bool {
+	return r.State == "CONFIRMED" && matchesIncomingEffects(r, hash, account, asset, minimum, since)
+}
+
+// ReceiptAwaitsFinality is only a progress observation. Settlement still needs
+// ReceiptMatches on a later finalized observation of the exact transaction.
+func ReceiptAwaitsFinality(r model.Receipt, hash string, account model.Account, asset model.Asset, minimum string, since int64) bool {
+	return r.State == "AWAITING_FINALITY" && matchesIncomingEffects(r, hash, account, asset, minimum, since)
+}
+
+func matchesIncomingEffects(r model.Receipt, hash string, account model.Account, asset model.Asset, minimum string, since int64) bool {
 	wantHash, ok := receiptHash(account.Network, hash)
 	gotHash, other := receiptHash(account.Network, r.Identity)
 	minimumAtomic, validMinimum := receiptAtomic(minimum)
-	if !ok || !other || !bytes.Equal(wantHash, gotHash) || !validMinimum || since <= 0 || r.State != "CONFIRMED" || r.Timestamp < since || !strings.HasPrefix(asset.ID, account.Network+":") || asset.Decimals > 36 || len(r.Transfers) == 0 || len(r.Transfers) > 1000 {
+	if !ok || !other || !bytes.Equal(wantHash, gotHash) || !validMinimum || since <= 0 || r.Timestamp < since || !strings.HasPrefix(asset.ID, account.Network+":") || asset.Decimals > 36 || len(r.Transfers) == 0 || len(r.Transfers) > 1000 {
 		return false
 	}
 	if !receiptSameAddress(account.Network, account.Address, account.Address) {

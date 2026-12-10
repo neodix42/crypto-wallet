@@ -54,8 +54,14 @@ func intentsProgress(flow intentsFlow) webui.Node {
 		steps[4].state, steps[4].description = "complete", "The exact refund is confirmed in your owned source wallet, after the quoted refund fee."
 	} else if flow.State == "PROVIDER_REFUNDED" || flow.ProviderStatus == "REFUNDED" {
 		steps[4].state, steps[4].description = "current", "The provider reports a refund. Its exact incoming transaction in your source wallet is still unverified."
+		if flow.AwaitingReceiptFinality {
+			steps[4].description = "The matching refund is in a block and awaiting network finality."
+		}
 	} else if flow.State == "PROVIDER_SUCCESS" || flow.ProviderStatus == "SUCCESS" {
 		steps[4].state, steps[4].description = "current", "The provider reports delivery. The exact destination transaction still needs final receipt/minimum verification."
+		if flow.AwaitingReceiptFinality {
+			steps[4].description = "The matching payout is in a block and awaiting network finality."
+		}
 	}
 	completed := 0
 	rows := make([]webui.Node, 0, len(steps))

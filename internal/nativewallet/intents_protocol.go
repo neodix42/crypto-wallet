@@ -61,6 +61,8 @@ type intentsFlow struct {
 	ProviderObservedAt  int64    `json:"providerObservedAt,omitempty"`
 	DeliveryTransaction string   `json:"deliveryTransaction,omitempty"`
 	RefundTransaction   string   `json:"refundTransaction,omitempty"`
+
+	AwaitingReceiptFinality bool `json:"awaitingReceiptFinality,omitempty"`
 }
 
 func intentsSafeText(value string, max int) bool {
@@ -139,6 +141,12 @@ func (a *App) validateIntentsFlow(out intentsFlow, allowHidden bool) bool {
 	}
 	if !intentsSafeText(out.SourceState, 64) || !intentsSafeText(out.DeliveryTransaction, 256) || !intentsSafeText(out.RefundTransaction, 256) || out.SourceObservedAt < 0 || out.ProviderObservedAt < 0 || out.SourceObservedAt > time.Now().Unix()+60 || out.ProviderObservedAt > time.Now().Unix()+60 || (out.SourceState != "" || out.SourceObservedAt > 0) && out.DepositOperationID == "" {
 		return false
+	}
+	if out.AwaitingReceiptFinality {
+		providerTerminal := out.State == "PROVIDER_SUCCESS" && out.ProviderStatus == "SUCCESS" || out.State == "PROVIDER_REFUNDED" && out.ProviderStatus == "REFUNDED"
+		if !providerTerminal || out.DepositOperationID == "" || out.ProviderObservedAt == 0 || out.DeliveryTransaction != "" || out.RefundTransaction != "" {
+			return false
+		}
 	}
 	return true
 }

@@ -582,6 +582,42 @@ func TestIntentsCoordinatorLostSubmitAckRestartsWithOriginalStatusWithoutResend(
 		t.Fatal("status/restart generated replacement signing or quote", signs, prepares, quotes)
 	}
 }
+func TestIntentsNEARToETHKeepsCheckingExactPayoutUntilFinalized(t *testing.T) {
+	f := newIntentsCoordinatorFixture(t)
+	quote := f.quote(t, "near-mainnet:native", "ethereum-mainnet:native")
+	initial := f.call(t, "intentsReview", quote.ID)
+	f.api.status = "SUCCESS"
+	f.adapter.receiptState = "CONFIRMED"
+	asset := f.api.assets[f.api.live.QuoteRequest.DestinationAsset]
+	paid, _ := amount.Parse("2", asset.Decimals)
+	mined := f.proof(f.accounts["ethereum-mainnet"], asset, paid, "AWAITING_FINALITY")
+	// A lookalike payout or an underpayment cannot set the finality message.
+	underpaid := mined
+	underpaid.Transfers = append([]model.HistoryTransfer(nil), underpaid.Transfers...)
+	underpaid.Transfers[0].Atomic = "1"
+	f.adapter.incoming = underpaid
+	insufficient := f.call(t, "intentsStatus", quote.ID)
+	if insufficient.AwaitingReceiptFinality || insufficient.State != "PROVIDER_SUCCESS" || insufficient.DeliveryTransaction != "" {
+		t.Fatal("unmatched payout became finality evidence", insufficient)
+	}
+	f.clock.Add(60)
+	f.adapter.incoming = mined
+	awaiting := f.call(t, "intentsStatus", quote.ID)
+	if !awaiting.AwaitingReceiptFinality || awaiting.State != "PROVIDER_SUCCESS" || awaiting.DeliveryTransaction != "" || awaiting.DepositOperationID != initial.DepositOperationID {
+		t.Fatal("mined payout became settlement or lost its finality status", awaiting)
+	}
+	reads := f.api.statusReads
+	if throttled := f.call(t, "intentsStatus", quote.ID); !throttled.AwaitingReceiptFinality || f.api.statusReads != reads {
+		t.Fatal("throttled status lost the finality observation", throttled)
+	}
+	f.clock.Add(12)
+	f.adapter.incoming.State = "CONFIRMED"
+	final := f.call(t, "intentsStatus", quote.ID)
+	if final.AwaitingReceiptFinality || final.State != "CONFIRMED" || final.DeliveryTransaction != f.adapter.incoming.Identity || final.DepositOperationID != initial.DepositOperationID || f.adapter.submits != 1 || f.adapter.prepares != 1 {
+		t.Fatal("finalized payout did not settle the original exactly once", final)
+	}
+}
+
 func TestIntentsProgressVerifiesDeliveryBeforeSourceFinalityAndRetiresOriginalReservation(t *testing.T) {
 	f := newIntentsCoordinatorFixture(t)
 	quote := f.quote(t, "ethereum-mainnet:native", "near-mainnet:native")

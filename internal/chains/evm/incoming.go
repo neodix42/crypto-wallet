@@ -68,7 +68,8 @@ func (a *Adapter) VerifyIncoming(ctx context.Context, account model.Account, req
 	if row == nil {
 		return unknown, errIncomingUnverified
 	}
-	if row.State != "CONFIRMED" {
+	awaitingFinality := row.State == "SUBMITTED" && envelope.Successful && selected.Contract == "" && positiveIncoming(row.Transfers, account.Address) && !strings.EqualFold(envelope.Transaction.From, account.Address)
+	if row.State != "CONFIRMED" && !awaitingFinality {
 		row.Transfers = nil
 		return *row, nil
 	}
@@ -113,6 +114,11 @@ func (a *Adapter) VerifyIncoming(ctx context.Context, account model.Account, req
 	}
 	if canonical == nil || canonical.Number != head.Number || canonical.Hash != head.Hash {
 		return unknown, errIncomingUnverified
+	}
+	if awaitingFinality {
+		row.State = "AWAITING_FINALITY"
+		row.Detail = "The successful canonical incoming transaction is included in a block above the observed finalized height."
+		return *row, nil
 	}
 	row.Detail = "Exact finalized EVM transaction, canonical receipt and net owned incoming effects verified; read-only, no balance inference."
 	return *row, nil
