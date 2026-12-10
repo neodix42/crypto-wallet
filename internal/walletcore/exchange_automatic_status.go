@@ -1,6 +1,8 @@
 package walletcore
 
 import (
+	"time"
+
 	"localwallet/internal/exchange/bybit"
 	"localwallet/internal/ipc"
 	"localwallet/internal/journal"
@@ -58,10 +60,33 @@ func (c *core) observeAutomaticWithdrawalAt(epoch uint64, flow *automaticSwapFlo
 // completed after a stop, restart or expiry because there is no later spend.
 func (c *core) statusAutomaticSwapAt(epoch uint64, flow *automaticSwapFlow) (automaticSwapView, error) {
 	stage := flow.view.Stage
-	if flow.view.State == "COMPLETED" || stage < 2 || stage > 5 || len(flow.view.Steps) != 5 || flow.view.Steps[stage-1].OperationID == "" {
+	if flow.view.State == "COMPLETED" || stage < 1 || stage > 5 || len(flow.view.Steps) != 5 || flow.view.Steps[stage-1].OperationID == "" {
 		return cloneAutomaticSwapView(flow.view), nil
 	}
 	sequence := flow.cancelSequence.Load()
+	if stage == 1 {
+		client, _, err := c.exchangeClientAt(epoch)
+		if err != nil {
+			return automaticSwapView{}, err
+		}
+		defer client.Close()
+		ctx, cancel := c.networkContextAt(90*time.Second, epoch)
+		defer cancel()
+		if client.Endpoint() != flow.status.Endpoint {
+			return automaticSwapView{}, ipc.NewRequestError("EXCHANGE_WIZARD_STALE")
+		}
+		if err := c.exchangeInventoryScopeAt(ctx, epoch, flow.status); err != nil {
+			return automaticSwapView{}, err
+		}
+		check, err := c.automaticDepositObservationAt(epoch, ctx, client, flow)
+		if err != nil {
+			return automaticSwapView{}, err
+		}
+		if flow.cancelSequence.Load() == sequence {
+			flow.view.Steps[0].Detail = check.Message
+		}
+		return cloneAutomaticSwapView(flow.view), nil
+	}
 	var original vault.ExchangeOperation
 	if err := c.childCallAt(epoch, "exchangeOperation", map[string]string{"id": flow.view.Steps[stage-1].OperationID}, &original); err != nil {
 		return automaticSwapView{}, err

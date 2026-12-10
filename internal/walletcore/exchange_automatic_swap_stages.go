@@ -251,8 +251,7 @@ func (c *core) advanceAutomaticSwapAt(epoch uint64, flow *automaticSwapFlow) {
 		return
 	}
 	if flow.view.Stage == 1 {
-		wizard := exchange.WizardState{ID: flow.view.ID, SourceAccount: flow.view.SourceAccountID, SourceAsset: flow.source.ID, DepositAmount: flow.view.Amount, DepositOperation: flow.plan.ID}
-		check, err := c.exchangeDepositCheckModeAt(epoch, ctx, client, wizard, false)
+		check, err := c.automaticDepositObservationAt(epoch, ctx, client, flow)
 		if err != nil {
 			c.automaticSwapFailure(epoch, flow, err)
 			return
@@ -262,7 +261,9 @@ func (c *core) advanceAutomaticSwapAt(epoch uint64, flow *automaticSwapFlow) {
 		if expected == "" {
 			expected = flow.view.Amount
 		}
-		if err = c.observeAutomaticBalanceAfterAt(ctx, epoch, client, flow, 1, expected, check.Ready); err != nil {
+		// Denied balance telemetry is not a deposit result. The signer still
+		// independently authorizes advancement after exact credit is verified.
+		if err = c.observeAutomaticBalanceAfterAt(ctx, epoch, client, flow, 1, expected, check.Ready); err != nil && ipc.PublicErrorCode(err) != "REQUEST_DENIED" {
 			c.automaticSwapFailure(epoch, flow, err)
 			return
 		}
@@ -384,6 +385,14 @@ func (c *core) advanceAutomaticSwapAt(epoch uint64, flow *automaticSwapFlow) {
 		return
 	}
 	c.completeAutomaticStageAt(epoch, flow, value)
+}
+
+func (c *core) automaticDepositObservationAt(epoch uint64, ctx context.Context, client exchangeAPI, flow *automaticSwapFlow) (exchangeDepositCheck, error) {
+	if len(flow.view.Steps) != 5 || flow.plan.ID == "" || flow.plan.ID != flow.view.Steps[0].OperationID {
+		return exchangeDepositCheck{}, ipc.NewRequestError("EXCHANGE_AUTOMATIC_ORIGINAL_MISMATCH")
+	}
+	wizard := exchange.WizardState{ID: flow.view.ID, SourceAccount: flow.view.SourceAccountID, SourceAsset: flow.source.ID, DepositAmount: flow.view.Amount, DepositOperation: flow.plan.ID}
+	return c.exchangeDepositCheckModeAt(epoch, ctx, client, wizard, false)
 }
 
 func (c *core) completeAutomaticStageAt(epoch uint64, flow *automaticSwapFlow, value string) {

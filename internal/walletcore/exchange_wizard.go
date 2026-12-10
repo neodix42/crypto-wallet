@@ -549,7 +549,7 @@ func (c *core) exchangeDepositCheckModeAt(epoch uint64, ctx context.Context, cli
 	if op.Plan.ID != w.DepositOperation || op.Plan.Account.ID != w.SourceAccount || op.Plan.Asset != w.SourceAsset {
 		return check, errExchange
 	}
-	account, asset, _, err := c.exchangeAsset(w.SourceAccount, w.SourceAsset)
+	account, asset, adapter, err := c.exchangeAsset(w.SourceAccount, w.SourceAsset)
 	if err != nil {
 		return check, err
 	}
@@ -564,13 +564,35 @@ func (c *core) exchangeDepositCheckModeAt(epoch uint64, ctx context.Context, cli
 		check.Message = "The original deposit has not been signed or sent. Complete its original approval or clear the unsigned draft explicitly."
 		return check, nil
 	}
-	result, err := c.paymentAt("reconcile", w.DepositOperation, epoch)
-	if err != nil {
-		return check, err
-	}
-	receipt, ok := result.(model.Receipt)
-	if !ok {
-		return check, errExchange
+	var receipt model.Receipt
+	if op.State == "CONFIRMED" {
+		// An inconclusive recheck cannot downgrade durable confirmation. Wait
+		// for a checked receipt before using a newly observed exchange credit.
+		chainCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
+		observed, readErr := adapter.Reconcile(chainCtx, op.Plan, *op.Signed)
+		cancel()
+		observed = bitcoinReconciliationReceipt(op, observed)
+		if readErr != nil || observed.Identity != op.Signed.Identity || observed.State != "CONFIRMED" && observed.State != "REORGED" {
+			check.ChainConfirmed = true
+			check.Message = "The original deposit was confirmed on-chain. The latest chain recheck is inconclusive. Waiting to verify the original deposit and its Bybit credit."
+			return check, nil
+		}
+		receipt = observed
+		if receipt.State == "REORGED" {
+			if _, err := c.recordAt(w.DepositOperation, receipt, epoch); err != nil {
+				return check, err
+			}
+		}
+	} else {
+		result, err := c.paymentAt("reconcile", w.DepositOperation, epoch)
+		if err != nil {
+			return check, err
+		}
+		var ok bool
+		receipt, ok = result.(model.Receipt)
+		if !ok {
+			return check, errExchange
+		}
 	}
 	check.ChainState = receipt.State
 	check.TransactionID = receipt.Identity

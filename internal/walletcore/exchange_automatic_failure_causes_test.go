@@ -14,16 +14,17 @@ import (
 
 	"localwallet/internal/exchange/bybit"
 	"localwallet/internal/ipc"
+	"localwallet/internal/journal"
 )
 
-func automaticFaultablePrivateChild(t *testing.T, c *core) {
+func automaticFaultablePrivateChild(t *testing.T, c *core, additionalMethods ...string) {
 	t.Helper()
 	raw, err := os.ReadFile(c.child.Path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	script := string(raw)
-	for _, method := range []string{"exchangeStatus", "exchangeAuth"} {
+	for _, method := range append([]string{"exchangeStatus", "exchangeAuth"}, additionalMethods...) {
 		branch := " elif method=='" + method + "':"
 		if strings.Count(script, branch) != 1 {
 			t.Fatal("synthetic private fault branch is ambiguous", method)
@@ -37,6 +38,90 @@ func automaticFaultablePrivateChild(t *testing.T, c *core) {
 	manifest, _ := json.Marshal(map[string]string{"wallet-signer": hex.EncodeToString(hash[:])})
 	if err = os.WriteFile(filepath.Join(filepath.Dir(c.child.Path), "manifest.json"), manifest, 0600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestAutomaticStageOneBalanceDenialCannotAdvanceWithoutExactCredit(t *testing.T) {
+	c, api, adapter, path := automaticCoordinator(t)
+	automaticFaultablePrivateChild(t, c, "exchangeAutomaticBalanceCheck")
+	quote := automaticQuote(t, c)
+	original := automaticCall(t, c, "exchangeAutomaticSwapExecute", quote.ID)
+	depositID := original.Steps[0].OperationID
+	if original.State != "WAITING" || depositID == "" || adapter.submits != 1 {
+		t.Fatal("fixture did not submit its one original deposit", original)
+	}
+	api.credited = false
+	api.balances["FUND:USDT"] = "1200"
+	state := readPublicState(t, path)
+	state["exchangeAutomaticBalanceCheckFailure"] = "REQUEST_DENIED"
+	writePublicState(t, path, state)
+	waiting := automaticCall(t, c, "exchangeAutomaticSwapTick", quote.ID)
+	if waiting.State != "WAITING" || waiting.Code != "" || waiting.Stage != 1 || waiting.Progress != 0 || waiting.Steps[0].OperationID != depositID || adapter.submits != 1 || api.posts != 0 {
+		t.Fatal("unavailable telemetry stopped, credited or repeated the original deposit", waiting)
+	}
+	telReads, telWrites := 0, len(readPublicState(t, path)["automaticBalanceChecks"].([]any))
+	for _, method := range readPublicState(t, path)["calls"].([]any) {
+		if method == "exchangeAutomaticBalanceCheck" {
+			telReads++
+		}
+	}
+	if telReads <= telWrites || telWrites != 1 {
+		t.Fatal("fixture did not deny an after-deposit observation while preserving the original baseline", telReads, telWrites)
+	}
+	api.credited = true
+	observed := automaticCall(t, c, "exchangeAutomaticSwapStatus", quote.ID)
+	if observed.Stage != 1 || observed.Progress != 0 || observed.Steps[0].OperationID != depositID || !strings.Contains(observed.Steps[0].Detail, "exact original deposit credited") || adapter.submits != 1 || api.posts != 0 || readPublicState(t, path)["automaticAdvances"] != nil {
+		t.Fatal("explicit status did not refresh exact credit read-only", observed)
+	}
+	advanced := automaticCall(t, c, "exchangeAutomaticSwapTick", quote.ID)
+	if advanced.Stage != 2 || advanced.Progress != 1 || advanced.Steps[0].OperationID != depositID || adapter.submits != 1 || api.posts != 0 || c.automaticSwap.inputBudget != "200" {
+		t.Fatal("exact original credit could not advance while auxiliary balance check stayed denied", advanced)
+	}
+}
+
+func TestAutomaticStageOneConfirmedDepositRetainsProofAcrossTransientChainRead(t *testing.T) {
+	for _, recheck := range []string{"rpc-error", "node-missing-finality", "verified-reorg"} {
+		t.Run(recheck, func(t *testing.T) {
+			c, api, adapter, path := automaticCoordinator(t)
+			quote := automaticQuote(t, c)
+			original := automaticCall(t, c, "exchangeAutomaticSwapExecute", quote.ID)
+			depositID := original.Steps[0].OperationID
+			var durable journal.Operation
+			if err := c.childCallAt(c.epoch, "operation", map[string]string{"id": depositID}, &durable); err != nil || durable.State != "CONFIRMED" || durable.Receipt == nil || durable.Signed == nil || durable.Receipt.Identity != durable.Signed.Identity {
+				t.Fatal("fixture did not save the exact confirmed deposit", durable, err)
+			}
+			state := readPublicState(t, path)
+			state["strictTransitions"] = true
+			state["transitionPolicy"] = map[string][]string{"CONFIRMED": {"REORGED"}}
+			writePublicState(t, path, state)
+			api.credited = true
+			switch recheck {
+			case "rpc-error":
+				adapter.reconcileError = true
+			case "node-missing-finality":
+				adapter.receiptState = "SUBMITTED"
+			case "verified-reorg":
+				adapter.receiptState = "REORGED"
+			}
+			checks := adapter.reconciles
+			waiting := automaticCall(t, c, "exchangeAutomaticSwapTick", quote.ID)
+			if waiting.Stage != 1 || waiting.Progress != 0 || waiting.Steps[0].OperationID != depositID || adapter.submits != 1 || api.posts != 0 || adapter.reconciles != checks+1 {
+				t.Fatal("Bybit credit advanced or repeated the deposit despite a failed chain recheck", waiting)
+			}
+			var current journal.Operation
+			if err := c.childCallAt(c.epoch, "operation", map[string]string{"id": depositID}, &current); err != nil || current.Digest != durable.Digest || current.Receipt == nil || current.Receipt.Identity != durable.Receipt.Identity {
+				t.Fatal("chain recheck changed the original deposit identity", current, err)
+			}
+			if recheck == "verified-reorg" {
+				if waiting.State != "STOPPED" || current.State != "REORGED" || current.Receipt.State != "REORGED" {
+					t.Fatal("verified reorg was treated as an inconclusive chain read", waiting, current)
+				}
+				return
+			}
+			if waiting.State != "WAITING" || waiting.Code != "" || current.State != "CONFIRMED" || current.Receipt.State != "CONFIRMED" {
+				t.Fatal("inconclusive chain read replaced durable confirmed evidence", waiting, current)
+			}
+		})
 	}
 }
 
