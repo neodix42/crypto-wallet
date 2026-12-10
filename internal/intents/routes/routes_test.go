@@ -46,7 +46,7 @@ func walletAssets(t *testing.T) []walletRoute {
 			}
 		}
 	}
-	if len(result) != 21 {
+	if len(result) != 22 {
 		t.Fatal("review the entire route matrix when the wallet default registry changes", len(result))
 	}
 	// USDT is now a default; include only the separately imported USDC policy.

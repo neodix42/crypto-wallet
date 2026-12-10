@@ -36,6 +36,21 @@ func IsPinnedAsset(networkID, assetID string) bool {
 	return false
 }
 
+// IsPromotedDefault identifies exact network/contract IDs previously supported
+// as imports. Stored metadata remains available for old journals and cannot
+// override the current registry policy.
+func IsPromotedDefault(token model.ERC20Token) bool {
+	if token.Network == "ethereum-mainnet" && token.Asset.ID == QNTAsset && token.Asset.Contract == QNTContract {
+		return true
+	}
+	for _, asset := range defaultStablecoins(token.Network) {
+		if asset.ID == token.Asset.ID && asset.Contract == token.Asset.Contract {
+			return true
+		}
+	}
+	return false
+}
+
 func tokenSymbol(symbol string) bool {
 	if len(symbol) < 1 || len(symbol) > 24 {
 		return false
@@ -82,6 +97,17 @@ func ValidateTokenPolicy(token model.ERC20Token) error {
 	return nil
 }
 
+// IsCanonicalQNTPolicy recognizes an exact prior import of the QNT default.
+func IsCanonicalQNTPolicy(token model.ERC20Token) bool {
+	return token.Network == "ethereum-mainnet" && token.Asset == qntAsset && token.CodeHash == qntCodeHash
+}
+
+// HasHistoricalQNTPolicy reports whether this profile had the exact approved
+// QNT import before it became a wallet default.
+func (a *Adapter) HasHistoricalQNTPolicy() bool {
+	return a.hasHistoricalQNTPolicy
+}
+
 // WithTokens returns a fresh immutable adapter, so concurrent observations keep
 // their original policy. Only signer-approved policies reach this constructor.
 func (a *Adapter) WithTokens(tokens []model.ERC20Token) (*Adapter, error) {
@@ -103,6 +129,9 @@ func (a *Adapter) WithTokens(tokens []model.ERC20Token) (*Adapter, error) {
 	for _, token := range tokens {
 		if !IsPromotedDefault(token) {
 			out.tokens = append(out.tokens, token)
+		}
+		if IsCanonicalQNTPolicy(token) {
+			out.hasHistoricalQNTPolicy = true
 		}
 	}
 	return out, nil

@@ -350,6 +350,9 @@ func (e *Engine) exchangeAsset(accountID, assetID string) (model.Account, model.
 	if err != nil {
 		return model.Account{}, model.Asset{}, ErrDenied
 	}
+	if _, ethereum := adapter.(*evm.Adapter); ethereum && !exchange.IsEVMExchangeAsset(a.Network, assetID) {
+		return model.Account{}, model.Asset{}, ErrDenied
+	}
 	for _, n := range adapter.Networks() {
 		if n.ID == a.Network && !n.Testnet {
 			for _, asset := range n.Assets {
@@ -633,7 +636,7 @@ func exchangeApproval(o vault.ExchangeOperation, a model.Account, asset model.As
 			summary += fmt.Sprintf("Withdraw to your selected owned wallet\nDestination: %s\nNetwork label: %s\nExact service chain identifier: %s\nToken contract: %s\nExact withdrawal API amount: %s %s\nFee policy: %s\nEstimated additional withdrawal fee reserved: %s %s\nFees and actual recipient credit are controlled by the exchange. The API amount is preserved exactly; estimated fees are not a guaranteed maximum. Only on-chain withdrawal to this owned address is authorized.\n", withdrawal.Address, o.ChainType, withdrawal.Chain, o.ContractAddress, withdrawal.Amount, withdrawal.Coin, withdrawal.FeeMode, o.Fee, o.FeeCoin)
 			break
 		}
-		if asset.Contract != "" && !evm.IsPinnedAsset(a.Network, asset.ID) {
+		if asset.Contract != "" && !exchange.IsEVMExchangeAsset(a.Network, asset.ID) {
 			summary += fmt.Sprintf("Tracked ERC-20 receiving contract: %s\nToken symbol (untrusted metadata): %s\nToken decimals: %d\nTracking does not establish issuer or proxy safety. This authorizes only receipt at the owned wallet below.\n", asset.Contract, asset.Symbol, asset.Decimals)
 		}
 		net := "unknown"

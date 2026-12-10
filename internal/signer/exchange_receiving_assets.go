@@ -17,7 +17,7 @@ func (e *Engine) exchangeWithdrawalAsset(accountID, assetID string) (model.Accou
 	}
 	var policy *model.ERC20Token
 	for _, token := range e.TokenPolicies() {
-		if token.Network == account.Network && token.Asset.ID == assetID && evm.ValidateTokenPolicy(token) == nil {
+		if token.Network == account.Network && token.Asset.ID == assetID && (evm.ValidateTokenPolicy(token) == nil || evm.IsCanonicalQNTPolicy(token)) {
 			copy := token
 			policy = &copy
 		}

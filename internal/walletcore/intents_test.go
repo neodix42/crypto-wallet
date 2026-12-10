@@ -491,8 +491,8 @@ var intentsExpectedUsable = map[string]bool{
 func TestIntentsCoordinatorAll240ReviewedPairsKeepExactAtomicOwnedRoutes(t *testing.T) {
 	catalogue := newIntentsCoordinatorFixture(t)
 	wallets := catalogue.wallets
-	if len(wallets) != 22 {
-		t.Fatal("all21defaults+trackedNEARUSDC must remain in integration matrix", len(wallets))
+	if len(wallets) != 23 {
+		t.Fatal("all 22 default assets and tracked NEAR USDC must remain in the integration matrix", len(wallets))
 	}
 	count := 0
 	for _, source := range wallets {
@@ -744,6 +744,23 @@ func TestIntentsCoordinatorRefundAndIncompleteNeverTopUp(t *testing.T) {
 	}
 }
 func bigOneIntentsFixture() *big.Int { return big.NewInt(1) }
+func TestIntentsCoordinatorListsQNTAsUnavailable(t *testing.T) {
+	f := newIntentsCoordinatorFixture(t)
+	value, err := f.c.handle(message("intentsAssets", struct{}{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, asset := range value.(intentsAssetsResult).Assets {
+		if asset.AssetID == evm.QNTAsset {
+			if asset.Network != "ethereum-mainnet" || asset.Symbol != "QNT" || asset.Decimals != 18 || asset.Enabled || asset.Send || asset.Receive || asset.Refund || asset.Reason != routes.NotListed.Message() {
+				t.Fatal("QNT listing did not preserve wallet identity and route availability", asset)
+			}
+			return
+		}
+	}
+	t.Fatal("QNT was missing from the wallet asset projection")
+}
+
 func TestIntentsCoordinatorUnavailableRoutesAndStorageNeverPrepare(t *testing.T) {
 	f := newIntentsCoordinatorFixture(t)
 	for _, wallet := range f.wallets {

@@ -147,6 +147,9 @@ func (a *Adapter) tokenIdentity(ctx context.Context, n model.Network, s model.As
 		return errors.New("invalid contract code")
 	}
 	expected := tokenCodeHashes[n.ID]
+	if s.ID == QNTAsset {
+		expected = qntCodeHash
+	}
 	if policy, ok := stablecoinPolicies[s.ID]; ok {
 		expected = policy.codeHash
 	}

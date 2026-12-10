@@ -28,6 +28,12 @@ var routeNames = map[string][]string{
 
 var hyperEVMNames = []string{"Hyperliquid", "HyperLiquid", "Hyperliquid (HYPE)", "HypeEVM"}
 
+// IsEVMExchangeAsset checks eligibility for general exchange operations.
+// The QNT wallet default only carries forward an existing receipt-only policy.
+func IsEVMExchangeAsset(network, assetID string) bool {
+	return assetID != evm.QNTAsset && evm.IsPinnedAsset(network, assetID)
+}
+
 // USDT0 is the reviewed Arbitrum representation of the exchange's USDT
 // ledger. The immutable wallet asset ID/contract and on-chain precision stay.
 func LedgerAsset(asset model.Asset) model.Asset {

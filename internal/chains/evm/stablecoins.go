@@ -59,18 +59,6 @@ func defaultStablecoins(network string) []model.Asset {
 	return nil
 }
 
-// IsPromotedDefault identifies only newly pinned exact network/contract IDs.
-// Previously approved bounded metadata stays encrypted for old journals, but
-// its symbol, precision and hash never override the current pinned policy.
-func IsPromotedDefault(token model.ERC20Token) bool {
-	for _, asset := range defaultStablecoins(token.Network) {
-		if asset.ID == token.Asset.ID && asset.Contract == token.Asset.Contract {
-			return true
-		}
-	}
-	return false
-}
-
 func (a *Adapter) stablecoinIdentity(ctx context.Context, n model.Network, asset model.Asset, at string, policy stablecoinPolicy) error {
 	if policy.implementationSlot != "" {
 		var implementation, code string

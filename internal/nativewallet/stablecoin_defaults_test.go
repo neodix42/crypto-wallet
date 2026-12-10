@@ -40,9 +40,9 @@ func defaultTokenOwnedAccount(t *testing.T, a *App, networkID string) model.Acco
 	return model.Account{}
 }
 
-func TestStablecoinDefaultsAllTwentyOneAssetsHavePreciseRowsAndOwnedReceive(t *testing.T) {
+func TestDefaultTokensHavePreciseRowsAndOwnedReceive(t *testing.T) {
 	a, ui, core := fixture(t)
-	expected := map[string]int{"bitcoin-mainnet": 1, "ethereum-mainnet": 3, "arbitrum-mainnet": 4, "base-mainnet": 4, "hyperevm-mainnet": 2, "hypercore-mainnet": 2, "ton-mainnet": 2, "near-mainnet": 2, "aptos-mainnet": 1}
+	expected := map[string]int{"bitcoin-mainnet": 1, "ethereum-mainnet": 4, "arbitrum-mainnet": 4, "base-mainnet": 4, "hyperevm-mainnet": 2, "hypercore-mainnet": 2, "ton-mainnet": 2, "near-mainnet": 2, "aptos-mainnet": 1}
 	count := 0
 	for _, account := range a.state.Accounts {
 		network := a.network(account.Network)
@@ -128,7 +128,7 @@ func TestStablecoinDefaultsAllTwentyOneAssetsHavePreciseRowsAndOwnedReceive(t *t
 			}
 		}
 	}
-	if count != 21 {
+	if count != 22 {
 		t.Fatal("default network asset coverage changed", count)
 	}
 }

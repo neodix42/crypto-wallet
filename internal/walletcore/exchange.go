@@ -252,7 +252,7 @@ func (c *core) exchangeAsset(id, assetID string) (model.Account, model.Asset, mo
 	if err != nil {
 		return account, model.Asset{}, nil, errExchange
 	}
-	if _, ethereum := adapter.(*evm.Adapter); ethereum && !evm.IsPinnedAsset(account.Network, assetID) {
+	if _, ethereum := adapter.(*evm.Adapter); ethereum && !exchange.IsEVMExchangeAsset(account.Network, assetID) {
 		return account, model.Asset{}, nil, errExchange
 	}
 	if account.Family == "near" && assetID != account.Network+":native" {

@@ -5,6 +5,7 @@ import (
 	"localwallet/internal/chains/evm"
 	"localwallet/internal/chains/near"
 	"localwallet/internal/chains/ton"
+	"localwallet/internal/exchange"
 	"localwallet/internal/model"
 	"localwallet/internal/webui"
 	"strconv"
@@ -68,7 +69,7 @@ func exchangeAssetAllowed(account model.Account, asset model.Asset) bool {
 	if account.Family == "hypercore" {
 		return strings.HasPrefix(asset.ID, account.Network+":HYPE:") && asset.Symbol == "HYPE"
 	}
-	return account.Family != "evm" || evm.IsPinnedAsset(account.Network, asset.ID)
+	return account.Family != "evm" || exchange.IsEVMExchangeAsset(account.Network, asset.ID)
 }
 
 func (a *App) tokenEvent(kind, id string) bool {

@@ -11,6 +11,14 @@ import (
 const Profile = "evm-bip39-bip32-v1"
 const USDTContract = "0xdAC17F958D2ee523a2206206994597C13D831ec7"
 const USDTAsset = "ethereum-mainnet:erc20:" + USDTContract
+const QNTContract = "0x4a220E6096B25EADb88358cb44068A3248254675"
+const QNTAsset = "ethereum-mainnet:erc20:" + QNTContract
+
+// The deployed non-proxy runtime was checked on Ethereum mainnet on 2026-12-10.
+const qntCodeHash = "0x37a685d7f4eca5e68dbfeae3fecdd7ec467dcac37d5c0c90591de54d5ea525c1"
+
+var qntAsset = model.Asset{ID: QNTAsset, Symbol: "QNT", Decimals: 18, Contract: QNTContract}
+
 const ARBContract = "0x912CE59144191C1204E64559FE8253a0e49E6548"
 const ARBAsset = "arbitrum-mainnet:erc20:" + ARBContract
 const arbImplementation = "0xd47d14a315394ddf063174f2286ab4eb7c507fa0"
@@ -28,9 +36,10 @@ var tokenCodeHashes = map[string]string{
 // Adapter has no secret state. HTTPClient is public for bounded custom transports.
 // Its transport must not log request bodies. Endpoint changes still require chain-ID checks.
 type Adapter struct {
-	endpoints  map[string]string
-	tokens     []model.ERC20Token
-	HTTPClient *http.Client
+	endpoints              map[string]string
+	tokens                 []model.ERC20Token
+	hasHistoricalQNTPolicy bool
+	HTTPClient             *http.Client
 }
 
 func registry() []model.Network {
@@ -46,6 +55,9 @@ func registry() []model.Network {
 			assets = append(assets, model.Asset{ID: id + ":erc20:" + contract, Symbol: "ZEN", Decimals: 18, Contract: contract})
 		}
 		assets = append(assets, defaultStablecoins(id)...)
+		if id == "ethereum-mainnet" {
+			assets = append(assets, qntAsset)
+		}
 		return model.Network{ID: id, Family: "evm", Name: name, ChainID: chain, RPC: rpc, Testnet: test, Assets: assets, Trust: "TLS RPC provider; chain ID checked, not a consensus proof"}
 	}
 	return []model.Network{

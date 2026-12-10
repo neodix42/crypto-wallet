@@ -397,11 +397,24 @@ func deployedCode(t *testing.T, network string) string {
 	return "0x6000"
 }
 
+func qntRuntimeCode(t *testing.T) string {
+	t.Helper()
+	code, err := os.ReadFile("testdata/qnt-runtime.hex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(string(code))
+}
+
 func fakeNode(t *testing.T, net string) *nodeFixture {
 	t.Helper()
 	f := &nodeFixture{override: map[string]any{}, calls: map[string]int{}}
 	n, _ := network(net)
 	tokenCode := deployedCode(t, net)
+	var qntCode string
+	if net == "ethereum-mainnet" {
+		qntCode = qntRuntimeCode(t)
+	}
 	stablecoinRecords := stablecoinRuntimes(t)
 	f.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
@@ -448,6 +461,8 @@ func fakeNode(t *testing.T, net string) *nodeFixture {
 					raw, _ := os.ReadFile("../../../tests/oracles/evm/arbitrum-runtime.json")
 					_ = json.Unmarshal(raw, &runtime)
 					result = runtime.Code
+				} else if qntCode != "" && strings.EqualFold(addr, QNTContract) {
+					result = qntCode
 				} else if strings.EqualFold(addr, n.Assets[0].Contract) {
 					result = "0x6000"
 				} else if len(n.Assets) > 1 && strings.EqualFold(addr, n.Assets[1].Contract) {

@@ -103,3 +103,34 @@ func TestReceiptOnlyERC20WithdrawalRefusesChangedRegisteredDescriptorBeforeAuthe
 		t.Fatal("changed token policy authenticated an old withdrawal")
 	}
 }
+
+func TestQNTWalletDefaultPreservesOnlyPreviouslyApprovedExchangeReceipt(t *testing.T) {
+	e, ui, account := exchangeEngine(t)
+	token := model.ERC20Token{Network: account.Network, Asset: model.Asset{ID: evm.QNTAsset, Contract: evm.QNTContract, Symbol: "QNT", Decimals: 18}, CodeHash: "0x37a685d7f4eca5e68dbfeae3fecdd7ec467dcac37d5c0c90591de54d5ea525c1"}
+	intent := receiptWithdrawal(account, token)
+	intent.FeeCoin, intent.Withdrawal.Coin = token.Asset.Symbol, token.Asset.Symbol
+	if _, _, err := e.exchangeAsset(account.ID, token.Asset.ID); err == nil {
+		t.Fatal("QNT wallet default granted general exchange eligibility")
+	}
+	if _, err := e.PrepareExchangeCurrentFunds(intent); err == nil {
+		t.Fatal("QNT wallet default authorized a withdrawal without the prior policy")
+	}
+	incorrect := token
+	incorrect.CodeHash = "0x" + strings.Repeat("a", 64)
+	e.data.ERC20Tokens = []model.ERC20Token{incorrect}
+	if _, err := e.PrepareExchangeCurrentFunds(intent); err == nil {
+		t.Fatal("mismatched historical QNT runtime authorized a withdrawal")
+	}
+	e.data.ERC20Tokens = []model.ERC20Token{token}
+	operation, err := e.PrepareExchangeCurrentFunds(intent)
+	if err != nil {
+		t.Fatal("prior exact QNT receiving policy was lost", err)
+	}
+	operation = authorizeExchange(t, e, ui, operation)
+	if auth, err := e.ExchangeAuth(exchangeRequest(operation)); err != nil || auth.Signature == "" {
+		t.Fatal("approved historical QNT receipt could not authenticate", err)
+	}
+	if _, asset, err := e.exchangeOperationAsset(operation); err != nil || asset != token.Asset {
+		t.Fatal("original withdrawal no longer resolves the exact QNT receipt identity", asset, err)
+	}
+}

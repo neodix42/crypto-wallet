@@ -124,6 +124,33 @@ func TestCoinWithdrawalEthereumRequiresExplicitRegisteredPolicyThenExactOwnedRou
 	}
 }
 
+func TestCoinWithdrawalQNTDefaultUsesOnlyExactHistoricalReceiptPolicy(t *testing.T) {
+	c, api, _, _ := fixtureExchangeCoordinator(t)
+	api.chain.ContractAddress, api.chain.MinAccuracy = evm.QNTContract, "18"
+	api.coinOverride = &bybit.Coin{Coin: "QNT", Chains: []bybit.Chain{api.chain}}
+	c.mu.Lock()
+	c.adapters = []model.Adapter{evm.New()}
+	c.mu.Unlock()
+	if options := coinWithdrawalOptions(t, c, "QNT"); len(options.Destinations) != 0 {
+		t.Fatal("the QNT wallet default became a new exchange withdrawal destination", options)
+	}
+	token := model.ERC20Token{Network: "ethereum-mainnet", Asset: model.Asset{ID: evm.QNTAsset, Contract: evm.QNTContract, Symbol: "QNT", Decimals: 18}, CodeHash: "0x37a685d7f4eca5e68dbfeae3fecdd7ec467dcac37d5c0c90591de54d5ea525c1"}
+	adapter, err := evm.New().WithTokens([]model.ERC20Token{token})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.mu.Lock()
+	c.adapters = []model.Adapter{adapter}
+	c.mu.Unlock()
+	options := coinWithdrawalOptions(t, c, "QNT")
+	if options.State != "ready" || len(options.Destinations) != 1 || options.Destinations[0].AssetID != evm.QNTAsset {
+		t.Fatal("the existing exact QNT withdrawal destination was lost", options)
+	}
+	if _, _, _, err := c.exchangeAsset("exchange-account", evm.QNTAsset); err == nil {
+		t.Fatal("an existing receipt policy granted general QNT exchange eligibility")
+	}
+}
+
 func TestCoinWithdrawalReadsRejectWrongUIDContractCoinAndMalformedModes(t *testing.T) {
 	for _, mode := range []string{"uid", "contract", "coin", "readonly", "unknown-network"} {
 		t.Run(mode, func(t *testing.T) {

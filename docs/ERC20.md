@@ -1,9 +1,15 @@
 # Ethereum and Base ERC-20 wallets
 
 Ethereum and Base wallets display native ETH and all configured ERC-20 assets together.
-Ethereum mainnet includes pinned USDT; Base includes canonical ZEN. Additional tokens are
+Ethereum mainnet includes pinned USDT, USDC and Quant (QNT); Base includes canonical ZEN. Additional tokens are
 explicitly tracked by their full contract address on Ethereum mainnet/Sepolia or Base mainnet/Sepolia;
 Horizen networks are explicitly retired under the later owner request; the existing canonical Base ZEN identity remains pinned.
+
+QNT appears by default in the Ethereum mainnet wallet with 18 decimals. It uses the
+owned Ethereum receive address and ETH for transaction fees. The wallet pins the
+runtime of `0x4a220E6096B25EADb88358cb44068A3248254675` and checks its precision
+through Ethereum RPC. Existing manual entries for that contract use the same asset
+ID and appear once. [Verified contract](https://sourcify.dev/server/v2/contract/1/0x4a220e6096b25eadb88358cb44068a3248254675?fields=runtimeBytecode,sources)
 
 ## Add and use a token
 

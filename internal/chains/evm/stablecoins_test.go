@@ -84,7 +84,7 @@ func stablecoinFixtureRPC(records []stablecoinRuntime, network, method string, a
 }
 func TestDefaultStablecoinIssuerIdentitiesAndProxyRuntimeFixtures(t *testing.T) {
 	records := stablecoinRuntimes(t)
-	want := map[string]int{"ethereum-mainnet": 3, "arbitrum-mainnet": 4, "base-mainnet": 4, "hyperevm-mainnet": 2}
+	want := map[string]int{"ethereum-mainnet": 4, "arbitrum-mainnet": 4, "base-mainnet": 4, "hyperevm-mainnet": 2}
 	a := New()
 	for network, count := range want {
 		n, _ := a.network(network)
