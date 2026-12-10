@@ -20,17 +20,15 @@ func (c *core) exchangeWithdrawalAsset(accountID, assetID string) (model.Account
 	if err != nil {
 		return account, model.Asset{}, nil, err
 	}
-	ethereum, ok := adapter.(*evm.Adapter)
-	if !ok {
+	if _, ok := adapter.(*evm.Adapter); !ok {
 		return account, model.Asset{}, nil, errExchange
 	}
-	existingQNT := assetID == evm.QNTAsset && ethereum.HasHistoricalQNTPolicy()
 	for _, network := range adapter.Networks() {
 		if network.ID != account.Network || network.Testnet {
 			continue
 		}
 		for _, asset := range network.Assets {
-			if asset.ID == assetID && asset.Contract != "" && (existingQNT || !evm.IsPinnedAsset(account.Network, asset.ID)) {
+			if asset.ID == assetID && asset.Contract != "" && !evm.IsPinnedAsset(account.Network, asset.ID) {
 				return account, exchange.LedgerAsset(asset), adapter, nil
 			}
 		}

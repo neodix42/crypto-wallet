@@ -18,7 +18,7 @@ In steps 2 and 4, users select a radio-marked asset row directly in the balances
 
 Deposit has a compact amount field and Deposit button, with no maximum action or background maximum quote. Explicit Deposit obtains fresh fees and exact confirmation. Ordinary wallet Send retains its existing Max and read-only fee preview.
 
-In Withdraw, any positive Funding row can be selected, including an untracked token such as SLP. Selection fills the exact table balance and reads the selected coin's actual exchange networks and safe Funding amount. The network must be selected explicitly. A supported untracked ERC-20 route offers **Enable token in wallet** using the existing exact-contract verification and password approval; route reads and network selection cannot import a policy or submit a withdrawal. After tracking, a fresh read must resolve the actual registered asset and owned destination. Withdrawal-only lookup does not widen deposit or swap asset policies. Ethereum is offered only if Bybit reports its exact supported route; Ronin-only SLP remains unsupported. Before POST, fresh UID, permission, contract, fee and safe Funding checks can refuse a changed route without sending the prepared withdrawal.
+In Withdraw, any positive Funding row can be selected, including an unregistered token. Select the network and owned receiving wallet explicitly. For an unregistered ERC-20, the app matches Bybit’s full contract and verifies deployed code, symbol and decimals on the selected Ethereum, Base or Arbitrum network. It also verifies the exact address-book entry and empty memo. The approved withdrawal records this receiving identity without registering the token for wallet sends. Automatic Swap uses registered assets. A route on an unsupported network, such as Ronin-only SLP, stays unavailable. The app checks the route, address, UID, permissions, limits, fees and available Funding balance again after consent and before submitting.
 
 ## Automatic Swap and recent executions — 2026-11-29
 
@@ -91,7 +91,7 @@ through this same provider history.
 | Positive ledger selection, retained draft and fresh execution checks | Native `exchange_transfer_lifecycle_test.go`; core/native `exchange_transfer_options_test.go` |
 | No deposit maximum action or background maximum read | Native deposit-action and frontend deposit-layout fixtures |
 | Row selection, reselect maximum and default zero filtering | Native `exchange_row_selection_test.go`; frontend transfer-selection fixtures |
-| Arbitrary Funding token selection, explicit tracking, real owned routes and stale callback rejection | Native `exchange_withdraw_coin_test.go`; core `exchange_coin_withdraw_test.go`; signer receiving-asset fixtures |
+| Funding token selection, unregistered receiving routes, exact owned addresses and stale callback rejection | Native `exchange_withdraw_coin_test.go`; core `exchange_coin_withdraw_test.go`; signer receiving-asset fixtures |
 | Direct own-account transfers, UID checks and result/error dialogs | Signer/core `exchange_transfer_test.go`, native `exchange_transfer_feedback_test.go` |
 | Optional full network inventory, automatic ledger-only reads and connection reset | Native `exchange_inventory_lazy_test.go`; core inventory metadata-call and strict flag fixtures |
 | Five ordered automatic stages, one consent, actual net proceeds, replay/stop/credential guards | Signer/walletsigner/core/native `exchange_automatic*_test.go`; frontend `exchange_automatic.test.tsx` |

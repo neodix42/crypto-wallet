@@ -27,7 +27,7 @@ func (e *Engine) CompleteAutomaticWithdrawal(id, operationID string) (vault.Auto
 		return vault.AutomaticSwapRecord{}, ErrDenied
 	}
 	op, err := e.ExchangeOperation(operationID)
-	if err != nil || op.State != "CONFIRMED" || op.ExternalID == "" || op.Endpoint != record.Endpoint || op.CredentialID != record.CredentialID || !op.CurrentFunds || op.Venue != nil || op.Kind != "withdraw" || op.Digest != vault.ExchangeDigest(op) || op.AccountID != record.Policy.TargetAccountID || op.AssetID != record.Policy.TargetAssetID {
+	if err != nil || op.State != "CONFIRMED" || op.ExternalID == "" || op.Endpoint != record.Endpoint || op.CredentialID != record.CredentialID || !op.CurrentFunds || op.Venue != nil || op.ReceivingAsset != nil || op.Kind != "withdraw" || op.Digest != vault.ExchangeDigest(op) || op.AccountID != record.Policy.TargetAccountID || op.AssetID != record.Policy.TargetAssetID {
 		return vault.AutomaticSwapRecord{}, ErrDenied
 	}
 	source, input, sourceErr := e.exchangeAsset(record.SourceAccount.ID, record.SourceAsset.ID)

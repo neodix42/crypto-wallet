@@ -43,7 +43,7 @@ func (c *core) exchangeDepositTargetContextAt(ctx context.Context, epoch uint64,
 		return target, err
 	}
 	service, known := exchange.ProviderForEndpoint(client.Endpoint())
-	if !known {
+	if !known || !exchange.SupportsWalletAsset(service.ID, assetID) {
 		return target, errExchange
 	}
 	info, err := client.APIKeyInfo(ctx)

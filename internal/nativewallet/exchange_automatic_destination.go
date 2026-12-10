@@ -60,7 +60,7 @@ func automaticWithdrawalWalletKey(destination wizardDestination) string {
 
 func (a *App) automaticWithdrawalMatches(r *automaticWithdrawalUI, network freeCoinWithdrawNetwork, destination wizardDestination) bool {
 	account, owned := a.account(destination.AccountID)
-	if !owned || account.Hidden || account.GroupIndex() != r.source.GroupIndex() || network.State != "ready" || network.AccountID != account.ID || destination.Coin != r.coin || network.Address != account.Address || destination.Address != account.Address || destination.Network != account.Network || network.Network != account.Network || destination.Chain != network.Chain {
+	if destination.Unregistered || !owned || account.Hidden || account.GroupIndex() != r.source.GroupIndex() || network.State != "ready" || network.AccountID != account.ID || destination.Coin != r.coin || network.Address != account.Address || destination.Address != account.Address || destination.Network != account.Network || network.Network != account.Network || destination.Chain != network.Chain {
 		return false
 	}
 	for _, asset := range a.network(account.Network).Assets {
@@ -171,6 +171,23 @@ func (a *App) automaticWithdrawalNodes(locked bool) []webui.Node {
 			if len(r.page.Networks) == 0 {
 				status = "Bybit has no supported withdrawal network with an owned wallet for " + r.coin + "."
 			}
+			registered, withdrawOnly := map[string]bool{}, map[string]bool{}
+			for _, network := range r.page.Networks {
+				if network.State != "ready" {
+					continue
+				}
+				key := automaticWithdrawalNetworkKey(network)
+				for _, destination := range r.page.Destinations {
+					if destination.AccountID != network.AccountID || destination.Chain != network.Chain || destination.Network != network.Network || destination.Address != network.Address {
+						continue
+					}
+					if destination.Unregistered {
+						withdrawOnly[key] = true
+					} else if a.automaticWithdrawalMatches(r, network, destination) {
+						registered[key] = true
+					}
+				}
+			}
 			seen := map[string]bool{}
 			for _, network := range r.page.Networks {
 				key := automaticWithdrawalNetworkKey(network)
@@ -188,31 +205,24 @@ func (a *App) automaticWithdrawalNodes(locked bool) []webui.Node {
 				if name == "" {
 					name = "Unidentified network"
 				}
-				ready := network.State == "ready"
-				for _, sibling := range r.page.Networks {
-					if automaticWithdrawalNetworkKey(sibling) == key && sibling.State == "ready" {
-						ready = true
+				if !registered[key] {
+					state, reason := network.State, network.Reason
+					switch {
+					case withdrawOnly[key]:
+						state, reason = "Withdraw only", "This token is available in Withdraw from Funding. Automatic Swap requires an eligible wallet asset."
+					case state == "ready":
+						state, reason = "unavailable", "No registered owned wallet supports this Bybit withdrawal network for "+r.coin+"."
+					case reason == "":
+						reason = "This withdrawal network is unavailable."
 					}
-				}
-				if !ready {
-					name += " · " + network.State
+					name += " · " + state
+					if key == a.fields["autoSwapWithdrawalNetwork"] {
+						status = reason
+					}
 				}
 				networkOptions = append(networkOptions, webui.Option{ID: key, Text: name + " · " + network.Chain})
-				if key == a.fields["autoSwapWithdrawalNetwork"] && !ready {
-					status = network.Reason
-					if status == "" {
-						status = "This withdrawal network is unavailable."
-					}
-				}
 			}
 			walletOptions = a.automaticWithdrawalDestinationOptions(r)
-			if len(walletOptions) == 0 {
-				for _, network := range r.page.Networks {
-					if automaticWithdrawalNetworkKey(network) == a.fields["autoSwapWithdrawalNetwork"] && network.State == "ready" {
-						status = "No registered owned wallet supports this Bybit withdrawal network for " + r.coin + "."
-					}
-				}
-			}
 		}
 	}
 	network, wallet := a.combo("autoSwapWithdrawalNetwork", "Withdrawal network", networkOptions), a.combo("autoSwapDestination", "Withdrawal wallet", walletOptions)

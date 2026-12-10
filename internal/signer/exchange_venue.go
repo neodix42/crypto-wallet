@@ -24,6 +24,10 @@ type VenueExchangeIntent struct {
 }
 
 func copyExchangeOperation(operation vault.ExchangeOperation) vault.ExchangeOperation {
+	if operation.ReceivingAsset != nil {
+		asset := *operation.ReceivingAsset
+		operation.ReceivingAsset = &asset
+	}
 	if operation.Venue != nil {
 		identity := *operation.Venue
 		operation.Venue = &identity

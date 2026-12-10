@@ -7,7 +7,12 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/ethereum/go-ethereum/common"
+	"localwallet/internal/amount"
 	"localwallet/internal/exchange"
+	"localwallet/internal/exchange/bybit"
+	"localwallet/internal/model"
+	"localwallet/internal/strictjson"
 )
 
 // ExchangeData is authenticated by the same encrypted envelope as the wallet
@@ -53,6 +58,32 @@ type ExchangeOperation struct {
 	ChainType       string                `json:"chainType,omitempty"`
 	ContractAddress string                `json:"contractAddress,omitempty"`
 	Venue           *exchange.VenueLedger `json:"venue,omitempty"`
+	ReceivingAsset  *model.Asset          `json:"receivingAsset,omitempty"`
+}
+
+// ValidReceivingAsset binds a verified receiving descriptor to one owned
+// Bybit Funding withdrawal. The descriptor does not register a wallet token.
+func (o ExchangeOperation) ValidReceivingAsset(account model.Account) bool {
+	s := o.ReceivingAsset
+	provider, ok := exchange.ProviderForEndpoint(o.Endpoint)
+	if s == nil || !ok || provider.ID != "bybit" || !o.CurrentFunds || o.Kind != "withdraw" || o.Venue != nil || o.LastPrice != "" ||
+		account.ID == "" || account.ID != o.AccountID || account.Family != "evm" || o.AssetID != s.ID ||
+		len(s.Contract) != 42 || !common.IsHexAddress(s.Contract) || common.HexToAddress(s.Contract) == (common.Address{}) ||
+		common.HexToAddress(s.Contract).Hex() != s.Contract || s.ID != account.Network+":erc20:"+s.Contract ||
+		!bybit.ValidCoin(s.Symbol) || s.Decimals > 77 || o.FeeCoin != "" && o.FeeCoin != s.Symbol {
+		return false
+	}
+	var request bybit.WithdrawalRequest
+	if strictjson.Decode([]byte(o.Payload), &request) != nil || bybit.ValidateWithdrawal(request) != nil ||
+		request.RequestID != o.ID || request.Coin != s.Symbol || request.Address != account.Address || request.Tag != "" {
+		return false
+	}
+	if _, err := amount.Parse(request.Amount, s.Decimals); err != nil {
+		return false
+	}
+	chain := bybit.Chain{Chain: request.Chain, ChainType: o.ChainType, ContractAddress: o.ContractAddress}
+	return exchange.ERC20ReceivingNetwork(account, chain) &&
+		exchange.ValidateProviderRoute(provider.ID, account, *s, chain.Chain, chain.ChainType, chain.ContractAddress) == nil
 }
 
 func (d *ExchangeData) Selected() string {
@@ -149,14 +180,14 @@ func ExchangeCredentialID(c *ExchangeCredentials) string {
 	h.Write(c.APIKey)
 	return hex.EncodeToString(h.Sum(nil))
 }
-func validateExchange(d *ExchangeData, accounts map[string]bool) error {
+func validateExchange(d *ExchangeData, accounts map[string]model.Account) error {
 	if d == nil {
 		return nil
 	}
 	if len(d.Operations) > 1000 {
 		return ErrFormat
 	}
-	if d.Wizard == nil && d.WizardCredentialID != "" || d.Wizard != nil && (!d.Wizard.Valid() || !exchangeHex(d.WizardCredentialID, 64) || !accounts[d.Wizard.SourceAccount] || d.Wizard.TradeAccount != "" && !accounts[d.Wizard.TradeAccount] || d.Wizard.WithdrawAccount != "" && !accounts[d.Wizard.WithdrawAccount]) {
+	if d.Wizard == nil && d.WizardCredentialID != "" || d.Wizard != nil && (!d.Wizard.Valid() || !exchangeHex(d.WizardCredentialID, 64) || accounts[d.Wizard.SourceAccount].ID == "" || d.Wizard.TradeAccount != "" && accounts[d.Wizard.TradeAccount].ID == "" || d.Wizard.WithdrawAccount != "" && accounts[d.Wizard.WithdrawAccount].ID == "") {
 		return ErrFormat
 	}
 	if _, ok := exchange.ProviderByID(d.SelectedProvider); !ok || len(d.ProviderCredentials) > 2 {
@@ -190,8 +221,11 @@ func validateExchange(d *ExchangeData, accounts map[string]bool) error {
 		if !known || o.CurrentFunds && provider.ID != "bybit" {
 			return ErrFormat
 		}
-		walletIdentity := accounts[o.AccountID] && exchangeText(o.AssetID, 256, false)
-		if o.Venue != nil {
+		account, owned := accounts[o.AccountID]
+		walletIdentity := owned && exchangeText(o.AssetID, 256, false)
+		if o.ReceivingAsset != nil {
+			walletIdentity = owned && o.ValidReceivingAsset(account)
+		} else if o.Venue != nil {
 			walletIdentity = provider.ID == "bybit" && o.CurrentFunds && o.AccountID == "" && o.AssetID == "" && o.ChainType == "" && o.ContractAddress == "" && o.Venue.ValidPayload(o.Kind, o.ID, o.Payload)
 		}
 		if !exchangeHex(o.ID, 32) || seen[o.ID] || !walletIdentity || !exchangeText(o.Endpoint, 128, false) || !exchangeHex(o.CredentialID, 64) || len(o.Payload) == 0 || len(o.Payload) > 8192 || !utf8.ValidString(o.Payload) || o.CreatedAt <= 0 || o.ExpiresAt <= o.CreatedAt || o.ExpiresAt-o.CreatedAt > 600 || !exchangeText(o.ExternalID, 128, true) || !exchangeText(o.LastPrice, 80, true) || !exchangeText(o.Fee, 80, true) || !exchangeText(o.FeeCoin, 24, true) || !exchangeText(o.ChainType, 80, true) || !exchangeText(o.ContractAddress, 256, true) || o.Digest != ExchangeDigest(o) {

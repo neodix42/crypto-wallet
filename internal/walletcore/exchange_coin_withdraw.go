@@ -148,10 +148,12 @@ func (c *core) exchangeCoinWithdrawalChoicesAt(epoch uint64, ctx context.Context
 			case tracking && trackedContract:
 				row.State, row.Reason = "unavailable", "The existing token policy or offered route does not permit this withdrawal."
 			case tracking:
-				if exchange.ValidateUntrackedERC20ReceivingRoute(own.account, coin, chain) != nil {
-					row.State, row.Reason = "unavailable", "The exchange network identity is incomplete or ambiguous."
+				asset, err := c.inspectBybitReceivingToken(ctx, own.account, coin, chain)
+				precision, precisionErr := bybitWithdrawalPrecision(chain, asset)
+				if err != nil || precisionErr != nil {
+					row.State, row.Reason = "unavailable", "The token contract, symbol or withdrawal precision could not be verified on this network."
 				} else {
-					row.State, row.TrackingRequired, row.Reason = "tracking-required", true, "Track and verify this exact token contract in the owned wallet before withdrawing."
+					choice = &exchangeWithdrawalChoice{AccountID: own.account.ID, AssetID: asset.ID, Network: own.account.Network, NetworkName: own.network.Name, Index: own.account.GroupIndex(), Coin: name, Address: own.account.Address, Chain: chain.Chain, Minimum: chain.WithdrawMin, Fee: chain.WithdrawFee, PercentageFee: chain.WithdrawPercentageFee, Precision: strconv.Itoa(int(precision)), Unregistered: true}
 				}
 			}
 			if row.State == "ready" && choice != nil && !seenDestinations[choice.AccountID+"|"+choice.AssetID] {
@@ -220,12 +222,26 @@ func (c *core) recheckOwnedWithdrawalBeforeSubmit(epoch uint64, client exchangeA
 	if strictjson.Decode([]byte(operation.Payload), &request) != nil || request.AccountType != "FUND" {
 		return errExchange
 	}
-	account, asset, _, err := c.exchangeWithdrawalAsset(operation.AccountID, operation.AssetID)
+	ctx, cancel := c.networkContextAt(60*time.Second, epoch)
+	defer cancel()
+	var account model.Account
+	var asset model.Asset
+	var chain bybit.Chain
+	var err error
+	if operation.ReceivingAsset != nil {
+		account, asset, chain, err = c.unregisteredBybitWithdrawalRoute(ctx, client, operation.AccountID, operation.AssetID, request.Coin)
+		if err != nil || asset != *operation.ReceivingAsset || !operation.ValidReceivingAsset(account) {
+			return ipc.NewRequestError("EXCHANGE_WITHDRAW_UNAVAILABLE")
+		}
+		if err = verifyBybitReceivingAddress(ctx, client, account, asset, chain); err != nil {
+			return err
+		}
+	} else {
+		account, asset, _, err = c.exchangeWithdrawalAsset(operation.AccountID, operation.AssetID)
+	}
 	if err != nil || request.Coin != asset.Symbol || request.Address != account.Address {
 		return errExchange
 	}
-	ctx, cancel := c.networkContextAt(60*time.Second, epoch)
-	defer cancel()
 	info, err := client.APIKeyInfo(ctx)
 	if err != nil {
 		return exchangeReadFailure("KEY", err)
@@ -233,25 +249,27 @@ func (c *core) recheckOwnedWithdrawalBeforeSubmit(epoch uint64, client exchangeA
 	if info.UserID != uid || !exchangeWithdrawalAuthority("bybit", info) || !exchangePermission(info, "Withdraw") || !exchangeWithdrawalRegionSupported(client.Endpoint()) {
 		return ipc.NewRequestError("EXCHANGE_WITHDRAW_UNAVAILABLE")
 	}
-	coin, err := client.CoinInfo(ctx, asset.Symbol)
-	if err != nil {
-		return exchangeReadFailure("COIN", err)
+	if operation.ReceivingAsset == nil {
+		coin, err := client.CoinInfo(ctx, asset.Symbol)
+		if err != nil {
+			return exchangeReadFailure("COIN", err)
+		}
+		chain, err = exchange.MatchProviderRoute("bybit", account, asset, coin)
+		if err != nil {
+			return ipc.NewRequestError("EXCHANGE_WITHDRAW_UNAVAILABLE")
+		}
 	}
-	chain, err := exchange.MatchProviderRoute("bybit", account, asset, coin)
-	if err != nil || chain.Chain != request.Chain || chain.ChainType != operation.ChainType || !withdrawalContractMatches(account, asset, chain.ContractAddress, operation.ContractAddress) || chain.ChainWithdraw != "1" || !exchangeAtLeast(request.Amount, chain.WithdrawMin) || chain.WithdrawMax != "-1" && !exchangeAtLeast(chain.WithdrawMax, request.Amount) {
+	if chain.Chain != request.Chain || chain.ChainType != operation.ChainType || !withdrawalContractMatches(account, asset, chain.ContractAddress, operation.ContractAddress) || chain.ChainWithdraw != "1" || !exchangeAtLeast(request.Amount, chain.WithdrawMin) || chain.WithdrawMax != "-1" && !exchangeAtLeast(chain.WithdrawMax, request.Amount) {
 		return ipc.NewRequestError("EXCHANGE_WITHDRAW_UNAVAILABLE")
 	}
-	precision, err := strconv.ParseUint(chain.MinAccuracy, 10, 8)
-	if err != nil || precision > 36 {
+	precision, err := bybitWithdrawalPrecision(chain, asset)
+	if err != nil {
 		return exchangeReadFailure("COIN", bybit.ErrInvalidResponse)
 	}
-	if precision > uint64(asset.Decimals) {
-		precision = uint64(asset.Decimals)
-	}
-	if value, err := amount.Parse(request.Amount, uint8(precision)); err != nil || value == "0" {
+	if value, err := amount.Parse(request.Amount, precision); err != nil || value == "0" {
 		return ipc.NewRequestError("INVALID_ARGUMENT")
 	}
-	fee, err := exchangeWithdrawalFee(request.Amount, chain.WithdrawFee, chain.WithdrawPercentageFee, uint8(precision))
+	fee, err := exchangeWithdrawalFee(request.Amount, chain.WithdrawFee, chain.WithdrawPercentageFee, precision)
 	if err != nil || operation.FeeCoin != asset.Symbol || !exchangeAtLeast(operation.Fee, fee) {
 		return ipc.NewRequestError("EXCHANGE_WITHDRAW_UNAVAILABLE")
 	}

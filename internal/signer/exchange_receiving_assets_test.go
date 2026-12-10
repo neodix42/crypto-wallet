@@ -104,33 +104,123 @@ func TestReceiptOnlyERC20WithdrawalRefusesChangedRegisteredDescriptorBeforeAuthe
 	}
 }
 
-func TestQNTWalletDefaultPreservesOnlyPreviouslyApprovedExchangeReceipt(t *testing.T) {
+func TestQNTWalletDefaultAllowsExactBybitWithdrawal(t *testing.T) {
 	e, ui, account := exchangeEngine(t)
-	token := model.ERC20Token{Network: account.Network, Asset: model.Asset{ID: evm.QNTAsset, Contract: evm.QNTContract, Symbol: "QNT", Decimals: 18}, CodeHash: "0x37a685d7f4eca5e68dbfeae3fecdd7ec467dcac37d5c0c90591de54d5ea525c1"}
+	token := model.ERC20Token{Network: account.Network, Asset: model.Asset{ID: evm.QNTAsset, Contract: evm.QNTContract, Symbol: "QNT", Decimals: 18}}
 	intent := receiptWithdrawal(account, token)
 	intent.FeeCoin, intent.Withdrawal.Coin = token.Asset.Symbol, token.Asset.Symbol
-	if _, _, err := e.exchangeAsset(account.ID, token.Asset.ID); err == nil {
-		t.Fatal("QNT wallet default granted general exchange eligibility")
+	intent.ChainType = "Ethereum (ERC20)"
+	for _, mutate := range []func(*ExchangeIntent){
+		func(i *ExchangeIntent) { i.ContractAddress = evm.USDTContract },
+		func(i *ExchangeIntent) { i.Withdrawal.Chain = "BASE" },
+		func(i *ExchangeIntent) { i.Withdrawal.AccountType = "UTA" },
+		func(i *ExchangeIntent) { i.Withdrawal.Tag = "123" },
+	} {
+		changed := intent
+		withdrawal := *intent.Withdrawal
+		changed.Withdrawal = &withdrawal
+		mutate(&changed)
+		if _, err := e.PrepareExchangeCurrentFunds(changed); err == nil {
+			t.Fatal("changed QNT route or funding policy prepared", changed)
+		}
 	}
-	if _, err := e.PrepareExchangeCurrentFunds(intent); err == nil {
-		t.Fatal("QNT wallet default authorized a withdrawal without the prior policy")
-	}
-	incorrect := token
-	incorrect.CodeHash = "0x" + strings.Repeat("a", 64)
-	e.data.ERC20Tokens = []model.ERC20Token{incorrect}
-	if _, err := e.PrepareExchangeCurrentFunds(intent); err == nil {
-		t.Fatal("mismatched historical QNT runtime authorized a withdrawal")
-	}
-	e.data.ERC20Tokens = []model.ERC20Token{token}
 	operation, err := e.PrepareExchangeCurrentFunds(intent)
 	if err != nil {
-		t.Fatal("prior exact QNT receiving policy was lost", err)
+		t.Fatal("default QNT withdrawal refused without an import", err)
 	}
 	operation = authorizeExchange(t, e, ui, operation)
 	if auth, err := e.ExchangeAuth(exchangeRequest(operation)); err != nil || auth.Signature == "" {
-		t.Fatal("approved historical QNT receipt could not authenticate", err)
+		t.Fatal("approved QNT withdrawal could not authenticate", err)
 	}
-	if _, asset, err := e.exchangeOperationAsset(operation); err != nil || asset != token.Asset {
+	// Previously persisted imports stay inert. An original withdrawal resolves
+	// through the pinned descriptor even if old display metadata differs.
+	token.CodeHash = "0x" + strings.Repeat("a", 64)
+	canonical := token.Asset
+	token.Asset.Symbol, token.Asset.Decimals = "OLD", 6
+	e.data.ERC20Tokens = []model.ERC20Token{token}
+	if _, asset, err := e.exchangeOperationAsset(operation); err != nil || asset != canonical {
 		t.Fatal("original withdrawal no longer resolves the exact QNT receipt identity", asset, err)
+	}
+}
+
+func TestUnregisteredERC20CanReceiveBybitWithdrawalWithExactScopedAuthority(t *testing.T) {
+	e, ui, account := exchangeEngine(t)
+	token := signerToken(account.Network)
+	token.Asset.Symbol = "SLP"
+	intent := receiptWithdrawal(account, token)
+	intent.ReceivingAsset = &token.Asset
+	negative := map[string]func(*ExchangeIntent){
+		"foreign wallet":           func(i *ExchangeIntent) { i.AccountID = "unowned" },
+		"foreign recipient":        func(i *ExchangeIntent) { i.Withdrawal.Address = "0x2222222222222222222222222222222222222222" },
+		"wrong contract":           func(i *ExchangeIntent) { i.ContractAddress = evm.USDCContract },
+		"wrong chain":              func(i *ExchangeIntent) { i.Withdrawal.Chain = "BASE" },
+		"wrong symbol":             func(i *ExchangeIntent) { i.ReceivingAsset.Symbol = "OTHER" },
+		"wrong precision":          func(i *ExchangeIntent) { i.Withdrawal.Amount = "2.0000001" },
+		"borrowed funding account": func(i *ExchangeIntent) { i.Withdrawal.AccountType = "UTA" },
+		"memo":                     func(i *ExchangeIntent) { i.Withdrawal.Tag = "123" },
+		"generic trade":            func(i *ExchangeIntent) { i.Kind = "swap" },
+		"legacy workflow":          func(i *ExchangeIntent) { i.WizardID = "wizard" },
+		"override registered token": func(i *ExchangeIntent) {
+			i.AssetID, i.ContractAddress = evm.USDCAsset, evm.USDCContract
+			*i.ReceivingAsset = model.Asset{ID: evm.USDCAsset, Symbol: "SLP", Decimals: 6, Contract: evm.USDCContract}
+		},
+	}
+	for name, mutate := range negative {
+		changed, asset, withdrawal := intent, *intent.ReceivingAsset, *intent.Withdrawal
+		changed.ReceivingAsset, changed.Withdrawal = &asset, &withdrawal
+		mutate(&changed)
+		if _, err := e.PrepareExchangeCurrentFunds(changed); err == nil {
+			t.Fatal("unregistered token created out-of-scope authority", name)
+		}
+	}
+	if _, err := e.PrepareExchange(intent); err == nil {
+		t.Fatal("unregistered token authorized a legacy withdrawal")
+	}
+	op, err := e.PrepareExchangeCurrentFunds(intent)
+	if err != nil || op.ReceivingAsset == nil || *op.ReceivingAsset != token.Asset || !op.ValidReceivingAsset(account) {
+		t.Fatal("exact receipt descriptor failed to prepare", err)
+	}
+	if len(e.TokenPolicies()) != 0 {
+		t.Fatal("receipt descriptor installed a token policy")
+	}
+	if _, _, err = e.exchangeAsset(account.ID, token.Asset.ID); err == nil {
+		t.Fatal("receipt descriptor granted wallet-linked trading access")
+	}
+	op.ReceivingAsset.Symbol = "MUTATED"
+	op = authorizeExchange(t, e, ui, op)
+	if op.ReceivingAsset.Symbol != "SLP" {
+		t.Fatal("returned descriptor aliases immutable vault operation")
+	}
+	details := ui.summaries[len(ui.summaries)-1]
+	for _, expected := range []string{token.Asset.Contract, account.Address, "Token decimals: 6", "Total debit including withdrawal fee: 2 SLP", "only authorizes receipt"} {
+		if !strings.Contains(details, expected) {
+			t.Fatal("withdrawal approval omitted exact receiving details", expected)
+		}
+	}
+	request := exchangeRequest(op)
+	if auth, err := e.ExchangeAuth(request); err != nil || auth.Signature == "" {
+		t.Fatal("approved standalone withdrawal did not authenticate", err)
+	}
+	if _, err = e.ExchangeAuth(request); err == nil {
+		t.Fatal("standalone withdrawal request was replayable")
+	}
+	e.Lock()
+	restarted := New(e.Files, ui, []model.Adapter{evm.New()})
+	restarted.parameters = e.parameters
+	t.Cleanup(restarted.Lock)
+	ui.inputs = append(ui.inputs, input(syntheticPassword))
+	if err := restarted.Unlock(); err != nil {
+		t.Fatal(err)
+	}
+	original, err := restarted.ExchangeOperation(op.ID)
+	if err != nil || original.ReceivingAsset == nil || *original.ReceivingAsset != token.Asset ||
+		len(restarted.TokenPolicies()) != 0 || original.Digest != op.Digest {
+		t.Fatal("restart lost the exact original receipt scope", err)
+	}
+	if _, _, err := restarted.exchangeOperationAsset(original); err != nil {
+		t.Fatal("authorized original receipt descriptor could not be resolved", err)
+	}
+	if _, err := restarted.ExchangeAuth(request); err == nil {
+		t.Fatal("restart restored consumed withdrawal authority")
 	}
 }

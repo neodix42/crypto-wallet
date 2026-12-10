@@ -486,7 +486,7 @@ func (c *core) exchangeInventoryNetworks(accounts []model.Account, coin bybit.Co
 						if asset.Symbol != coin.Coin {
 							continue
 						}
-						if _, evmAdapter := adapter.(*evm.Adapter); evmAdapter && !exchange.IsEVMExchangeAsset(account.Network, asset.ID) {
+						if _, evmAdapter := adapter.(*evm.Adapter); evmAdapter && !evm.IsPinnedAsset(account.Network, asset.ID) {
 							continue
 						}
 						if account.Family == "near" && asset.ID != account.Network+":native" {

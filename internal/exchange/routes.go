@@ -28,10 +28,10 @@ var routeNames = map[string][]string{
 
 var hyperEVMNames = []string{"Hyperliquid", "HyperLiquid", "Hyperliquid (HYPE)", "HypeEVM"}
 
-// IsEVMExchangeAsset checks eligibility for general exchange operations.
-// The QNT wallet default only carries forward an existing receipt-only policy.
-func IsEVMExchangeAsset(network, assetID string) bool {
-	return assetID != evm.QNTAsset && evm.IsPinnedAsset(network, assetID)
+// SupportsWalletAsset limits wallet-linked QNT operations to Bybit. The
+// operation still needs its own exact wallet and provider checks.
+func SupportsWalletAsset(provider, assetID string) bool {
+	return assetID != evm.QNTAsset || provider == "bybit"
 }
 
 // USDT0 is the reviewed Arbitrum representation of the exchange's USDT
@@ -76,6 +76,10 @@ func ValidateProviderRoute(provider string, account model.Account, asset model.A
 		return ErrRoute
 	}
 	if chain == "" || len(chain) > 40 || asset.ID == "" || !strings.HasPrefix(asset.ID, account.Network+":") {
+		return ErrRoute
+	}
+	if (asset.ID == evm.QNTAsset || asset.Symbol == "QNT") &&
+		(asset.ID != evm.QNTAsset || asset.Contract != evm.QNTContract || asset.Symbol != "QNT" || asset.Decimals != 18 || !SupportsWalletAsset(provider, asset.ID)) {
 		return ErrRoute
 	}
 	// TON is the ledger, GRAM is its current native currency. The durable

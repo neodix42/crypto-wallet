@@ -197,7 +197,11 @@ func (a *App) nextFreeWithdrawalRefresh(manual bool) bool {
 		var address freeWithdrawalAddress
 		var addressErr error
 		if selected {
-			addressErr = a.callAt(generation, "exchangeWithdrawalAddressStatus", map[string]string{"accountId": destination.AccountID, "assetId": destination.AssetID}, &address)
+			request := map[string]string{"accountId": destination.AccountID, "assetId": destination.AssetID}
+			if destination.Unregistered {
+				request["coin"] = destination.Coin
+			}
+			addressErr = a.callAt(generation, "exchangeWithdrawalAddressStatus", request, &address)
 			if addressErr == nil && (address.Coin != destination.Coin || address.Chain != destination.Chain || address.Address != destination.Address) {
 				addressErr = ipc.NewRequestError("PROVIDER_INVALID_RESPONSE")
 			}

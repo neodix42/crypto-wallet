@@ -333,6 +333,107 @@ func TestCoinWithdrawalReadyRegisteredRouteRequiresExplicitChoiceAndExactFunding
 	}
 }
 
+func TestCoinWithdrawalUnregisteredERC20UsesExactOwnedRouteAndRequestsNoImport(t *testing.T) {
+	a, ui, backend, source := coinWithdrawalFixture(t)
+	observeCoinWithdrawalLedger(t, a, ui, backend)
+	asset := model.Asset{ID: source.Network + ":erc20:" + withdrawalSLPContract, Symbol: "SLP"}
+	response := readyCoinWithdrawalReply(source, asset)
+	response["destinations"].([]wizardDestination)[0].Unregistered = true
+	withdrawals, addressReads := 0, 0
+	before := viewText(a.networks)
+	backend.handler = func(_ uint64, method string, body, out any) error {
+		switch method {
+		case "exchangeWithdrawOptions":
+			assertCoinWithdrawalRead(t, method, body, source, "SLP")
+			return answer(out, response)
+		case "exchangeWithdrawals":
+			return answer(out, freeWithdrawalHistory{})
+		case "exchangeWithdrawalAddressStatus":
+			addressReads++
+			want := map[string]any{"accountId": source.ID, "assetId": asset.ID, "coin": "SLP"}
+			if !reflect.DeepEqual(freeRequestFields(t, body), want) {
+				t.Error("address check used another unregistered token route", body)
+			}
+			return answer(out, freeWithdrawalAddress{Coin: "SLP", Chain: "ETH", Address: source.Address, State: "listed"})
+		case "exchangeWithdraw":
+			withdrawals++
+			want := map[string]any{"provider": "bybit", "accountId": source.ID, "assetId": asset.ID, "coin": "SLP", "amount": "5.125", "existingFunds": true, "fundingOnly": true}
+			if !reflect.DeepEqual(freeRequestFields(t, body), want) {
+				t.Error("unregistered token withdrawal changed the selected route or widened Funding authority", body)
+			}
+			return answer(out, wizardResult{ID: strings.Repeat("a", 32), Kind: "withdraw", State: "SUBMITTED"})
+		case "exchangeWizardLoad":
+			return answer(out, map[string]any{"operations": []any{}})
+		default:
+			t.Error("unregistered withdrawal acquired unrelated authority", method)
+			return errors.New("unexpected withdrawal action")
+		}
+	}
+	a.event(webui.Event{ID: "freeSelectWithdrawal/SLP"})
+	ui.apply(t)
+	withdraw, _ := findNode(a.exchangePage(), "freeWithdraw")
+	if !withdraw.Disabled || a.fields["freeWithdrawalNetwork"] != "" || withdrawals != 0 {
+		t.Fatal("unregistered destination was selected or used before explicit choice")
+	}
+	a.event(webui.Event{ID: "field/freeWithdrawalNetwork", Value: source.ID + "|ETH|" + withdrawalSLPContract})
+	a.event(webui.Event{ID: "field/freeWithdrawAmount", Value: "5.125"})
+	if !a.nextFreeWithdrawalRefresh(true) {
+		t.Fatal("exact address check did not start")
+	}
+	ui.apply(t)
+	page := a.exchangePage()
+	withdraw, _ = findNode(page, "freeWithdraw")
+	contract, shown := findNode(page, "freeWithdrawalTokenContract")
+	_, tracking := findNode(page, "freeTrackWithdrawalToken")
+	if withdraw.Disabled || !shown || contract.Value != withdrawalSLPContract || tracking || addressReads != 1 || withdrawals != 0 {
+		t.Fatal("verified unregistered route did not expose exact contract and withdrawal action", withdraw, contract, addressReads)
+	}
+	a.event(webui.Event{ID: "freeWithdraw"})
+	ui.apply(t)
+	if withdrawals != 1 || len(a.freeData().operations) != 1 || before != viewText(a.networks) {
+		t.Fatal("withdrawal did not preserve the untouched wallet registry and one original request", withdrawals, a.freeData().operations)
+	}
+}
+
+func TestCoinWithdrawalUnregisteredERC20RejectsChangedIdentity(t *testing.T) {
+	for _, change := range []string{"contract", "chain", "address", "coin", "group", "registered"} {
+		t.Run(change, func(t *testing.T) {
+			a, ui, backend, source := coinWithdrawalFixture(t)
+			observeCoinWithdrawalLedger(t, a, ui, backend)
+			asset := model.Asset{ID: source.Network + ":erc20:" + withdrawalSLPContract, Symbol: "SLP"}
+			response := readyCoinWithdrawalReply(source, asset)
+			destination := &response["destinations"].([]wizardDestination)[0]
+			destination.Unregistered = true
+			route := response["networks"].([]map[string]any)[0]
+			switch change {
+			case "contract":
+				route["contractAddress"] = "0x2222222222222222222222222222222222222222"
+			case "chain":
+				route["chain"], destination.Chain = "RON", "RON"
+			case "address":
+				route["address"], destination.Address = "not-owned", "not-owned"
+			case "coin":
+				destination.Coin = "OTHER"
+			case "group":
+				destination.Index++
+			case "registered":
+				registerWithdrawalSLPFixture(a, source)
+			}
+			backend.handler = func(_ uint64, method string, body, out any) error {
+				assertCoinWithdrawalRead(t, method, body, source, "SLP")
+				return answer(out, response)
+			}
+			a.event(webui.Event{ID: "freeSelectWithdrawal/SLP"})
+			ui.apply(t)
+			a.event(webui.Event{ID: "field/freeWithdrawalNetwork", Value: fmt.Sprint(route["id"])})
+			withdraw, _ := findNode(a.exchangePage(), "freeWithdraw")
+			if !withdraw.Disabled || a.fields["freeDestination"] != "" {
+				t.Fatal("unregistered route acquired withdrawal eligibility after its identity changed", change, withdraw)
+			}
+		})
+	}
+}
+
 func TestCoinWithdrawalReadyResponseCannotRebindOwnedContractOrFundingAuthority(t *testing.T) {
 	for _, change := range []string{"foreign-group", "foreign-address", "native-asset", "wrong-contract", "wrong-chain", "wrong-network", "wrong-coin", "zero-funding", "unknown-funding", "expired"} {
 		t.Run(change, func(t *testing.T) {

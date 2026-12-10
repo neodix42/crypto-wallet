@@ -167,7 +167,7 @@ func (d *Data) validateAutomaticSwaps() error {
 			if i > 0 && id != "" {
 				o, exists := operations[id]
 				kind := map[int]string{1: "transfer", 2: "swap", 3: "transfer", 4: "withdraw"}[i]
-				if !exists || o.Endpoint != r.Endpoint || o.CredentialID != r.CredentialID || o.Kind != kind {
+				if !exists || o.Endpoint != r.Endpoint || o.CredentialID != r.CredentialID || o.Kind != kind || o.ReceivingAsset != nil {
 					return ErrFormat
 				}
 			}

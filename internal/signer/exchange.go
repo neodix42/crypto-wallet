@@ -34,6 +34,7 @@ type ExchangeIntent struct {
 	FeeCoin         string                   `json:"feeCoin,omitempty"`
 	ChainType       string                   `json:"chainType,omitempty"`
 	ContractAddress string                   `json:"contractAddress,omitempty"`
+	ReceivingAsset  *model.Asset             `json:"receivingAsset,omitempty"`
 }
 type ExchangeStatus struct {
 	Wizard             *exchange.WizardState     `json:"wizard,omitempty"`
@@ -332,8 +333,10 @@ func (e *Engine) exchangeAsset(accountID, assetID string) (model.Account, model.
 			return model.Account{}, model.Asset{}, ErrDenied
 		}
 	}
+	// Promoted imports remain in the vault for history. Their current wallet
+	// and exchange identity comes from the pinned registry.
 	for _, token := range e.TokenPolicies() {
-		if token.Asset.ID == assetID {
+		if token.Asset.ID == assetID && !evm.IsPromotedDefault(token) {
 			return model.Account{}, model.Asset{}, ErrDenied
 		}
 	}
@@ -350,7 +353,7 @@ func (e *Engine) exchangeAsset(accountID, assetID string) (model.Account, model.
 	if err != nil {
 		return model.Account{}, model.Asset{}, ErrDenied
 	}
-	if _, ethereum := adapter.(*evm.Adapter); ethereum && !exchange.IsEVMExchangeAsset(a.Network, assetID) {
+	if _, ethereum := adapter.(*evm.Adapter); ethereum && !evm.IsPinnedAsset(a.Network, assetID) {
 		return model.Account{}, model.Asset{}, ErrDenied
 	}
 	for _, n := range adapter.Networks() {
@@ -412,6 +415,9 @@ func (e *Engine) prepareExchange(in ExchangeIntent, currentFunds bool) (vault.Ex
 		return vault.ExchangeOperation{}, ErrDenied
 	}
 	credential := x.Credential(x.Selected())
+	if !exchange.SupportsWalletAsset(x.Selected(), in.AssetID) {
+		return vault.ExchangeOperation{}, ErrDenied
+	}
 	if currentFunds && (x.Selected() != "bybit" || in.WizardID != "") {
 		return vault.ExchangeOperation{}, ErrDenied
 	}
@@ -422,7 +428,12 @@ func (e *Engine) prepareExchange(in ExchangeIntent, currentFunds bool) (vault.Ex
 	}
 	var a model.Account
 	var asset model.Asset
-	if in.Kind == "withdraw" && x.Selected() == "bybit" {
+	if in.ReceivingAsset != nil {
+		if !currentFunds || in.Kind != "withdraw" || e.automaticPreparing != nil {
+			return vault.ExchangeOperation{}, ErrDenied
+		}
+		a, asset, err = e.exchangeUnregisteredReceivingAsset(in.AccountID, in.AssetID, *in.ReceivingAsset)
+	} else if in.Kind == "withdraw" && x.Selected() == "bybit" {
 		a, asset, err = e.exchangeWithdrawalAsset(in.AccountID, in.AssetID)
 	} else {
 		a, asset, err = e.exchangeAsset(in.AccountID, in.AssetID)
@@ -528,6 +539,12 @@ func (e *Engine) prepareExchange(in ExchangeIntent, currentFunds bool) (vault.Ex
 	b, _ := json.Marshal(payload)
 	now := time.Now().Unix()
 	o := vault.ExchangeOperation{CurrentFunds: currentFunds, ID: id, Kind: in.Kind, Endpoint: credential.Endpoint, CredentialID: vault.ExchangeCredentialID(credential), AccountID: a.ID, AssetID: asset.ID, Payload: string(b), State: "PREPARED", CreatedAt: now, ExpiresAt: now + 300, LastPrice: in.LastPrice, Fee: in.Fee, FeeCoin: in.FeeCoin, ChainType: in.ChainType, ContractAddress: in.ContractAddress}
+	if in.ReceivingAsset != nil {
+		o.ReceivingAsset = &asset
+		if !o.ValidReceivingAsset(a) {
+			return vault.ExchangeOperation{}, ErrDenied
+		}
+	}
 	if _, err = exchangeOperationRequest(o, time.Now().UnixMilli()); err != nil || currentFunds && !exchangeCurrentFundsPolicy(o, asset) {
 		return vault.ExchangeOperation{}, ErrDenied
 	}
@@ -566,7 +583,7 @@ func (e *Engine) prepareExchange(in ExchangeIntent, currentFunds bool) (vault.Ex
 	if err = e.persist(); err != nil {
 		return vault.ExchangeOperation{}, err
 	}
-	return o, nil
+	return copyExchangeOperation(o), nil
 }
 func (e *Engine) exchangeOperation(id string) (*vault.ExchangeOperation, error) {
 	x, err := e.exchangeData()
@@ -636,7 +653,9 @@ func exchangeApproval(o vault.ExchangeOperation, a model.Account, asset model.As
 			summary += fmt.Sprintf("Withdraw to your selected owned wallet\nDestination: %s\nNetwork label: %s\nExact service chain identifier: %s\nToken contract: %s\nExact withdrawal API amount: %s %s\nFee policy: %s\nEstimated additional withdrawal fee reserved: %s %s\nFees and actual recipient credit are controlled by the exchange. The API amount is preserved exactly; estimated fees are not a guaranteed maximum. Only on-chain withdrawal to this owned address is authorized.\n", withdrawal.Address, o.ChainType, withdrawal.Chain, o.ContractAddress, withdrawal.Amount, withdrawal.Coin, withdrawal.FeeMode, o.Fee, o.FeeCoin)
 			break
 		}
-		if asset.Contract != "" && !exchange.IsEVMExchangeAsset(a.Network, asset.ID) {
+		if o.ReceivingAsset != nil {
+			summary += fmt.Sprintf("Receiving ERC-20 contract: %s\nToken decimals: %d\nThis approval only authorizes receipt at the owned wallet below.\n", asset.Contract, asset.Decimals)
+		} else if asset.Contract != "" && !evm.IsPinnedAsset(a.Network, asset.ID) {
 			summary += fmt.Sprintf("Tracked ERC-20 receiving contract: %s\nToken symbol (untrusted metadata): %s\nToken decimals: %d\nTracking does not establish issuer or proxy safety. This authorizes only receipt at the owned wallet below.\n", asset.Contract, asset.Symbol, asset.Decimals)
 		}
 		net := "unknown"

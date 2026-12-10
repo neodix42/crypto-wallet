@@ -27,7 +27,7 @@ The mainnet registry has eight networks and nineteen default asset identities. V
 
 | Network wallet | Assets |
 | --- | --- |
-| Ethereum | ETH, pinned USDT and USDC ERC-20 |
+| Ethereum | ETH, pinned USDT and USDC ERC-20, and QNT on Bybit |
 | HyperEVM | HYPE and native USDC |
 | HyperCore | Spot HYPE and USDC in its separate ledger |
 | NEAR | Native NEAR; custom NEP-141 tokens do not gain exchange routes |
@@ -37,6 +37,10 @@ The mainnet registry has eight networks and nineteen default asset identities. V
 | TON | GRAM and canonical USDT jetton under existing BIP39/V5R1 profiles |
 
 Ethereum USDT uses contract `0xdAC17F958D2ee523a2206206994597C13D831ec7`, six decimals and Ethereum chain ID 1. It uses the same Ethereum account and needs **Ethereum ETH for gas**. [Tether's official integration guidelines](https://tether.to/en/supported-protocols/) identify the contract and its legacy empty transfer return. See [default stablecoins](DEFAULT_STABLECOINS.md) for other networks’ independent pinned identities. Bybit’s reviewed TON-USDT route checks the full canonical jetton master. The pinned Arbitrum USDT0 maps to the Bybit USDT ledger while retaining its immutable wallet ID/contract. Custom tokens do not gain exchange routes.
+
+Bybit QNT withdrawals, including Automatic Swap delivery, use the owned Ethereum mainnet wallet and the pinned 18-decimal contract `0x4a220E6096B25EADb88358cb44068A3248254675`. Select the Ethereum route. The app checks Bybit's current contract, withdrawal status, limits and address-book eligibility. The request debits Funding and omits the memo. [Bybit Coin Info](https://bybit-exchange.github.io/docs/v5/asset/coin-info) · [Bybit withdrawal API](https://bybit-exchange.github.io/docs/v5/asset/withdraw)
+
+When an imported ERC-20 becomes a wallet default, Bybit uses the current pinned identity. Previously saved import metadata stays available for existing records. A new import step is unnecessary for wallet defaults.
 
 The asset selector displays the asset name. **Token contract** is separate metadata identifying an EVM token's issuing contract, not an owned wallet address. HyperCore spot assets use **Token identifier** rather than an ERC-20 contract label. For example, an Ethereum receive address such as `0x73410EA1FcbE1b8bCA883762dC56beF46403A469` identifies a wallet account, while USDT's `0xdAC17F958D2ee523a2206206994597C13D831ec7` identifies the shared Tether contract. ETH and supported Ethereum USDT for the same account use the same owned receive address. The app labels the selected wallet address separately; choose Ethereum at the sender and never send to the token contract as a deposit destination. This example does not verify ownership of the example address.
 

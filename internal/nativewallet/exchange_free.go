@@ -319,7 +319,7 @@ func (a *App) freeDestination() (wizardDestination, bool) {
 			return wizardDestination{}, false
 		}
 		for _, destination := range a.freeData().destinations {
-			if destination.AccountID+"|"+destination.AssetID == a.fields["freeDestination"] && a.freeDestinationAllowed(destination) && a.freeCoinDestinationMatches(network, destination) {
+			if destination.AccountID+"|"+destination.AssetID == a.fields["freeDestination"] && a.freeCoinDestinationMatches(network, destination) {
 				return destination, true
 			}
 		}
@@ -335,16 +335,11 @@ func (a *App) freeDestination() (wizardDestination, bool) {
 
 func (a *App) freeDestinationAllowed(d wizardDestination) bool {
 	if a.fields["freeWithdrawCoin"] != "" {
-		if !a.freeCoinWithdrawalCurrent() {
+		if !a.freeCoinWithdrawalPageCurrent() {
 			return false
 		}
-		source, sourceOK := a.freeCoinWithdrawalSource()
-		account, owned := a.account(d.AccountID)
-		if !sourceOK || !owned || account.GroupIndex() != source.GroupIndex() || d.Network != account.Network || d.Address != account.Address || d.Coin != a.fields["freeWithdrawCoin"] {
-			return false
-		}
-		for _, asset := range a.network(account.Network).Assets {
-			if asset.ID == d.AssetID && exchange.LedgerAsset(asset).Symbol == d.Coin && (exchangeAssetAllowed(account, asset) || account.Family == "evm" && asset.Contract != "") {
+		for _, network := range a.freeData().coinWithdrawal.page.Networks {
+			if a.freeCoinDestinationMatches(network, d) {
 				return true
 			}
 		}
@@ -353,7 +348,7 @@ func (a *App) freeDestinationAllowed(d wizardDestination) bool {
 	source, _, sourceOK := a.freeSource()
 	_, selected, selectedOK := a.freeSelectedAsset("freeWithdrawAsset")
 	account, owned := a.account(d.AccountID)
-	if !sourceOK || !selectedOK || !owned || account.GroupIndex() != source.GroupIndex() || d.Address != account.Address || d.Coin != selected.Symbol {
+	if d.Unregistered || !sourceOK || !selectedOK || !owned || account.GroupIndex() != source.GroupIndex() || d.Address != account.Address || d.Coin != selected.Symbol {
 		return false
 	}
 	for _, asset := range a.network(account.Network).Assets {

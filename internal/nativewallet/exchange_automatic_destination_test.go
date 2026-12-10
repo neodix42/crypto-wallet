@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"localwallet/internal/chains/evm"
 	"localwallet/internal/exchange"
 	"localwallet/internal/model"
 	"localwallet/internal/webui"
@@ -156,6 +157,91 @@ func TestBybitAutomaticTONUSDTBuysAPTIntoSelectedAptosWallet(t *testing.T) {
 		if a.autoSwap.result != nil || a.fields["freeWithdrawCoin"] != "ETH" || a.fields["freeDestination"] != "independent-manual-draft" {
 			t.Fatal("destination edit retained an estimate or changed the manual withdrawal draft", key)
 		}
+	}
+}
+
+func TestBybitAutomaticQNTBuySelectsOwnedEthereumWithdrawal(t *testing.T) {
+	a, ui, backend, account, quote := automaticSwapNativeFixture(t)
+	a.fields["autoSwapSourceAsset"], a.fields["autoSwapMarket"], a.fields["autoSwapSide"], a.fields["autoSwapAmount"] = evm.USDTAsset, "QNTUSDT", "Buy", "200"
+	a.autoSwap.markets.markets = []freeSpotMarket{{Symbol: "QNTUSDT", BaseCoin: "QNT", QuoteCoin: "USDT", Status: "Trading", Tradable: true}}
+	destination := seedAutomaticDestination(t, a, account, "QNT", "ETH")
+	r := a.autoSwap.withdrawal
+	page, address := *r.page, *r.address
+	page.Networks[0].ContractAddress = strings.ToLower(evm.QNTContract)
+	r.page, r.address, r.at = nil, nil, time.Time{}
+	delete(a.fields, "autoSwapWithdrawalNetwork")
+	delete(a.fields, "autoSwapDestination")
+	quote.Symbol, quote.Side, quote.Amount = "QNTUSDT", "Buy", "200"
+	quote.SourceAssetID, quote.SourceCoin = evm.USDTAsset, "USDT"
+	quote.TargetAssetID, quote.TargetCoin, quote.TradeFee = evm.QNTAsset, "QNT", "0.1 QNT"
+	backend.handler = func(_ uint64, method string, body, out any) error {
+		fields := freeRequestFields(t, body)
+		switch method {
+		case "exchangeWithdrawOptions":
+			if fields["coin"] != "QNT" || fields["sourceAccountId"] != account.ID || fields["coinBased"] != true {
+				t.Error("route lookup did not request QNT", fields)
+			}
+			return answer(out, page)
+		case "exchangeWithdrawalAddressStatus":
+			if fields["assetId"] != evm.QNTAsset || fields["accountId"] != account.ID {
+				t.Error("address check used a different QNT wallet", fields)
+			}
+			return answer(out, address)
+		case "exchangeAutomaticSwapQuote":
+			if fields["symbol"] != "QNTUSDT" || fields["side"] != "Buy" || fields["sourceAssetId"] != evm.USDTAsset || fields["targetAccountId"] != account.ID || fields["targetAssetId"] != evm.QNTAsset || fields["withdrawalChain"] != "ETH" {
+				t.Error("estimate changed the selected QNT route", fields)
+			}
+			return answer(out, quote)
+		default:
+			return fmt.Errorf("unexpected QNT workflow request %s", method)
+		}
+	}
+	if !a.nextBybitAutomaticWithdrawal() {
+		t.Fatal("QNT route discovery did not start")
+	}
+	ui.apply(t)
+	key := automaticWithdrawalNetworkKey(page.Networks[0])
+	network, found := findNode(a.exchangePage(), "field/autoSwapWithdrawalNetwork")
+	if !found || len(network.Options) != 1 || network.Options[0].ID != key || network.Options[0].Text != "Ethereum · ETH" {
+		t.Fatal("QNT Ethereum network was omitted or disabled", network)
+	}
+	a.event(webui.Event{ID: "field/autoSwapWithdrawalNetwork", Value: key})
+	if selected, ok := a.automaticSwapDestination(); !ok || selected != destination {
+		t.Fatal("QNT did not select the owned Ethereum wallet", selected)
+	}
+	if !a.nextBybitAutomaticWithdrawal() {
+		t.Fatal("QNT address verification did not start")
+	}
+	ui.apply(t)
+	if estimate, found := findNode(a.exchangePage(), "autoSwapQuote"); !found || estimate.Disabled {
+		t.Fatal("verified QNT route did not enable the estimate", viewText(a.exchangePage()))
+	}
+	a.event(webui.Event{ID: "autoSwapQuote"})
+	ui.apply(t)
+	if !a.automaticSwapQuoteBound(a.autoSwap) {
+		t.Fatal("QNT estimate did not remain bound to the chosen Ethereum route")
+	}
+}
+
+func TestBybitAutomaticExplainsUnregisteredWithdrawalOption(t *testing.T) {
+	a, _, _, source, _ := automaticSwapNativeFixture(t)
+	a.fields["autoSwapSourceAsset"], a.fields["autoSwapMarket"], a.fields["autoSwapSide"] = evm.USDTAsset, "SLPUSDT", "Buy"
+	a.autoSwap.markets.markets = []freeSpotMarket{{Symbol: "SLPUSDT", BaseCoin: "SLP", QuoteCoin: "USDT", Status: "Trading", Tradable: true}}
+	r, current := a.automaticSwapWithdrawalState()
+	if !current {
+		t.Fatal("invalid automatic market fixture")
+	}
+	network := freeCoinWithdrawNetwork{ID: source.ID + "|ETH|" + withdrawalSLPContract, Chain: "ETH", ChainType: "Ethereum", ContractAddress: withdrawalSLPContract, Network: source.Network, NetworkName: "Ethereum", AccountID: source.ID, Address: source.Address, State: "ready"}
+	destination := wizardDestination{AccountID: source.ID, AssetID: source.Network + ":erc20:" + withdrawalSLPContract, Network: source.Network, Coin: "SLP", Address: source.Address, Chain: "ETH", Unregistered: true}
+	r.at = time.Now()
+	r.page = &freeCoinWithdrawResponse{State: "ready", Networks: []freeCoinWithdrawNetwork{network}, Destinations: []wizardDestination{destination}}
+	a.event(webui.Event{ID: "field/autoSwapWithdrawalNetwork", Value: automaticWithdrawalNetworkKey(network)})
+	page := a.exchangePage()
+	if estimate, _ := findNode(page, "autoSwapQuote"); !estimate.Disabled || !strings.Contains(viewText(page), "This token is available in Withdraw from Funding.") {
+		t.Fatal("standalone withdrawal was not distinguished from an automatic destination", viewText(page))
+	}
+	if wallet, _ := findNode(page, "field/autoSwapDestination"); len(wallet.Options) != 0 || !wallet.Disabled {
+		t.Fatal("unregistered token became an automatic wallet", wallet)
 	}
 }
 

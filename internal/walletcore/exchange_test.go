@@ -46,6 +46,12 @@ const exchangeChildBranches = `
   if method=='exchangePrepareCurrentFunds':output['currentFunds']=True
   for field in ['lastPrice','fee','feeCoin','chainType','contractAddress']:
    if field in body:output[field]=body[field]
+  if 'receivingAsset' in body:
+   output['receivingAsset']=body['receivingAsset']
+   fields=['currentFunds','id','kind','endpoint','credentialId','accountId','assetId','payload','digest','state','createdAt','expiresAt','lastPrice','fee','feeCoin','chainType','contractAddress','receivingAsset']
+   approved={key:output[key] for key in fields if key in output}
+   approved['digest']='';approved['state']=''
+   output['digest']=hashlib.sha256(json.dumps(approved,separators=(',',':')).encode()).hexdigest()
   state.setdefault('exchangeOps',[]).append(output)
   if body.get('wizardId'):
    state['wizard'][{'transfer':'transferOperation','swap':'swapOperation','withdraw':'withdrawOperation'}[kind]]=ident
@@ -62,7 +68,7 @@ const exchangeChildBranches = `
   state.setdefault('exchangeAuthRequests',[]).append(body)
   output={'apiKey':'publicFixtureKey','signature':'0'*64}
  elif method=='exchangeOperation':output=next((o for o in state.get('exchangeOps',[]) if o['id']==body['id']),None)
- elif method=='exchangeCancelConfirmed':
+ elif method=='exchangeCancelConfirmed' or method=='exchangeCancel' and any(o['id']==body['id'] and 'receivingAsset' in o for o in state.get('exchangeOps',[])):
   operation=next((o for o in state.get('exchangeOps',[]) if o['id']==body['id']),None)
   if not operation or operation['state'] not in ['PREPARED','AUTHORIZED']:error='SYNTHETIC_DENIED'
   else:operation['state']='CANCELLED';output={'connected':True,'endpoint':state.get('exchangeEndpoint','https://api.bybit.com'),'credentialId':'fixture-credential','wizard':state.get('wizard'),'operations':state.get('exchangeOps',[])}

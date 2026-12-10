@@ -2,6 +2,7 @@ package walletcore
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -9,6 +10,7 @@ import (
 	"localwallet/internal/chains/evm"
 	"localwallet/internal/exchange/bybit"
 	"localwallet/internal/model"
+	"localwallet/internal/vault"
 )
 
 type withdrawalRecheckAPI struct {
@@ -95,8 +97,8 @@ func TestCoinWithdrawalEthereumRequiresExplicitRegisteredPolicyThenExactOwnedRou
 	api.chain.ContractAddress, api.chain.MinAccuracy = token.Asset.Contract, "6"
 	api.coinOverride = &bybit.Coin{Coin: "SLP", Chains: []bybit.Chain{api.chain}}
 	options := coinWithdrawalOptions(t, c, "SLP")
-	if options.State != "tracking-required" || len(options.Networks) != 1 || !options.Networks[0].TrackingRequired || options.Networks[0].AccountID != "exchange-account" || options.Networks[0].ContractAddress != token.Asset.Contract || len(options.Destinations) != 0 {
-		t.Fatal("untracked token became spend authority", options)
+	if options.State != "unavailable" || len(options.Networks) != 1 || options.Networks[0].TrackingRequired || options.Networks[0].AccountID != "exchange-account" || options.Networks[0].ContractAddress != token.Asset.Contract || len(options.Destinations) != 0 {
+		t.Fatal("unverified token became a withdrawal destination", options)
 	}
 	if _, _, _, err := c.exchangeWithdrawalAsset("exchange-account", token.Asset.ID); err == nil {
 		t.Fatal("read registered a token")
@@ -124,30 +126,173 @@ func TestCoinWithdrawalEthereumRequiresExplicitRegisteredPolicyThenExactOwnedRou
 	}
 }
 
-func TestCoinWithdrawalQNTDefaultUsesOnlyExactHistoricalReceiptPolicy(t *testing.T) {
-	c, api, _, _ := fixtureExchangeCoordinator(t)
-	api.chain.ContractAddress, api.chain.MinAccuracy = evm.QNTContract, "18"
-	api.coinOverride = &bybit.Coin{Coin: "QNT", Chains: []bybit.Chain{api.chain}}
-	c.mu.Lock()
-	c.adapters = []model.Adapter{evm.New()}
-	c.mu.Unlock()
-	if options := coinWithdrawalOptions(t, c, "QNT"); len(options.Destinations) != 0 {
-		t.Fatal("the QNT wallet default became a new exchange withdrawal destination", options)
+type unregisteredWithdrawalAPI struct {
+	*fixtureExchangeAPI
+	address        bybit.WithdrawalAddress
+	addressReads   int
+	refreshAddress func(bybit.WithdrawalAddress) bybit.WithdrawalAddress
+}
+
+func (a *unregisteredWithdrawalAPI) WithdrawalAddresses(_ context.Context, _, _ string) (bybit.WithdrawalAddressPage, error) {
+	a.addressReads++
+	address := a.address
+	if a.addressReads == 2 && a.refreshAddress != nil {
+		address = a.refreshAddress(address)
 	}
-	token := model.ERC20Token{Network: "ethereum-mainnet", Asset: model.Asset{ID: evm.QNTAsset, Contract: evm.QNTContract, Symbol: "QNT", Decimals: 18}, CodeHash: "0x37a685d7f4eca5e68dbfeae3fecdd7ec467dcac37d5c0c90591de54d5ea525c1"}
-	adapter, err := evm.New().WithTokens([]model.ERC20Token{token})
+	return bybit.WithdrawalAddressPage{Rows: []bybit.WithdrawalAddress{address}}, nil
+}
+
+func unregisteredWithdrawalFixture(t *testing.T, fail bool) (*core, *unregisteredWithdrawalAPI, model.Account, model.Asset, string) {
+	t.Helper()
+	const network = "ethereum-mainnet"
+	server := tokenMetadataServer(t, &fail, "0x1")
+	adapter, err := evm.NewWithEndpoints(map[string]string{network: server.URL})
 	if err != nil {
 		t.Fatal(err)
 	}
-	c.mu.Lock()
-	c.adapters = []model.Adapter{adapter}
-	c.mu.Unlock()
-	options := coinWithdrawalOptions(t, c, "QNT")
-	if options.State != "ready" || len(options.Destinations) != 1 || options.Destinations[0].AssetID != evm.QNTAsset {
-		t.Fatal("the existing exact QNT withdrawal destination was lost", options)
+	seed := make([]byte, 64)
+	account, err := adapter.Derive(seed, 0, network)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if _, _, _, err := c.exchangeAsset("exchange-account", evm.QNTAsset); err == nil {
-		t.Fatal("an existing receipt policy granted general QNT exchange eligibility")
+	c, base, _, path := fixtureExchangeCoordinator(t)
+	c.adapters = []model.Adapter{adapter}
+	state := readPublicState(t, path)
+	state["accounts"] = []model.Account{account}
+	writePublicState(t, path, state)
+	asset := receiptToken().Asset
+	asset.Symbol = "TEST"
+	chain := base.chain
+	chain.ChainType, chain.ContractAddress, chain.MinAccuracy = "Ethereum (ERC20)", strings.ToLower(asset.Contract), "8"
+	base.coinOverride = &bybit.Coin{Coin: asset.Symbol, Chains: []bybit.Chain{chain}}
+	base.balances["FUND:"+asset.Symbol] = "1"
+	api := &unregisteredWithdrawalAPI{fixtureExchangeAPI: base, address: bybit.WithdrawalAddress{Coin: asset.Symbol, Chain: "ETH", Address: account.Address, Verified: 1}}
+	factory := c.newExchange
+	c.newExchange = func(endpoint string, auth bybit.Authorizer) (exchangeAPI, error) {
+		_, err := factory(endpoint, auth)
+		return api, err
+	}
+	return c, api, account, asset, path
+}
+
+func unregisteredCoinWithdrawalOptions(t *testing.T, c *core, account model.Account, coin string) exchangeCoinWithdrawOptions {
+	t.Helper()
+	out, err := c.handle(message("exchangeWithdrawOptions", map[string]any{"coin": coin, "sourceAccountId": account.ID, "existingFunds": true, "coinBased": true}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out.(exchangeCoinWithdrawOptions)
+}
+
+func unregisteredWithdrawalRequest(account model.Account, asset model.Asset, amount string) map[string]any {
+	return map[string]any{"accountId": account.ID, "assetId": asset.ID, "coin": asset.Symbol, "amount": amount, "existingFunds": true, "fundingOnly": true}
+}
+
+func TestCoinWithdrawalUnregisteredERC20VerifiesIdentityWithoutImport(t *testing.T) {
+	c, api, account, asset, path := unregisteredWithdrawalFixture(t, false)
+	options := unregisteredCoinWithdrawalOptions(t, c, account, asset.Symbol)
+	if options.State != "ready" || options.FundingAvailable != "1" || len(options.Destinations) != 1 || len(options.Networks) != 1 || options.Networks[0].TrackingRequired || api.posts != 0 || independentExchangeOperationCount(t, path) != 0 {
+		t.Fatal("verified receiving-only destination unavailable", options)
+	}
+	destination := options.Destinations[0]
+	if !destination.Unregistered || destination.AccountID != account.ID || destination.AssetID != asset.ID || destination.Network != account.Network || destination.Address != account.Address || destination.Chain != "ETH" || destination.Precision != "6" {
+		t.Fatal("unregistered destination lost exact wallet, network, or on-chain precision", destination)
+	}
+	if _, _, _, err := c.exchangeWithdrawalAsset(account.ID, asset.ID); err == nil {
+		t.Fatal("read registered a wallet token")
+	}
+	if _, err := c.handle(message("exchangeWithdraw", unregisteredWithdrawalRequest(account, asset, "0.1234567"))); err == nil || api.posts != 0 || independentExchangeOperationCount(t, path) != 0 {
+		t.Fatal("amount exceeding the on-chain precision was accepted", err)
+	}
+	result, err := c.handle(message("exchangeWithdraw", unregisteredWithdrawalRequest(account, asset, "0.1")))
+	if err != nil || result.(exchangeResult).Kind != "withdraw" || api.posts != 1 || api.addressReads != 2 || api.withdrawal.Coin != asset.Symbol || api.withdrawal.Address != account.Address || api.withdrawal.Chain != "ETH" || api.withdrawal.AccountType != "FUND" || api.withdrawal.Tag != "" {
+		t.Fatal("withdrawal did not use the verified Funding route", result, err, api.withdrawal, api.addressReads)
+	}
+	state := readPublicState(t, path)
+	ops := state["exchangeOps"].([]any)
+	raw, _ := json.Marshal(ops[0])
+	var original vault.ExchangeOperation
+	if len(ops) != 1 || json.Unmarshal(raw, &original) != nil || original.ReceivingAsset == nil || *original.ReceivingAsset != asset || original.Digest != vault.ExchangeDigest(original) || !original.ValidReceivingAsset(account) || original.ID != api.withdrawal.RequestID || state["tokenPolicies"] != nil {
+		t.Fatal("withdrawal lost its durable receiving-only identity or imported a token", original)
+	}
+}
+
+func TestCoinWithdrawalUnregisteredERC20RejectsUnverifiedIdentityOrAddress(t *testing.T) {
+	for _, mode := range []string{"RPC failure", "symbol mismatch", "address not verified", "address tag", "address revoked after consent"} {
+		t.Run(mode, func(t *testing.T) {
+			c, api, account, asset, path := unregisteredWithdrawalFixture(t, mode == "RPC failure")
+			switch mode {
+			case "symbol mismatch":
+				asset.Symbol = "OTHER"
+				api.coinOverride.Coin = asset.Symbol
+			case "address not verified":
+				api.address.Verified = 0
+			case "address tag":
+				api.address.Tag = "wrong-memo"
+			case "address revoked after consent":
+				api.refreshAddress = func(address bybit.WithdrawalAddress) bybit.WithdrawalAddress {
+					address.Status = 1
+					return address
+				}
+			}
+			if mode == "RPC failure" || mode == "symbol mismatch" {
+				if options := unregisteredCoinWithdrawalOptions(t, c, account, asset.Symbol); options.State != "unavailable" || len(options.Destinations) != 0 {
+					t.Fatal("unsupported token metadata became a destination", options)
+				}
+			}
+			if _, err := c.handle(message("exchangeWithdraw", unregisteredWithdrawalRequest(account, asset, "0.1"))); err == nil || api.posts != 0 {
+				t.Fatal("unverified receiving route reached withdrawal", err, api.posts)
+			}
+			ops, _ := readPublicState(t, path)["exchangeOps"].([]any)
+			if mode == "address revoked after consent" {
+				if len(ops) != 1 || ops[0].(map[string]any)["state"] != "CANCELLED" || api.addressReads != 2 {
+					t.Fatal("revoked address did not cancel the exact reviewed original", ops, api.addressReads)
+				}
+			} else if len(ops) != 0 {
+				t.Fatal("unverified receiving route prepared a withdrawal", ops)
+			}
+		})
+	}
+}
+
+func TestCoinWithdrawalQNTDefaultRequiresExactEnabledBybitRoute(t *testing.T) {
+	c, api, _, path := fixtureExchangeCoordinator(t)
+	c.mu.Lock()
+	c.adapters = []model.Adapter{evm.New()}
+	c.mu.Unlock()
+	valid := api.chain
+	valid.ContractAddress, valid.MinAccuracy = strings.ToLower(evm.QNTContract), "8"
+	api.balances["FUND:QNT"] = "1.25"
+	for _, mismatch := range []struct {
+		name string
+		edit func(*bybit.Chain)
+	}{
+		{"wrong contract", func(chain *bybit.Chain) { chain.ContractAddress = receiptToken().Asset.Contract }},
+		{"wrong network", func(chain *bybit.Chain) { chain.Chain, chain.ChainType = "BASE", "Base" }},
+		{"disabled", func(chain *bybit.Chain) { chain.ChainWithdraw = "0" }},
+	} {
+		t.Run(mismatch.name, func(t *testing.T) {
+			candidate := valid
+			mismatch.edit(&candidate)
+			api.coinOverride = &bybit.Coin{Coin: "QNT", Chains: []bybit.Chain{candidate}}
+			options := coinWithdrawalOptions(t, c, "QNT")
+			if options.State == "ready" || len(options.Destinations) != 0 || api.posts != 0 {
+				t.Fatal("ineligible QNT route became a withdrawal destination", options)
+			}
+		})
+	}
+	api.coinOverride = &bybit.Coin{Coin: "QNT", Chains: []bybit.Chain{valid}}
+	options := coinWithdrawalOptions(t, c, "QNT")
+	if options.State != "ready" || options.FundingAvailable != "1.25" || len(options.Destinations) != 1 || len(options.Networks) != 1 || options.Networks[0].TrackingRequired {
+		t.Fatal("pinned QNT did not expose its ready withdrawal route", options)
+	}
+	destination := options.Destinations[0]
+	if destination.AssetID != evm.QNTAsset || destination.Network != "ethereum-mainnet" || destination.Chain != "ETH" || destination.Address != "0x1111111111111111111111111111111111111111" || destination.Precision != "8" || options.Networks[0].ContractAddress != valid.ContractAddress || api.posts != 0 {
+		t.Fatal("QNT options changed the owned destination, contract, or venue precision", options)
+	}
+	result, err := c.handle(message("exchangeWithdraw", map[string]any{"accountId": destination.AccountID, "assetId": destination.AssetID, "amount": "0.1", "existingFunds": true, "fundingOnly": true}))
+	if err != nil || result.(exchangeResult).Kind != "withdraw" || api.posts != 1 || api.withdrawal.AccountType != "FUND" || api.withdrawal.Chain != "ETH" || api.withdrawal.Tag != "" || api.withdrawal.Coin != "QNT" || api.withdrawal.Address != destination.Address || independentExchangeOperationCount(t, path) != 1 {
+		t.Fatal("QNT withdrawal did not use the exact Funding route", result, err, api.withdrawal)
 	}
 }
 

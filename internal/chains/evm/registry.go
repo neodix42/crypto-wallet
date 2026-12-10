@@ -36,10 +36,9 @@ var tokenCodeHashes = map[string]string{
 // Adapter has no secret state. HTTPClient is public for bounded custom transports.
 // Its transport must not log request bodies. Endpoint changes still require chain-ID checks.
 type Adapter struct {
-	endpoints              map[string]string
-	tokens                 []model.ERC20Token
-	hasHistoricalQNTPolicy bool
-	HTTPClient             *http.Client
+	endpoints  map[string]string
+	tokens     []model.ERC20Token
+	HTTPClient *http.Client
 }
 
 func registry() []model.Network {

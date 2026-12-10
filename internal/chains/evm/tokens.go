@@ -97,17 +97,6 @@ func ValidateTokenPolicy(token model.ERC20Token) error {
 	return nil
 }
 
-// IsCanonicalQNTPolicy recognizes an exact prior import of the QNT default.
-func IsCanonicalQNTPolicy(token model.ERC20Token) bool {
-	return token.Network == "ethereum-mainnet" && token.Asset == qntAsset && token.CodeHash == qntCodeHash
-}
-
-// HasHistoricalQNTPolicy reports whether this profile had the exact approved
-// QNT import before it became a wallet default.
-func (a *Adapter) HasHistoricalQNTPolicy() bool {
-	return a.hasHistoricalQNTPolicy
-}
-
 // WithTokens returns a fresh immutable adapter, so concurrent observations keep
 // their original policy. Only signer-approved policies reach this constructor.
 func (a *Adapter) WithTokens(tokens []model.ERC20Token) (*Adapter, error) {
@@ -129,9 +118,6 @@ func (a *Adapter) WithTokens(tokens []model.ERC20Token) (*Adapter, error) {
 	for _, token := range tokens {
 		if !IsPromotedDefault(token) {
 			out.tokens = append(out.tokens, token)
-		}
-		if IsCanonicalQNTPolicy(token) {
-			out.hasHistoricalQNTPolicy = true
 		}
 	}
 	return out, nil

@@ -7,7 +7,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ethereum/go-ethereum/common"
 	"localwallet/internal/exchange"
+	"localwallet/internal/exchange/bybit"
 	"localwallet/internal/ipc"
 	"localwallet/internal/model"
 	"localwallet/internal/webui"
@@ -191,7 +193,7 @@ func (a *App) freeCoinWithdrawalNetwork() (freeCoinWithdrawNetwork, bool) {
 func (a *App) freeCoinNetworkOwned(network freeCoinWithdrawNetwork) bool {
 	account, owned := a.account(network.AccountID)
 	source, sourceOK := a.freeCoinWithdrawalSource()
-	return owned && sourceOK && account.GroupIndex() == source.GroupIndex() && account.Network == network.Network && account.Address == network.Address
+	return owned && sourceOK && !account.Hidden && !source.Hidden && account.GroupIndex() == source.GroupIndex() && account.Network == network.Network && account.Address == network.Address
 }
 
 func (a *App) freeCoinDestinationMatches(network freeCoinWithdrawNetwork, destination wizardDestination) bool {
@@ -199,8 +201,24 @@ func (a *App) freeCoinDestinationMatches(network freeCoinWithdrawNetwork, destin
 		return false
 	}
 	account, _ := a.account(destination.AccountID)
-	for _, asset := range a.network(account.Network).Assets {
+	definition := a.network(account.Network)
+	if destination.Unregistered {
+		chain := bybit.Chain{Chain: network.Chain, ChainType: network.ChainType, ContractAddress: network.ContractAddress}
+		if definition.Family != "evm" || definition.Testnet || destination.Index != account.GroupIndex() || !exchange.ERC20ReceivingNetwork(account, chain) || destination.AssetID != account.Network+":erc20:"+common.HexToAddress(chain.ContractAddress).Hex() {
+			return false
+		}
+		for _, asset := range definition.Assets {
+			if asset.ID == destination.AssetID || exchange.ContractMatches(account.Network, asset.Contract, chain.ContractAddress) {
+				return false
+			}
+		}
+		return true
+	}
+	for _, asset := range definition.Assets {
 		if asset.ID == destination.AssetID && exchange.LedgerAsset(asset).Symbol == destination.Coin {
+			if !exchangeAssetAllowed(account, asset) && (account.Family != "evm" || asset.Contract == "") {
+				return false
+			}
 			if asset.Contract == "" || network.ContractAddress == "" {
 				return asset.Contract == "" && network.ContractAddress == ""
 			}
@@ -301,7 +319,11 @@ func (a *App) freeCoinWithdrawalAction(id string) bool {
 	}
 	a.freeWork("Preparing withdrawal to owned wallet", true, func(g uint64) (freeExchangeUpdate, error) {
 		var result wizardResult
-		err := a.callAt(g, "exchangeWithdraw", map[string]any{"provider": "bybit", "accountId": destination.AccountID, "assetId": destination.AssetID, "amount": value, "existingFunds": true, "fundingOnly": true}, &result)
+		request := map[string]any{"provider": "bybit", "accountId": destination.AccountID, "assetId": destination.AssetID, "amount": value, "existingFunds": true, "fundingOnly": true}
+		if destination.Unregistered {
+			request["coin"] = destination.Coin
+		}
+		err := a.callAt(g, "exchangeWithdraw", request, &result)
 		if err == nil && (result.ID == "" || result.Kind != "withdraw") {
 			err = ipc.NewRequestError("PROVIDER_INVALID_RESPONSE")
 		}
@@ -353,6 +375,9 @@ func (a *App) freeCoinWithdrawalPage(disabled bool) []webui.Node {
 	destination, destinationOK := a.freeDestination()
 	if destinationOK && networkSelected && a.freeCoinDestinationMatches(network, destination) {
 		nodes = append(nodes, row(node("address", "", "Owned receiving address", destination.Address), node("button", "copyReceive/exchange-free-withdrawal", "Copy address", destination.Address)), label("Withdrawal fee: "+destination.Fee+" "+destination.Coin+" · Percentage fee: "+destination.PercentageFee+" · Minimum: "+destination.Minimum+" · Decimals: "+destination.Precision))
+		if destination.Unregistered {
+			nodes = append(nodes, node("address", "freeWithdrawalTokenContract", "Token contract", network.ContractAddress))
+		}
 		nodes = append(nodes, a.freeWithdrawalAddressNodes(destination)...)
 	}
 	coin := a.fields["freeWithdrawCoin"]

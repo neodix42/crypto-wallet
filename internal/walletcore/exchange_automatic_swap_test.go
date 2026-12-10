@@ -227,6 +227,90 @@ func TestAutomaticSwapQuoteIsReadOnlyAndEntireFlowUsesOnlyOriginalNetOutput(t *t
 	}
 }
 
+type automaticQNTFixtureAPI struct {
+	*automaticFixtureAPI
+}
+
+func (a *automaticQNTFixtureAPI) CoinInfo(ctx context.Context, coin string) (bybit.Coin, error) {
+	info, err := a.automaticFixtureAPI.CoinInfo(ctx, coin)
+	if err == nil && len(info.Chains) == 1 {
+		switch coin {
+		case "USDT":
+			info.Chains[0].Chain, info.Chains[0].ChainType, info.Chains[0].ContractAddress = "BASE", "Base", evm.BaseUSDTContract
+		case "QNT":
+			info.Chains[0].ContractAddress, info.Chains[0].MinAccuracy = strings.ToLower(evm.QNTContract), "8"
+		}
+	}
+	return info, err
+}
+
+func (a *automaticQNTFixtureAPI) DepositAddress(ctx context.Context, coin, chain string) (bybit.Deposit, error) {
+	deposit, err := a.automaticFixtureAPI.DepositAddress(ctx, coin, chain)
+	if coin == "USDT" && chain == "BASE" {
+		deposit.Chain, deposit.ChainType, deposit.ContractAddress = "BASE", "Base", evm.BaseUSDTContract
+	}
+	return deposit, err
+}
+
+func (a *automaticQNTFixtureAPI) DepositRecords(ctx context.Context, coin, identity, cursor string) (bybit.DepositPage, error) {
+	page, err := a.automaticFixtureAPI.DepositRecords(ctx, coin, identity, cursor)
+	if coin == "USDT" && len(page.Rows) == 1 {
+		page.Rows[0].Chain = "BASE"
+	}
+	return page, err
+}
+
+func TestAutomaticSwapBuysQNTAndWithdrawsToOwnedEthereumWallet(t *testing.T) {
+	c, api, source, path := automaticCoordinator(t)
+	const address = "0x1111111111111111111111111111111111111111"
+	from := model.Account{ID: "exchange-account", Family: "evm", Network: "base-mainnet", Profile: "synthetic-fixture", Address: address}
+	to := model.Account{ID: "ethereum-withdrawal-account", Family: "evm", Network: "ethereum-mainnet", Profile: "synthetic-fixture", Address: address}
+	state := readPublicState(t, path)
+	state["accounts"] = []model.Account{from, to}
+	writePublicState(t, path, state)
+	source.networks = []model.Network{{ID: from.Network, Family: "evm", Assets: []model.Asset{{ID: evm.BaseUSDTAsset, Symbol: "USDT", Decimals: 6, Contract: evm.BaseUSDTContract}}}}
+	c.mu.Lock()
+	c.adapters = []model.Adapter{source, evm.New()}
+	c.mu.Unlock()
+	fixtureClient := c.newExchange
+	c.newExchange = func(endpoint string, authorize bybit.Authorizer) (exchangeAPI, error) {
+		if _, err := fixtureClient(endpoint, authorize); err != nil {
+			return nil, err
+		}
+		return &automaticQNTFixtureAPI{api}, nil
+	}
+	out, err := c.handle(message("exchangeAutomaticSwapQuote", map[string]string{
+		"sourceAccountId": from.ID, "sourceAssetId": evm.BaseUSDTAsset,
+		"targetAccountId": to.ID, "targetAssetId": evm.QNTAsset, "withdrawalChain": "ETH",
+		"amount": "200", "slippage": "0.5", "symbol": "QNTUSDT", "side": "Buy",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	quote := out.(automaticSwapView)
+	if quote.State != "QUOTED" || quote.Symbol != "QNTUSDT" || quote.TargetAssetID != evm.QNTAsset || quote.WithdrawalNetwork != to.Network || quote.WithdrawalChain != "ETH" || quote.ReturnAddress != to.Address || api.posts != 0 || source.submits != 0 {
+		t.Fatal("QNT quote failed to bind the exact owned route or created an operation", quote)
+	}
+	first := automaticCall(t, c, "exchangeAutomaticSwapExecute", quote.ID)
+	if first.State != "WAITING" {
+		t.Fatal("approved QNT flow did not start", first)
+	}
+	approved := readPublicState(t, path)["automaticPolicy"].(map[string]any)
+	if approved["withdrawalContract"] != strings.ToLower(evm.QNTContract) || approved["withdrawalChain"] != "ETH" || approved["targetAccountId"] != to.ID || approved["targetAssetId"] != evm.QNTAsset {
+		t.Fatal("QNT flow consent lost its destination or contract", approved)
+	}
+	var final automaticSwapView
+	for range 5 {
+		final = automaticCall(t, c, "exchangeAutomaticSwapTick", quote.ID)
+		if final.State == "STOPPED" {
+			t.Fatal("QNT flow stopped", final)
+		}
+	}
+	if final.State != "COMPLETED" || final.Progress != 5 || api.posts != 4 || source.submits != 1 || api.order.Symbol != "QNTUSDT" || api.transfer.Coin != "QNT" || api.transfer.FromAccountType != "UNIFIED" || api.transfer.ToAccountType != "FUND" || api.withdrawal.Coin != "QNT" || api.withdrawal.AccountType != "FUND" || api.withdrawal.Chain != "ETH" || api.withdrawal.Tag != "" || api.withdrawal.Address != to.Address || api.withdrawal.Amount != "0.0999" {
+		t.Fatal("QNT flow did not withdraw its exact net output from Funding", final, api.transfer, api.withdrawal)
+	}
+}
+
 func TestAutomaticSwapStablecoinDirectionsUseCanonicalUSDCUSDT(t *testing.T) {
 	for _, source := range []string{"USDT", "USDC"} {
 		t.Run(source, func(t *testing.T) {

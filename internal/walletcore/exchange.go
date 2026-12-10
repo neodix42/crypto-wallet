@@ -168,6 +168,7 @@ type exchangeIntent struct {
 	FeeCoin             string                   `json:"feeCoin,omitempty"`
 	ChainType           string                   `json:"chainType,omitempty"`
 	ContractAddress     string                   `json:"contractAddress,omitempty"`
+	ReceivingAsset      *model.Asset             `json:"receivingAsset,omitempty"`
 	transferObservation *exchangeTransferObservation
 	venue               *exchange.VenueLedger
 	withdrawalUID       int64
@@ -252,7 +253,7 @@ func (c *core) exchangeAsset(id, assetID string) (model.Account, model.Asset, mo
 	if err != nil {
 		return account, model.Asset{}, nil, errExchange
 	}
-	if _, ethereum := adapter.(*evm.Adapter); ethereum && !exchange.IsEVMExchangeAsset(account.Network, assetID) {
+	if _, ethereum := adapter.(*evm.Adapter); ethereum && !evm.IsPinnedAsset(account.Network, assetID) {
 		return account, model.Asset{}, nil, errExchange
 	}
 	if account.Family == "near" && assetID != account.Network+":native" {
@@ -696,6 +697,7 @@ func (c *core) exchangeAt(message ipc.Message, epoch uint64) (any, error) {
 			ExpectedMemo    strictjson.Text    `json:"expectedMemo,omitempty"`
 			ExistingFunds   exchangeActionFlag `json:"existingFunds,omitempty"`
 			FundingOnly     exchangeActionFlag `json:"fundingOnly,omitempty"`
+			Coin            strictjson.Text    `json:"coin,omitempty"`
 		}
 		if strictjson.Decode(message.Body, &in) != nil || !exactExchangeModeField(message.Body, "existingFunds") || !exactExchangeModeField(message.Body, "fundingOnly") || bool(in.ExistingFunds) && (message.Method != "exchangeWithdraw" || in.WizardID != "") || bool(in.FundingOnly) && (!bool(in.ExistingFunds) || message.Method != "exchangeWithdraw" || in.WizardID != "") {
 			return nil, errExchange
@@ -707,6 +709,12 @@ func (c *core) exchangeAt(message ipc.Message, epoch uint64) (any, error) {
 		defer client.Close()
 		if !exchangeProviderMatches(string(in.Provider), status.Provider) {
 			return nil, errExchange
+		}
+		if in.Coin != "" {
+			if message.Method != "exchangeWithdraw" || !bool(in.FundingOnly) || in.ExpectedAddress != "" || in.ExpectedMemo != "" || !exchangeProviderMatches("bybit", status.Provider) {
+				return nil, errExchange
+			}
+			return c.withdrawUnregisteredBybitERC20(epoch, client, string(in.AccountID), string(in.AssetID), string(in.Coin), string(in.Amount))
 		}
 		if message.Method == "exchangeDeposit" {
 			return c.exchangeDepositAt(epoch, client, string(in.AccountID), string(in.AssetID), string(in.Amount), exchangeDepositExpectation{WizardID: string(in.WizardID), Address: string(in.ExpectedAddress), Memo: string(in.ExpectedMemo)})
@@ -855,7 +863,7 @@ func (c *core) exchangeQuoteModeAt(epoch uint64, client exchangeAPI, accountID, 
 		return quote, bybit.Chain{}, bybit.APIKeyInformation{}, errExchange
 	}
 	quote.Provider = service.ID
-	if unifiedOnly && service.ID != "bybit" {
+	if !exchange.SupportsWalletAsset(service.ID, assetID) || unifiedOnly && service.ID != "bybit" {
 		return quote, bybit.Chain{}, bybit.APIKeyInformation{}, errExchange
 	}
 	if len(selectedQuote) > 1 || !bybit.SpotQuote(quoteCoin) || side != "Buy" && side != "Sell" {
@@ -1541,6 +1549,9 @@ func (c *core) executeExchangeModeAt(epoch uint64, client exchangeAPI, intent ex
 	if intent.venue != nil && (operation.State != "PREPARED" || !validPreparedVenue(operation, intent, client.Endpoint())) {
 		return exchangeResult{}, errExchange
 	}
+	if intent.ReceivingAsset != nil && (operation.ReceivingAsset == nil || *operation.ReceivingAsset != *intent.ReceivingAsset || operation.State != "PREPARED" || operation.AccountID != intent.AccountID || operation.AssetID != intent.AssetID || operation.Endpoint != client.Endpoint() || operation.Digest != vault.ExchangeDigest(operation)) {
+		return exchangeResult{}, errExchange
+	}
 	prepared := operation
 	authorizeMethod := "exchangeAuthorize"
 	var authorizeBody any = struct {
@@ -1556,6 +1567,9 @@ func (c *core) executeExchangeModeAt(epoch uint64, client exchangeAPI, intent ex
 	}
 	if err := c.childCallAt(epoch, authorizeMethod, authorizeBody, &operation); err != nil {
 		return exchangeResult{}, err
+	}
+	if intent.ReceivingAsset != nil && !sameAuthorizedReceivingWithdrawal(prepared, operation) {
+		return exchangeResult{}, errExchange
 	}
 	if intent.venue != nil {
 		if operation.State != "AUTHORIZED" || operation.ID != prepared.ID || operation.Digest != prepared.Digest || operation.Payload != prepared.Payload || operation.ExternalID != "" || !validPreparedVenue(operation, intent, client.Endpoint()) {

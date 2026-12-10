@@ -105,6 +105,9 @@ func TestStablecoinDefaultsUnlockPreservesCiphertextOldPolicyAndActualUnknownSig
 	if matches != 1 {
 		t.Fatal("promoted watch asset duplicated current default", matches)
 	}
+	if _, asset, err := fresh.exchangeAsset(account.ID, oldPolicy.Asset.ID); err != nil || asset.ID != evm.USDCAsset || asset.Contract != evm.USDCContract || asset.Symbol != "USDC" || asset.Decimals != 6 {
+		t.Fatal("historical import blocked or overrode canonical USDC exchange eligibility", asset, err)
+	}
 	summary := fresh.tokenApproval(oldPlan)
 	for _, wanted := range []string{evm.USDCContract, "Token decimals: 6", "Whole-token amount: 123.456789 USDC", "native gas is separate"} {
 		if !strings.Contains(summary, wanted) {

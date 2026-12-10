@@ -1734,14 +1734,15 @@ func (a *App) ensureExchangeSelection() {
 	}
 	if account, ok := a.account(a.fields["exchangeAccount"]); ok {
 		n := a.network(account.Network)
+		provider := a.selectedExchangeProvider().ID
 		for _, asset := range n.Assets {
-			if asset.ID == a.fields["exchangeAsset"] && exchangeAssetAllowed(account, asset) {
+			if asset.ID == a.fields["exchangeAsset"] && exchangeAssetAllowed(account, asset) && exchange.SupportsWalletAsset(provider, asset.ID) {
 				return
 			}
 		}
 		a.fields["exchangeAsset"] = ""
 		for _, asset := range n.Assets {
-			if exchangeAssetAllowed(account, asset) {
+			if exchangeAssetAllowed(account, asset) && exchange.SupportsWalletAsset(provider, asset.ID) {
 				a.fields["exchangeAsset"] = asset.ID
 				break
 			}
@@ -2209,7 +2210,8 @@ func (a *App) legacyExchangePage() []webui.Node {
 	if connection.Provider == "" {
 		connection.Provider = "bybit"
 	}
-	disabled := !a.state.RecoveryConfirmed || !connection.Connected || connection.Provider != a.selectedExchangeProvider().ID
+	provider := a.selectedExchangeProvider()
+	disabled := !a.state.RecoveryConfirmed || !connection.Connected || connection.Provider != provider.ID
 	var accounts []webui.Option
 	for _, account := range a.state.Accounts {
 		if !account.Hidden {
@@ -2222,7 +2224,7 @@ func (a *App) legacyExchangePage() []webui.Node {
 	if account, ok := a.account(a.fields["exchangeAccount"]); ok {
 		address = account.Address
 		for _, asset := range a.network(account.Network).Assets {
-			if !exchangeAssetAllowed(account, asset) {
+			if !exchangeAssetAllowed(account, asset) || !exchange.SupportsWalletAsset(provider.ID, asset.ID) {
 				continue
 			}
 			assets = append(assets, webui.Option{ID: asset.ID, Text: asset.Symbol})
@@ -2233,7 +2235,6 @@ func (a *App) legacyExchangePage() []webui.Node {
 		}
 	}
 	disabled = disabled || !validSelection
-	provider := a.selectedExchangeProvider()
 	nodes := []webui.Node{a.exchangeProviderSelector(), heading(provider.Name + " Exchange"), label("Assets deposited to " + provider.Name + " are held by " + provider.Name + ". Each deposit, spot trade, internal transfer and withdrawal requires its own exact confirmation in your wallet dialog."), label("Imported tokens remain available in Wallet. This Exchange offers only the wallet's reviewed asset routes."), row(a.combo("exchangeAccount", "Wallet / network", accounts), a.combo("exchangeAsset", "Wallet asset", assets)), node("address", "", "Owned wallet receive address", address)}
 	if contract != "" {
 		nodes = append(nodes, node("address", "", "Token contract (not your receive address)", contract))

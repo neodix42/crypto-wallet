@@ -33,6 +33,7 @@ type exchangeWithdrawalChoice struct {
 	Fee           string `json:"fee"`
 	PercentageFee string `json:"percentageFee"`
 	Precision     string `json:"precision"`
+	Unregistered  bool   `json:"unregistered,omitempty"`
 }
 type exchangeSwapChoice struct {
 	ID         string `json:"id"`

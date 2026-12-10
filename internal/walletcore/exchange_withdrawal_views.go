@@ -9,6 +9,7 @@ import (
 	"localwallet/internal/exchange"
 	"localwallet/internal/exchange/bybit"
 	"localwallet/internal/ipc"
+	"localwallet/internal/model"
 	"localwallet/internal/strictjson"
 	"localwallet/internal/vault"
 )
@@ -57,6 +58,7 @@ func (c *core) exchangeWithdrawalViewAt(message ipc.Message, epoch uint64) (any,
 	var in struct {
 		AccountID strictjson.Text `json:"accountId"`
 		AssetID   strictjson.Text `json:"assetId"`
+		Coin      strictjson.Text `json:"coin,omitempty"`
 	}
 	if message.Method == "exchangeWithdrawals" {
 		if strictjson.Decode(message.Body, &struct{}{}) != nil {
@@ -78,6 +80,13 @@ func (c *core) exchangeWithdrawalViewAt(message ipc.Message, epoch uint64) (any,
 	defer cancel()
 	if message.Method == "exchangeWithdrawals" {
 		return c.exchangeWithdrawalsAt(ctx, client, status), nil
+	}
+	if in.Coin != "" {
+		account, asset, chain, err := c.unregisteredBybitWithdrawalRoute(ctx, client, string(in.AccountID), string(in.AssetID), string(in.Coin))
+		if err != nil {
+			return nil, err
+		}
+		return readBybitWithdrawalAddress(ctx, client, account, asset, chain, exchangeWithdrawalAddressStatus{State: "unknown", ObservedAt: time.Now().UTC().Format(time.RFC3339)})
 	}
 	return c.exchangeWithdrawalAddressStatusAt(epoch, ctx, client, string(in.AccountID), string(in.AssetID))
 }
@@ -227,6 +236,11 @@ func (c *core) exchangeWithdrawalAddressStatusAt(epoch uint64, ctx context.Conte
 		view.ReadError = publicRequestErrorCode(err)
 		return view, nil
 	}
+	return readBybitWithdrawalAddress(ctx, client, account, asset, chain, view)
+}
+
+func readBybitWithdrawalAddress(ctx context.Context, client exchangeAPI, account model.Account, asset model.Asset, chain bybit.Chain, view exchangeWithdrawalAddressStatus) (exchangeWithdrawalAddressStatus, error) {
+	view.Coin, view.Address = asset.Symbol, account.Address
 	view.Chain = chain.Chain
 	reader, available := client.(interface {
 		WithdrawalAddresses(context.Context, string, string) (bybit.WithdrawalAddressPage, error)

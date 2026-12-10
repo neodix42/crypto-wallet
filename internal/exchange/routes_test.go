@@ -6,11 +6,29 @@ import (
 	"testing"
 
 	"localwallet/internal/chains"
+	"localwallet/internal/chains/evm"
 	"localwallet/internal/exchange/bybit"
 	"localwallet/internal/model"
 )
 
 const publicUSDTContract = "0xdAC17F958D2ee523a2206206994597C13D831ec7"
+
+func TestQNTProviderRouteRequiresCanonicalEthereumBybitIdentity(t *testing.T) {
+	account := model.Account{Network: "ethereum-mainnet", Family: "evm"}
+	qnt := model.Asset{ID: evm.QNTAsset, Symbol: "QNT", Contract: evm.QNTContract, Decimals: 18}
+	if err := ValidateProviderRoute("bybit", account, qnt, "ETH", "Ethereum (ERC20)", strings.ToLower(qnt.Contract)); err != nil {
+		t.Fatal("canonical Bybit Ethereum route rejected", err)
+	}
+	if err := ValidateProviderRoute("binance", account, qnt, "ETH", "Ethereum (ERC20)", qnt.Contract); err == nil {
+		t.Fatal("Bybit QNT policy granted a Binance route")
+	}
+	impostor := qnt
+	impostor.Contract = publicUSDTContract
+	impostor.ID = evm.USDTAsset
+	if err := ValidateProviderRoute("bybit", account, impostor, "ETH", "Ethereum (ERC20)", impostor.Contract); err == nil {
+		t.Fatal("a different tracked contract used the QNT ticker for withdrawal")
+	}
+}
 
 func nativeRoute(network, symbol string) (model.Account, model.Asset) {
 	id := network + ":native"

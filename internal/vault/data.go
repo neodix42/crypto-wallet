@@ -97,19 +97,19 @@ func (d *Data) Validate() error {
 	if err := d.validateImportedSeeds(); err != nil {
 		return err
 	}
-	seen := map[string]bool{}
+	seen := map[string]model.Account{}
 	for _, a := range d.Accounts {
-		if a.ID == "" || seen[a.ID] || a.Index >= derivation.MaxIndex || a.Profile == "" || a.Network == "" || a.Address == "" {
+		if a.ID == "" || seen[a.ID].ID != "" || a.Index >= derivation.MaxIndex || a.Profile == "" || a.Network == "" || a.Address == "" {
 			return ErrFormat
 		}
-		seen[a.ID] = true
+		seen[a.ID] = a
 	}
 	if !d.AccountPresentation.ValidFor(d.Accounts) {
 		return ErrFormat
 	}
 	ids := map[string]bool{}
 	for _, o := range d.Operations {
-		if o.Plan.ID == "" || ids[o.Plan.ID] || !seen[o.Plan.Account.ID] || journal.Digest(o.Plan) != o.Digest {
+		if o.Plan.ID == "" || ids[o.Plan.ID] || seen[o.Plan.Account.ID].ID == "" || journal.Digest(o.Plan) != o.Digest {
 			return ErrFormat
 		}
 		ids[o.Plan.ID] = true

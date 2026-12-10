@@ -55,6 +55,7 @@ func automaticDestinationFixture(t *testing.T, side string) (*Engine, *bybitSess
 
 func automaticDestinationIntent(source, target model.Account, policy AutomaticSwapPolicy, stage int) ExchangeIntent {
 	sourceAsset, sourceCoin, sourceAmount, outputAmount := evm.USDTAsset, "USDT", "123.456789", "49"
+	base, quote, _ := bybit.SpotPair(policy.Symbol)
 	if policy.Side == "Sell" {
 		sourceAsset, sourceCoin, sourceAmount, outputAmount = source.Network+":native", "ETH", "0.001", "2.4"
 	}
@@ -66,15 +67,15 @@ func automaticDestinationIntent(source, target model.Account, policy AutomaticSw
 		intent.Kind = "swap"
 		intent.Order = &bybit.SpotOrder{Category: "spot", Symbol: policy.Symbol, Side: policy.Side, OrderType: "Market", Qty: sourceAmount, MarketUnit: "baseCoin", SlippageToleranceType: "Percent", SlippageTolerance: policy.Slippage}
 		if policy.Side == "Buy" {
-			intent.AccountID, intent.AssetID, intent.FeeCoin = target.ID, policy.TargetAssetID, "APT"
+			intent.AccountID, intent.AssetID, intent.FeeCoin = target.ID, policy.TargetAssetID, base
 			intent.Order.MarketUnit, intent.LastPrice, intent.Fee = "quoteCoin", "2.5", "0.01"
 		} else {
 			intent.LastPrice, intent.Fee, intent.FeeCoin = "2500", "0.001", "USDT"
 		}
 	case 4, 5:
-		coin := "APT"
+		coin := base
 		if policy.Side == "Sell" {
-			coin = "USDT"
+			coin = quote
 		}
 		intent.AccountID, intent.AssetID, intent.FeeCoin = target.ID, policy.TargetAssetID, coin
 		if stage == 4 {
@@ -177,6 +178,39 @@ func TestAutomaticSwapSelectedCrossNetworkDestinationUsesOneConsent(t *testing.T
 				t.Fatal("cross-network workflow retained authority or prompted again")
 			}
 		})
+	}
+}
+
+func TestAutomaticBuyQNTBindsEthereumWithdrawalThroughAllSignerStages(t *testing.T) {
+	e, ui, source, _, plan, policy := automaticDestinationFixture(t, "Buy")
+	policy.Symbol, policy.TargetAccountID, policy.TargetAssetID = "QNTUSDT", source.ID, evm.QNTAsset
+	if _, err := e.BeginAutomaticSwap(policy); err == nil {
+		t.Fatal("wrong QNT withdrawal network approved")
+	}
+	policy.WithdrawalChain, policy.WithdrawalChainType, policy.WithdrawalContract = "", "", ""
+	if _, err := e.BeginAutomaticSwap(policy); err == nil || ui.confirmCalls != 0 {
+		t.Fatal("missing QNT route reached consent")
+	}
+	policy.WithdrawalChain, policy.WithdrawalChainType, policy.WithdrawalContract = "ETH", "Ethereum (ERC20)", evm.QNTContract
+	grant, err := e.BeginAutomaticSwap(policy)
+	if err != nil {
+		t.Fatal("pinned QNT automatic buy refused", err)
+	}
+	automaticDestinationDeposit(t, e, plan, policy, grant)
+	for stage := 2; stage <= 5; stage++ {
+		op := automaticDestinationRemote(t, e, source, source, policy, grant, stage)
+		if stage > 2 && op.AssetID != evm.QNTAsset {
+			t.Fatal("automatic stage did not bind the canonical QNT asset", stage, op)
+		}
+		if stage == 5 {
+			var withdrawal bybit.WithdrawalRequest
+			if json.Unmarshal([]byte(op.Payload), &withdrawal) != nil || op.ContractAddress != evm.QNTContract || withdrawal.Chain != "ETH" || withdrawal.Address != source.Address || withdrawal.Tag != "" || withdrawal.AccountType != "FUND" {
+				t.Fatal("automatic withdrawal did not bind exact Ethereum QNT and Funding", op)
+			}
+		}
+	}
+	if ui.confirmCalls != 1 || ui.inputCalls != 0 || e.automaticSwap != nil {
+		t.Fatal("automatic QNT swap did not use a single bounded approval")
 	}
 }
 

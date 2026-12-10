@@ -33,6 +33,7 @@ type wizardPair struct{ ID, AccountID, AssetID, Side, QuoteCoin, OutputCoin, Sym
 type wizardDestination struct {
 	AccountID, AssetID, Network, NetworkName, Coin, Address, Chain, Minimum, Fee, PercentageFee, Precision string
 	Index                                                                                                  uint32
+	Unregistered                                                                                           bool `json:"unregistered,omitempty"`
 }
 type wizardResult struct {
 	ID, Kind, State, Message, TransactionID, FilledBase, FilledQuote string

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"localwallet/internal/amount"
+	"localwallet/internal/chains/evm"
 	"localwallet/internal/exchange"
 	"localwallet/internal/exchange/bybit"
 	"localwallet/internal/journal"
@@ -129,7 +130,7 @@ func (e *Engine) beginAutomaticSwap(policy AutomaticSwapPolicy, recovery bool) (
 	// bind the complete chain/token identity before approving a deposit.
 	legacyRoute := policy.WithdrawalChain == "" && policy.WithdrawalChainType == "" && policy.WithdrawalContract == ""
 	if legacyRoute {
-		if source.ID != target.ID {
+		if source.ID != target.ID || targetAsset.ID == evm.QNTAsset {
 			return AutomaticSwapGrant{}, ErrDenied
 		}
 	} else if policy.WithdrawalChain == "" || policy.WithdrawalChainType == "" || exchange.ValidateProviderRoute("bybit", target, targetAsset, policy.WithdrawalChain, policy.WithdrawalChainType, policy.WithdrawalContract) != nil {
@@ -238,7 +239,7 @@ func (e *Engine) automaticExchangeMatches(cap *automaticSwapAuthorization, opera
 	if stage == 2 || stage == 3 && cap.policy.Side == "Sell" {
 		wantAccount, wantAsset = cap.sourceAccount, cap.sourceAsset
 	}
-	if operation.AccountID != wantAccount || operation.AssetID != wantAsset || operation.Venue != nil {
+	if operation.AccountID != wantAccount || operation.AssetID != wantAsset || operation.Venue != nil || operation.ReceivingAsset != nil {
 		return false
 	}
 	switch stage {
